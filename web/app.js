@@ -1,0 +1,1387 @@
+'use strict';
+(function () {
+  // ------------------------------------------------------------------ basics
+  const D = window.VULNDASH || null;
+  const HIST = Array.isArray(window.VULNDASH_HISTORY) ? window.VULNDASH_HISTORY : [];
+  const $ = (s, el) => (el || document).querySelector(s);
+  const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => (n == null ? '' : Number(n).toLocaleString('en-US'));
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const today = new Date().toISOString().slice(0, 10);
+  const day = 86400000;
+  let SERVER = false;
+  let WHO = null;
+
+  const SEV_ORDER = ['Critical', 'High', 'Medium', 'Low', 'Unknown'];
+  const SEVW = { Critical: 4, High: 2, Medium: 1, Low: 0.5, Unknown: 0.5 };
+  const STATUS = {
+    current: { label: 'Up to date', color: 'var(--good)', order: 0 },
+    behind1: { label: '1 month behind', color: 'var(--warning)', order: 1, dark: true },
+    behind2: { label: '2+ months behind', color: 'var(--serious)', order: 2 },
+    unsupported: { label: 'Unsupported version', color: 'var(--critical)', order: 3 },
+    assessed: { label: 'Version checked (Apple)', color: 'var(--s1)', order: 4 },
+    unknown: { label: 'Patch level not reported', color: 'var(--none)', order: 5, dark: true },
+    none: { label: 'Not assessed', color: 'var(--none)', order: 6, dark: true },
+  };
+  const SRC_NAMES = { sccm: 'SCCM', intune: 'Intune', defender: 'Defender' };
+  const KIND_NAMES = { os: 'Operating system', app: 'Installed software', kb: 'Missing update (SCCM)', dfd: 'Defender finding' };
+
+  const state = {
+    f: { src: 'all', plat: 'all', stale: false, possible: false },
+    v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all' },
+    dq: '',
+    sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1] },
+    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200 },
+    cveFilters: {},
+    coverageList: 'notDefender',
+  };
+
+  // ------------------------------------------------------------------ model
+  let M = null;
+  function buildModel() {
+    const ids = Object.keys(D.vulns);
+    const vIdx = new Map();
+    const vulns = ids.map((id, i) => {
+      vIdx.set(id, i);
+      const v = D.vulns[id];
+      const w = (SEVW[v.sev] || 0.5) + (v.kev ? 10 : 0) + (v.x && !v.kev ? 6 : 0) + 5 * (v.epss || 0);
+      const list = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
+      return Object.assign({ id, i, w, kevDue: v.kev && v.kev.d && v.kev.d < today }, v, { kb: list(v.kb), src: list(v.src) });
+    });
+    const groups = D.groups.map((g, i) => ({
+      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb,
+      ci: Int32Array.from((g.c || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
+      pi: Int32Array.from((g.p || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
+      devs: [],
+    }));
+    const now = Date.now();
+    const staleMs = (D.meta.staleDays || 30) * day;
+    const colls = D.meta.collections || [];
+    const devices = D.devices.map((d, i) => {
+      const og = d.og != null ? groups[d.og] : null;
+      const ls = d.ls ? Date.parse(d.ls) : NaN;
+      const age = isNaN(ls) ? null : (now - ls) / day;
+      const srcs = d.src || [];
+      return {
+        i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
+        stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
+        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], og,
+        status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
+        nl: (d.n || '').toLowerCase(), ul: (d.u || '').toLowerCase(),
+      };
+    });
+    for (const d of devices) for (const gid of d.g) if (groups[gid]) groups[gid].devs.push(d.i);
+    const cveGroups = vulns.map(() => []);
+    const cvePoss = vulns.map(() => []);
+    for (const g of groups) {
+      for (const c of g.ci) cveGroups[c].push(g.i);
+      for (const c of g.pi) cvePoss[c].push(g.i);
+    }
+    M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length };
+  }
+
+  // ------------------------------------------------------------------ filters
+  function deviceMask() {
+    const f = state.f;
+    const mask = new Uint8Array(M.nD);
+    for (const d of M.devices) {
+      if (!f.stale && d.stale) continue;
+      const s = d.src;
+      const hasD = s.includes('defender');
+      const managed = s.includes('sccm') || s.includes('intune');
+      if (f.src === 'sccm' && !s.includes('sccm')) continue;
+      if (f.src === 'intune' && !s.includes('intune')) continue;
+      if (f.src === 'defender' && !hasD) continue;
+      if (f.src === 'defonly' && (managed || !hasD)) continue;
+      if (f.src === 'nodef' && (!managed || hasD)) continue;
+      const p = d.pl;
+      if (f.plat === 'wc' && !(p === 'Windows' && !d.srv)) continue;
+      if (f.plat === 'ws' && !(p === 'Windows' && d.srv)) continue;
+      if (f.plat === 'mac' && p !== 'macOS') continue;
+      if (f.plat === 'ios' && p !== 'iOS' && p !== 'iPadOS') continue;
+      if (f.plat === 'android' && p !== 'Android') continue;
+      if (f.plat === 'other' && ['Windows', 'macOS', 'iOS', 'iPadOS', 'Android'].includes(p)) continue;
+      mask[d.i] = 1;
+    }
+    return mask;
+  }
+
+  // Per vulnerability: devices affected, split by who found it. Exact (no double counting).
+  let AGG = null;
+  function aggregate() {
+    const mask = deviceMask();
+    const pf = state.v.prod.trim().toLowerCase();
+    const stamp = new Int32Array(M.nD).fill(-1);
+    const flags = new Uint8Array(M.nD);
+    const count = new Int32Array(M.nV), vd = new Int32Array(M.nV), df = new Int32Array(M.nV), both = new Int32Array(M.nV);
+    const gOk = (g) => !pf || g.prodL.includes(pf);
+    for (let v = 0; v < M.nV; v++) {
+      let n = 0, a = 0, b = 0, c = 0;
+      const lists = state.f.possible ? [M.cveGroups[v], M.cvePoss[v]] : [M.cveGroups[v]];
+      for (const list of lists) {
+        for (const gi of list) {
+          const g = M.groups[gi];
+          if (!gOk(g)) continue;
+          const bit = g.k === 'dfd' ? 2 : 1;
+          for (const d of g.devs) {
+            if (!mask[d]) continue;
+            if (stamp[d] !== v) { stamp[d] = v; flags[d] = 0; n++; }
+            flags[d] |= bit;
+          }
+        }
+      }
+      if (n) {
+        // second pass only to split by finder
+        for (const list of lists) for (const gi of list) { const g = M.groups[gi]; if (!gOk(g)) continue; for (const d of g.devs) { if (mask[d] && stamp[d] === v && flags[d] !== 255) { const f = flags[d]; if (f === 1) a++; else if (f === 2) b++; else c++; flags[d] = 255; } } }
+      }
+      count[v] = n; vd[v] = a; df[v] = b; both[v] = c;
+    }
+    let maskN = 0; for (let i = 0; i < M.nD; i++) maskN += mask[i];
+    AGG = { mask, maskN, count, vd, df, both };
+    return AGG;
+  }
+
+  function vulnPasses(v) {
+    const f = state.v;
+    if (!AGG.count[v.i]) return false;
+    if (!f.sev.has(v.sev)) return false;
+    if (f.kev && !v.kev) return false;
+    if (f.exploited && !v.x) return false;
+    if (f.found === 'vd' && !AGG.vd[v.i]) return false;
+    if (f.found === 'df' && !AGG.df[v.i]) return false;
+    if (f.found === 'both' && !AGG.both[v.i]) return false;
+    if (f.q) {
+      const q = f.q.toLowerCase();
+      if (!v.id.toLowerCase().includes(q) && !String(v.t || '').toLowerCase().includes(q) && !String(v.prod || '').toLowerCase().includes(q)) return false;
+    }
+    return true;
+  }
+
+  // Devices affected by one CVE, with who found it on each device.
+  function devicesForCve(vi) {
+    const mask = AGG.mask;
+    const pf = state.v.prod.trim().toLowerCase();
+    const res = new Map();
+    const lists = state.f.possible ? [M.cveGroups[vi], M.cvePoss[vi]] : [M.cveGroups[vi]];
+    for (const list of lists) for (const gi of list) {
+      const g = M.groups[gi];
+      if (pf && !g.prodL.includes(pf)) continue;
+      const bit = g.k === 'dfd' ? 2 : 1;
+      for (const d of g.devs) {
+        if (!mask[d]) continue;
+        const e = res.get(d) || { f: 0, gs: [] };
+        e.f |= bit; e.gs.push(gi);
+        res.set(d, e);
+      }
+    }
+    return res;
+  }
+
+  // Per device: distinct CVEs, known exploited, critical and risk.
+  let DSTATS = null;
+  function deviceStats() {
+    const stamp = new Int32Array(M.nV).fill(-1);
+    const out = new Array(M.nD);
+    for (const d of M.devices) {
+      if (!AGG.mask[d.i]) continue;
+      let n = 0, kev = 0, crit = 0, risk = 0, x = 0;
+      for (const gi of d.g) {
+        const g = M.groups[gi];
+        const lists = state.f.possible ? [g.ci, g.pi] : [g.ci];
+        for (const list of lists) for (const c of list) {
+          if (stamp[c] === d.i) continue;
+          stamp[c] = d.i;
+          const v = M.vulns[c];
+          n++; risk += v.w;
+          if (v.kev) kev++;
+          if (v.x) x++;
+          if (v.sev === 'Critical') crit++;
+        }
+      }
+      out[d.i] = { n, kev, crit, risk: Math.round(risk), x };
+    }
+    DSTATS = out;
+    return out;
+  }
+
+  // ------------------------------------------------------------------ small renderers
+  const sevHtml = (s) => `<span class="sev ${esc(s)}"><i></i>${esc(s)}</span>`;
+  const statusHtml = (st) => { const s = STATUS[st] || STATUS.none; return `<span class="st"><i style="background:${s.color}"></i>${esc(s.label)}</span>`; };
+  const srcHtml = (src) => `<span class="srcs">${src.map((s) => `<span>${esc(SRC_NAMES[s] || s)}</span>`).join('')}</span>`;
+  function exploitHtml(v) {
+    let h = '';
+    if (v.kev) h += `<span class="badge kev" title="On the CISA known exploited list since ${esc(v.kev.a)}. CISA due date ${esc(v.kev.d)}."><span class="dot"></span>Known exploited${v.kevDue ? ' · overdue' : ''}</span> `;
+    else if (v.x) h += `<span class="badge exp" title="Microsoft or Defender reports exploitation"><span class="dot"></span>Exploited</span> `;
+    if (v.kev && v.kev.r) h += '<span class="badge" title="CISA: known use in ransomware campaigns">Ransomware</span>';
+    return h;
+  }
+  const epssHtml = (v) => (v.epss != null ? `<span title="Chance of exploitation in the next 30 days (EPSS). Percentile ${Math.round((v.pct || 0) * 100)}.">${(v.epss * 100).toFixed(v.epss < 0.1 ? 1 : 0)}%</span>` : '<span class="muted">-</span>');
+  function seenText(d) {
+    if (d.age == null) return 'Unknown';
+    if (d.age < 1) return 'Today';
+    const n = Math.floor(d.age);
+    return n === 1 ? '1 day ago' : `${n} days ago`;
+  }
+  function seenBucket(d) {
+    if (d.age == null) return 'Unknown';
+    if (d.age < 1) return 'Today';
+    if (d.age <= 7) return '1 to 7 days';
+    if (d.age <= 30) return '8 to 30 days';
+    return 'Over 30 days';
+  }
+  function srcLabel(d) {
+    const s = d.src;
+    const base = s.includes('sccm') ? 'SCCM' : s.includes('intune') ? 'Intune' : '';
+    if (!base) return 'Defender only';
+    return s.includes('defender') ? `${base} + Defender` : `${base}, not in Defender`;
+  }
+
+  function csvDownload(name, header, rows) {
+    // Device and app names come from endpoints. A leading = + - @ would run as a formula in Excel, so prefix a quote mark.
+    const q = (x) => { let s = String(x == null ? '' : x); if (typeof x === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const text = [header.map(q).join(',')].concat(rows.map((r) => r.map(q).join(','))).join('\r\n');
+    const blob = new Blob(['﻿' + text], { type: 'text/csv' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+
+  function sortRows(rows, key, dir, getters) {
+    const g = getters[key];
+    if (!g) return rows;
+    return rows.sort((a, b) => {
+      const x = g(a), y = g(b);
+      if (x == null && y == null) return 0;
+      if (x == null) return 1;
+      if (y == null) return -1;
+      return (typeof x === 'string' ? x.localeCompare(y) : x - y) * dir;
+    });
+  }
+  function thead(table, cols) {
+    const [k, dir] = state.sort[table];
+    return '<thead><tr>' + cols.map((c) => `<th data-sort="${c.k}" class="${c.num ? 'num' : ''}" ${c.k === k ? `aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''} ${c.title ? `title="${esc(c.title)}"` : ''}>${esc(c.h)}</th>`).join('') + '</tr></thead>';
+  }
+  function wireSort(root, table, rerender) {
+    $$('th[data-sort]', root).forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.sort;
+      const cur = state.sort[table];
+      state.sort[table] = cur[0] === k ? [k, -cur[1]] : [k, ['n', 'id', 'name', 'prod'].includes(k) ? 1 : -1];
+      rerender();
+    }));
+  }
+  // Column chooser. Each column: { k, h, td(row), off: hidden by default }. The first column always shows.
+  // Choices are saved in this browser.
+  const COLKEY = 'bworldsecure-columns';
+  let colPrefs = {};
+  try { colPrefs = JSON.parse(localStorage.getItem(COLKEY) || '{}') || {}; } catch (e) { colPrefs = {}; }
+  const COLDEFS = {};
+  function visibleCols(table, cols) {
+    const p = colPrefs[table] || {};
+    return cols.filter((c, i) => i === 0 || (p[c.k] != null ? p[c.k] : !c.off));
+  }
+  function colsBtn(table) { return `<button class="ghost" type="button" data-cols="${table}" aria-haspopup="dialog">Columns</button>`; }
+  function tableHtml(table, cols, rows, rowAttr, emptyText, sortable) {
+    COLDEFS[table] = cols;
+    const vis = visibleCols(table, cols);
+    const head = sortable === false ? '<thead><tr>' + vis.map((c) => `<th class="${c.num ? 'num' : ''}">${esc(c.h)}</th>`).join('') + '</tr></thead>' : thead(table, vis);
+    const body = rows.map((r) => `<tr tabindex="0" ${rowAttr(r)}>${vis.map((c) => c.td(r)).join('')}</tr>`).join('');
+    return `<div class="table-wrap"><table class="data">${head}<tbody>${body || `<tr><td colspan="${vis.length}" class="empty">${esc(emptyText)}</td></tr>`}</tbody></table></div>`;
+  }
+  // Device columns shared by every device table. `order` lists the columns shown by default;
+  // the rest are offered in the Columns menu, hidden until chosen.
+  function devCols(dv, extras, order) {
+    const t = (cls, f) => (r) => `<td${cls ? ` class="${cls}"` : ''}>${f(dv(r))}</td>`;
+    const lib = {
+      n: { h: 'Device', td: t('nowrap', (d) => `<b>${esc(d.n)}</b>`) },
+      src: { h: 'Source', td: t('nowrap', (d) => esc(srcLabel(d))) },
+      pl: { h: 'Platform', td: t('', (d) => esc(d.pl)) },
+      os: { h: 'OS', td: t('', (d) => esc(d.osLabel)) },
+      b: { h: 'Build or version', td: t('mono nowrap', (d) => esc(d.b)) },
+      patch: { h: 'Patch status', td: t('', (d) => statusHtml(d.status)) },
+      m: { h: 'Model', td: t('', (d) => esc(d.m)) },
+      sn: { h: 'Serial', td: t('mono', (d) => esc(d.sn)) },
+      seen: { h: 'Last seen', td: t('nowrap', (d) => esc(seenText(d))) },
+      u: { h: 'Primary user', td: t('', (d) => esc(d.u)) },
+      site: { h: 'Site', td: t('', (d) => esc(d.site)) },
+      dept: { h: 'Department', td: t('', (d) => esc(d.dept)) },
+      coll: { h: 'SCCM collections', td: t('', (d) => esc(d.coll.join(', '))) },
+      cmp: { h: 'Intune compliance', td: t('', (d) => esc(d.cmp)) },
+      dx: { h: 'Defender exposure', td: t('', (d) => esc(d.dx)) },
+    };
+    for (const e of extras) lib[e.k] = e;
+    const keys = order.concat(Object.keys(lib).filter((k) => !order.includes(k)));
+    return keys.map((k) => Object.assign({}, lib[k], { k, off: !order.includes(k) }));
+  }
+  function devGets(dv) {
+    return {
+      n: (r) => dv(r).nl, src: (r) => srcLabel(dv(r)), pl: (r) => dv(r).pl, os: (r) => dv(r).osLabel, b: (r) => dv(r).b,
+      patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
+      seen: (r) => (dv(r).age == null ? 1e9 : dv(r).age), u: (r) => dv(r).u, site: (r) => dv(r).site, dept: (r) => dv(r).dept,
+      coll: (r) => dv(r).coll.join(', '), cmp: (r) => dv(r).cmp || '', dx: (r) => dv(r).dx || '',
+    };
+  }
+  let colPop = null;
+  function closeColPop() { if (colPop) { colPop.remove(); colPop = null; } }
+  function saveCols() { try { localStorage.setItem(COLKEY, JSON.stringify(colPrefs)); } catch (e) { /* private mode: keep for this visit */ } }
+  function openColPop(btn) {
+    const table = btn.dataset.cols;
+    if (colPop && colPop.dataset.t === table) { closeColPop(); return; }
+    closeColPop();
+    const cols = COLDEFS[table] || [];
+    const vis = new Set(visibleCols(table, cols).map((c) => c.k));
+    const pop = document.createElement('div');
+    pop.className = 'colpop'; pop.dataset.t = table; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Choose columns');
+    pop.innerHTML = '<div class="colpop-head">Show columns</div>' +
+      cols.map((c, i) => `<label><input type="checkbox" data-ck="${esc(c.k)}" ${vis.has(c.k) ? 'checked' : ''} ${i === 0 ? 'disabled' : ''}> ${esc(c.h)}</label>`).join('') +
+      '<div class="colpop-actions"><button class="ghost" type="button" data-cr="all">Show all</button><button class="ghost" type="button" data-cr="reset">Default</button></div>';
+    document.body.appendChild(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.top = (r.bottom + window.scrollY + 6) + 'px';
+    pop.style.left = Math.max(8, Math.min(r.right + window.scrollX - pop.offsetWidth, document.documentElement.clientWidth - pop.offsetWidth - 8)) + 'px';
+    colPop = pop;
+    pop.addEventListener('change', (e) => {
+      const k = e.target.dataset.ck; if (!k) return;
+      if (!colPrefs[table]) colPrefs[table] = {};
+      colPrefs[table][k] = e.target.checked; saveCols(); rerenderView();
+    });
+    pop.addEventListener('click', (e) => {
+      const a = e.target.dataset.cr; if (!a) return;
+      if (a === 'all') { colPrefs[table] = {}; for (const c of cols) colPrefs[table][c.k] = true; } else delete colPrefs[table];
+      saveCols(); closeColPop(); rerenderView();
+    });
+    const first = pop.querySelector('input:not([disabled])'); if (first) first.focus();
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-cols]');
+    if (b) { openColPop(b); return; }
+    if (colPop && !colPop.contains(e.target)) closeColPop();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeColPop(); });
+  // Re-render the current view in place, keeping the scroll position.
+  function rerenderView() { const y = window.scrollY; render(); window.scrollTo(0, y); }
+
+  function moreHtml(table, shown, total) {
+    if (total <= shown) return `<div class="more">${fmt(total)} rows</div>`;
+    return `<div class="more">Showing ${fmt(shown)} of ${fmt(total)} <button class="ghost" data-more="${table}" type="button">Show ${fmt(Math.min(500, total - shown))} more</button></div>`;
+  }
+  function wireMore(root, rerender) {
+    $$('[data-more]', root).forEach((b) => b.addEventListener('click', () => { state.limit[b.dataset.more] += 500; rerender(); }));
+  }
+  function rowActivate(root, sel, fn) {
+    $$(sel, root).forEach((tr) => {
+      tr.addEventListener('click', (e) => { if (e.target.closest('a,button')) return; fn(tr); });
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') fn(tr); });
+    });
+  }
+
+  const tip = $('#tip');
+  // A click re-renders the view, so the bar under the pointer is gone: drop its tooltip.
+  document.addEventListener('click', () => { tip.hidden = true; }, true);
+  function wireTips(root) {
+    $$('[data-tip]', root).forEach((el) => {
+      el.addEventListener('mousemove', (e) => { tip.textContent = el.dataset.tip; tip.hidden = false; tip.style.left = Math.min(e.clientX + 14, innerWidth - 330) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; });
+      el.addEventListener('mouseleave', () => { tip.hidden = true; });
+    });
+  }
+
+  function segBar(parts, total, label) {
+    const shown = parts.filter((p) => p.n > 0);
+    const seg = shown.map((p) => {
+      const share = total ? (p.n / total) * 100 : 0;
+      return `<div class="${p.dark ? 'dark-text' : ''}" style="flex:${p.n} 1 0;background:${p.color}" data-tip="${esc(p.label)}: ${fmt(p.n)} (${pct(p.n, total)}%)" aria-label="${esc(p.label)} ${fmt(p.n)}"><span class="seg-label">${pct(p.n, total)}%</span></div>`;
+    }).join('');
+    const legend = parts.map((p) => `<span><i style="background:${p.color}"></i>${esc(p.label)} <b>${fmt(p.n)}</b></span>`).join('');
+    return `<div class="seg" role="img" aria-label="${esc(label)}">${seg}</div><div class="legend">${legend}</div>`;
+  }
+  function fitSegLabels(root) {
+    $$('.seg > div', root).forEach((el) => { const s = $('.seg-label', el); if (s && s.offsetWidth + 12 > el.clientWidth) s.remove(); });
+  }
+
+  function barList(entries, total, measure, active, limit) {
+    const max = Math.max(1, ...entries.map((e) => e[1]));
+    const rows = entries.slice(0, limit).map(([val, n]) => {
+      const on = active === val;
+      return `<div class="row-label${on ? ' on' : ''}" data-m="${esc(measure)}" data-v="${esc(val)}" title="${esc(val)}" tabindex="0">${on ? '&#10003; ' : ''}${esc(val)}</div>` +
+        `<div class="track" data-m="${esc(measure)}" data-v="${esc(val)}" data-tip="${esc(val)}: ${fmt(n)} devices (${pct(n, total)}%)"><div class="bar" style="width:${(n / max) * 100}%"></div><span class="val">${fmt(n)}</span></div>`;
+    }).join('');
+    return `<div class="bars">${rows}</div>`;
+  }
+
+  function sparkline(values) {
+    if (values.length < 2) return '';
+    const w = 160, h = 28, max = Math.max(...values, 1), min = Math.min(...values, 0);
+    const pts = values.map((v, i) => `${(i / (values.length - 1)) * (w - 4) + 2},${h - 3 - ((v - min) / (max - min || 1)) * (h - 6)}`).join(' ');
+    const last = pts.split(' ').pop().split(',');
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="var(--axis)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${last[0]}" cy="${last[1]}" r="3" fill="var(--s1)"/></svg>`;
+  }
+
+  // ------------------------------------------------------------------ chrome: tabs, filters, banner
+  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']];
+  function route() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const [tab, arg] = h.split('/');
+    return { tab: TABS.some((t) => t[0] === tab) || tab === 'cve' ? tab : 'vulns', arg: arg ? decodeURIComponent(arg) : '' };
+  }
+  function renderTabs() {
+    const r = route();
+    const cur = r.tab === 'cve' ? 'vulns' : r.tab;
+    $('#tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}</button>`).join('');
+    $$('#tabs button').forEach((b) => b.addEventListener('click', () => { location.hash = '#/' + b.dataset.tab; }));
+  }
+
+  function renderFilters() {
+    const r = route();
+    const el = $('#filters');
+    if (!D || r.tab === 'settings') { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    const f = state.f;
+    const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
+    el.innerHTML = `
+      <label>Devices from <select id="fSrc">${opt('all', 'All sources', f.src)}${opt('sccm', 'SCCM', f.src)}${opt('intune', 'Intune', f.src)}${opt('defender', 'Defender', f.src)}${opt('nodef', 'Managed, not in Defender', f.src)}${opt('defonly', 'Defender only', f.src)}</select></label>
+      <label>Platform <select id="fPlat">${opt('all', 'All', f.plat)}${opt('wc', 'Windows clients', f.plat)}${opt('ws', 'Windows servers', f.plat)}${opt('mac', 'macOS', f.plat)}${opt('ios', 'iOS and iPadOS', f.plat)}${opt('android', 'Android', f.plat)}${opt('other', 'Other', f.plat)}</select></label>
+      <label title="Devices not seen for more than ${D.meta.staleDays} days are hidden unless this is ticked"><input type="checkbox" id="fStale" ${f.stale ? 'checked' : ''}> Include devices not seen in ${D.meta.staleDays} days</label>
+      <label title="Software whose name matches a vulnerable product, but where NVD gives no version range to check"><input type="checkbox" id="fPoss" ${f.possible ? 'checked' : ''}> Include possible matches</label>`;
+    const on = (id, fn) => $(id).addEventListener('change', (e) => { fn(e.target); AGG = null; render(); });
+    on('#fSrc', (t) => { f.src = t.value; });
+    on('#fPlat', (t) => { f.plat = t.value; });
+    on('#fStale', (t) => { f.stale = t.checked; });
+    on('#fPoss', (t) => { f.possible = t.checked; });
+  }
+
+  function renderBanner() {
+    const el = $('#banner');
+    if (!D) { el.innerHTML = ''; return; }
+    const parts = [];
+    if (D.meta.demo) parts.push('<div class="banner info"><b>Demo data.</b> The vulnerability feeds are real. The devices are made up. Turn off demo data in Settings once SCCM, Intune or Defender are set up.</div>');
+    const bad = (D.meta.sources || []).filter((s) => !s.ok);
+    for (const s of bad) parts.push(`<div class="banner err"><b>${esc(s.name)} was not read in the last run.</b> ${esc(s.error)}</div>`);
+    const warns = (D.meta.sources || []).flatMap((s) => (s.warnings || []).map((w) => `${s.name}: ${w}`));
+    const fe = D.meta.feeds;
+    if (fe.kev.error) warns.push(`CISA list: ${fe.kev.error} (last good copy used)`);
+    for (const e of fe.msrc.errors || []) warns.push(`Microsoft: ${e}`);
+    for (const e of fe.nvd.errors || []) warns.push(`NVD: ${e}`);
+    if (fe.epss.error) warns.push(`EPSS: ${fe.epss.error}`);
+    if (warns.length) parts.push(`<div class="banner warn"><div><b>Some data was incomplete in the last run.</b><ul class="steps">${warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div></div>`);
+    const ageH = (Date.now() - Date.parse(D.meta.generated)) / 3600000;
+    if (ageH > 36) parts.push(`<div class="banner warn"><b>This data is ${Math.floor(ageH / 24)} days old.</b> Start a new run in Settings, or turn on the daily run.</div>`);
+    el.innerHTML = parts.join('');
+  }
+
+  // ------------------------------------------------------------------ view: vulnerabilities
+  function summaryHtml() {
+    const mask = AGG.mask;
+    let windows = 0; const st = {};
+    for (const d of M.devices) {
+      if (!mask[d.i] || d.pl !== 'Windows') continue;
+      windows++; st[d.status] = (st[d.status] || 0) + 1;
+    }
+    const ds = DSTATS || deviceStats();
+    let withKev = 0, withAny = 0;
+    for (const d of M.devices) { if (!mask[d.i]) continue; const s = ds[d.i]; if (s.kev) withKev++; if (s.n) withAny++; }
+    let kevCves = 0, critCves = 0, overdue = 0;
+    for (const v of M.vulns) { if (!AGG.count[v.i]) continue; if (v.kev) kevCves++; if (v.sev === 'Critical') critCves++; if (v.kevDue) overdue++; }
+    // Devices with a known exploited CVE, per product.
+    const kp = new Map();
+    for (const g of M.groups) {
+      const lists = state.f.possible ? [g.ci, g.pi] : [g.ci];
+      if (!lists.some((l) => l.some((c) => M.vulns[c].kev))) continue;
+      const e = kp.get(g.prodL) || { name: g.prod, devs: new Set() };
+      for (const d of g.devs) if (mask[d]) e.devs.add(d);
+      kp.set(g.prodL, e);
+    }
+    const kevProducts = Array.from(kp.values()).map((e) => [e.name, e.devs.size]).filter((e) => e[1]).sort((a, b) => b[1] - a[1]);
+    const hist = HIST.filter((h) => !!h.demo === !!D.meta.demo);
+    const parts = ['current', 'behind1', 'behind2', 'unsupported', 'unknown'].map((k) => ({ n: st[k] || 0, label: STATUS[k].label, color: STATUS[k].color, dark: STATUS[k].dark }));
+    const tile = (label, value, sub, cls, action) => `<div class="tile${action ? ' link' : ''}" ${action ? `data-action="${action}" tabindex="0" role="button"` : ''}><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="delta ${cls || ''}">${sub}</div>` : ''}</div>`;
+    const prev = hist.length > 1 ? hist[hist.length - 2] : null;
+    const delta = (cur, old, upIsBad) => {
+      if (old == null) return '';
+      const d = cur - old;
+      if (!d) return 'No change since the last run';
+      return `<span class="delta ${(d > 0) === upIsBad ? 'bad' : 'good'}">${d > 0 ? '+' : ''}${fmt(d)} since the last run</span>`;
+    };
+    return `
+    <div class="hero-row">
+      <div class="card hero">
+        <div class="label">Devices with a known exploited vulnerability</div>
+        <div class="value">${fmt(withKev)}</div>
+        <div class="of">of ${fmt(AGG.maskN)} devices in view (${pct(withKev, AGG.maskN)}%)</div>
+        ${prev ? `<div>${delta(D.meta.summary.kevDevices, prev.kevDevices, true)}</div>` : ''}
+        ${sparkline(hist.map((h) => h.kevDevices))}
+        ${kevProducts.length ? `<div class="hero-sub">Top products behind it</div>${barList(kevProducts, AGG.maskN, 'kevprod', null, 4)}` : ''}
+      </div>
+      <div class="card">
+        <div class="tiles">
+          ${tile('Devices with any vulnerability', fmt(withAny), `${pct(withAny, AGG.maskN)}% of devices in view`)}
+          ${tile('Known exploited CVEs present', fmt(kevCves), 'Click to list them', '', 'kev')}
+          ${tile('Past the CISA due date', fmt(overdue), overdue ? 'Known exploited, due date passed' : 'None overdue', overdue ? 'bad' : 'good', 'kev')}
+          ${tile('Critical CVEs present', fmt(critCves), 'Click to list them', '', 'crit')}
+          ${tile('Windows devices up to date', `${pct(st.current || 0, windows)}%`, `${fmt(st.current || 0)} of ${fmt(windows)}`)}
+        </div>
+        <div class="section"><h3>Windows patch status</h3>${segBar(parts, windows, 'Windows patch status')}</div>
+      </div>
+    </div>`;
+  }
+
+  function renderVulns(view) {
+    if (!AGG) aggregate();
+    if (!DSTATS) deviceStats();
+    const f = state.v;
+    const rows = M.vulns.filter(vulnPasses);
+    const get = {
+      id: (v) => v.id, t: (v) => v.t || '', sev: (v) => 5 - SEV_ORDER.indexOf(v.sev), cvss: (v) => v.cvss, epss: (v) => v.epss,
+      kev: (v) => (v.kev ? 2 : v.x ? 1 : 0) * 10 + (v.kevDue ? 1 : 0), devices: (v) => AGG.count[v.i], risk: (v) => AGG.count[v.i] * v.w,
+      found: (v) => AGG.df[v.i] - AGG.vd[v.i], pub: (v) => v.pub || '',
+      prodc: (v) => (v.prod || '').toLowerCase(), kevd: (v) => (v.kev ? v.kev.d : '9999'), kbs: (v) => (v.kb || []).length,
+    };
+    const [sk, sd] = state.sort.vulns;
+    sortRows(rows, sk, sd, get);
+    const prodNames = Array.from(new Set(M.groups.filter((g) => g.devs.length && g.ci.length).map((g) => g.prod))).sort((a, b) => a.localeCompare(b));
+    const shown = rows.slice(0, state.limit.vulns);
+    const foundCell = (v) => {
+      const fb = [];
+      if (AGG.both[v.i]) fb.push(`Both ${fmt(AGG.both[v.i])}`);
+      if (AGG.vd[v.i]) fb.push(`Bworld Secure ${fmt(AGG.vd[v.i])}`);
+      if (AGG.df[v.i]) fb.push(`Defender ${fmt(AGG.df[v.i])}`);
+      return `<td class="nowrap muted">${fb.join(' · ')}</td>`;
+    };
+    const prodCol = visibleCols('vulns', [{ k: 'id' }, { k: 'prodc', off: true }]).length > 1;
+    const cols = [
+      { k: 'id', h: 'CVE', td: (v) => `<td class="mono nowrap">${esc(v.id)}</td>` },
+      { k: 't', h: 'Vulnerability', td: (v) => `<td class="title">${esc(v.t || '(no title in the feeds)')}${v.prod && !prodCol ? `<div class="muted">${esc(v.prod)}</div>` : ''}</td>` },
+      { k: 'prodc', h: 'Product', off: true, td: (v) => `<td>${esc(v.prod)}</td>` },
+      { k: 'sev', h: 'Severity', td: (v) => `<td>${sevHtml(v.sev)}</td>` },
+      { k: 'cvss', h: 'CVSS', num: true, td: (v) => `<td class="num">${v.cvss != null ? v.cvss.toFixed(1) : '-'}</td>` },
+      { k: 'epss', h: 'EPSS', num: true, title: 'Chance of exploitation in the next 30 days', td: (v) => `<td class="num">${epssHtml(v)}</td>` },
+      { k: 'kev', h: 'Exploitation', td: (v) => `<td>${exploitHtml(v)}</td>` },
+      { k: 'kevd', h: 'CISA due date', off: true, td: (v) => `<td class="nowrap">${v.kev ? esc(v.kev.d) : ''}</td>` },
+      { k: 'devices', h: 'Devices', num: true, title: 'Click a count to see the devices and breakdowns', td: (v) => `<td class="num"><a href="#/cve/${encodeURIComponent(v.id)}">${fmt(AGG.count[v.i])}</a></td>` },
+      { k: 'found', h: 'Found by', title: 'Bworld Secure matching, Defender, or both', td: foundCell },
+      { k: 'risk', h: 'Priority', num: true, title: 'Devices x weight. Weight: known exploited +10, exploited +6, severity (Critical 4, High 2, Medium 1, Low 0.5), EPSS x 5', td: (v) => `<td class="num">${fmt(Math.round(AGG.count[v.i] * v.w))}</td>` },
+      { k: 'kbs', h: 'Microsoft KBs', off: true, td: (v) => `<td>${(v.kb || []).map((k) => 'KB' + esc(k)).join(', ')}</td>` },
+      { k: 'pub', h: 'Published', td: (v) => `<td class="nowrap">${esc((v.pub || '').slice(0, 10))}</td>` },
+    ];
+    const sevBox = SEV_ORDER.map((s) => `<label><input type="checkbox" data-sev="${s}" ${f.sev.has(s) ? 'checked' : ''}> ${s}</label>`).join('');
+    view.innerHTML = summaryHtml() + `
+      <div class="card">
+        <div class="card-head"><h2>Vulnerabilities on your devices</h2><span class="sub">${fmt(rows.length)} shown. Click a device count for the affected devices.</span><span class="spacer"></span>
+          ${colsBtn('vulns')} <button class="ghost" id="vExport" type="button">Export CSV</button></div>
+        <div class="filters inner">
+          <label>Search <input type="search" id="vQ" value="${esc(f.q)}" placeholder="CVE, title or product"></label>
+          <label>Product <input type="search" id="vProd" list="prodList" value="${esc(f.prod)}" placeholder="All products"></label>
+          <datalist id="prodList">${prodNames.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
+          <span class="sevset">${sevBox}</span>
+          <label><input type="checkbox" id="vKev" ${f.kev ? 'checked' : ''}> Known exploited only</label>
+          <label><input type="checkbox" id="vX" ${f.exploited ? 'checked' : ''}> Any exploitation</label>
+          <label>Found by <select id="vFound">${[['all', 'Anyone'], ['vd', 'Bworld Secure only'], ['df', 'Defender only'], ['both', 'Both']].map(([k, l]) => `<option value="${k}" ${f.found === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        </div>
+        ${tableHtml('vulns', cols, shown, (v) => `data-cve="${esc(v.id)}"`, 'No vulnerabilities match these filters.')}
+        ${moreHtml('vulns', shown.length, rows.length)}
+      </div>`;
+    fitSegLabels(view); wireTips(view);
+    const rr = () => renderVulns(view);
+    wireSort(view, 'vulns', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-cve]', (tr) => { location.hash = '#/cve/' + encodeURIComponent(tr.dataset.cve); });
+    let qt;
+    $('#vQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { f.q = e.target.value.trim(); keepFocus('#vQ', rr); }, 250); });
+    $('#vProd', view).addEventListener('change', (e) => { f.prod = e.target.value.trim(); AGG = null; DSTATS = null; rr(); });
+    $$('[data-sev]', view).forEach((c) => c.addEventListener('change', () => { if (c.checked) f.sev.add(c.dataset.sev); else f.sev.delete(c.dataset.sev); rr(); }));
+    $('#vKev', view).addEventListener('change', (e) => { f.kev = e.target.checked; rr(); });
+    $('#vX', view).addEventListener('change', (e) => { f.exploited = e.target.checked; rr(); });
+    $('#vFound', view).addEventListener('change', (e) => { f.found = e.target.value; rr(); });
+    $$('[data-action]', view).forEach((t) => {
+      const go = () => { if (t.dataset.action === 'kev') { f.kev = true; } else { f.sev = new Set(['Critical']); } rr(); $('.card-head h2', view).scrollIntoView(); };
+      t.addEventListener('click', go); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    });
+    $$('[data-m="kevprod"]', view).forEach((t) => {
+      const go = () => { f.prod = t.dataset.v; f.kev = true; AGG = null; DSTATS = null; rr(); $('.card-head h2', view).scrollIntoView(); };
+      t.addEventListener('click', go); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    });
+    $('#vExport', view).addEventListener('click', () => csvDownload(`vulnerabilities-${today}.csv`,
+      ['CVE', 'Title', 'Product', 'Severity', 'CVSS', 'EPSS', 'Known exploited', 'CISA due', 'Exploited', 'Devices', 'Found by both', 'Bworld Secure only', 'Defender only', 'Priority', 'KBs', 'Published'],
+      rows.map((v) => [v.id, v.t, v.prod, v.sev, v.cvss, v.epss, v.kev ? 'Yes' : 'No', v.kev ? v.kev.d : '', v.x ? 'Yes' : 'No', AGG.count[v.i], AGG.both[v.i], AGG.vd[v.i], AGG.df[v.i], Math.round(AGG.count[v.i] * v.w), (v.kb || []).map((k) => 'KB' + k).join(' '), (v.pub || '').slice(0, 10)])));
+  }
+
+  function keepFocus(sel, fn) {
+    const el = $(sel); const pos = el ? el.selectionStart : null;
+    fn();
+    const n = $(sel); if (n) { n.focus(); if (pos != null) n.setSelectionRange(pos, pos); }
+  }
+
+  // ------------------------------------------------------------------ view: one CVE with breakdowns
+  const MEASURES = [
+    { k: 'src', label: 'Source', val: (d) => [srcLabel(d)] },
+    { k: 'os', label: 'OS and build', val: (d) => [d.osLabel] },
+    { k: 'patch', label: 'Patch status', val: (d) => [(STATUS[d.status] || STATUS.none).label], order: Object.values(STATUS).map((s) => s.label) },
+    { k: 'model', label: 'Model', val: (d) => [d.m || 'Unknown'] },
+    { k: 'seen', label: 'Last seen', val: (d) => [seenBucket(d)], order: ['Today', '1 to 7 days', '8 to 30 days', 'Over 30 days', 'Unknown'] },
+    { k: 'user', label: 'Primary user', val: (d) => [d.u || 'None'] },
+    { k: 'site', label: 'Site', val: (d) => [d.site || 'Unknown'] },
+    { k: 'dept', label: 'Department', val: (d) => [d.dept || 'Unknown'] },
+    { k: 'coll', label: 'SCCM collection', val: (d) => (d.coll.length ? d.coll : [d.src.includes('sccm') ? 'No custom collection' : 'Not in SCCM']) },
+    { k: 'found', label: 'Found by', val: null, order: ['Both', 'Bworld Secure only', 'Defender only'] },
+  ];
+  const FOUND = { 1: 'Bworld Secure only', 2: 'Defender only', 3: 'Both' };
+
+  function renderCve(view, id) {
+    if (!AGG) aggregate();
+    const vi = M.vIdx.get(id);
+    if (vi == null) { view.innerHTML = `<div class="card empty">${esc(id)} is not on any device in the current data. <a href="#/vulns">Back to the list</a></div>`; return; }
+    const v = M.vulns[vi];
+    if (state.cveFor !== id) { state.cveFor = id; state.cveFilters = {}; state.limit.cvedev = 200; }
+    const hits = devicesForCve(vi);
+    const all = Array.from(hits.entries()).map(([di, e]) => ({ d: M.devices[di], f: e.f, gs: e.gs }));
+    const valOf = (m, r) => (m.k === 'found' ? [FOUND[r.f]] : m.val(r.d));
+    const filt = state.cveFilters;
+    const pass = (r, skip) => Object.keys(filt).every((k) => k === skip || valOf(MEASURES.find((m) => m.k === k), r).includes(filt[k]));
+    const rows = all.filter((r) => pass(r));
+
+    // Fixes: one line per distinct fix, with device counts.
+    const fixes = new Map();
+    for (const r of rows) for (const gi of r.gs) {
+      const g = M.groups[gi];
+      const key = `${g.k}|${g.fix}|${g.k === 'os' ? g.l : g.prod}`;
+      const e = fixes.get(key) || { g, n: new Set() };
+      e.n.add(r.d.i); fixes.set(key, e);
+    }
+    const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
+      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div></div>`).join('');
+
+    const cards = MEASURES.map((m) => {
+      const counts = new Map();
+      const base = all.filter((r) => pass(r, m.k));
+      for (const r of base) for (const val of valOf(m, r)) counts.set(val, (counts.get(val) || 0) + 1);
+      let entries = Array.from(counts.entries());
+      if (m.order) entries.sort((a, b) => m.order.indexOf(a[0]) - m.order.indexOf(b[0]));
+      else entries.sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+      const open = state.openMeasure === m.k;
+      const limit = open ? 60 : 8;
+      return `<div class="card"><div class="card-head"><h2>${esc(m.label)}</h2><span class="sub">${fmt(entries.length)} values</span>${filt[m.k] ? `<span class="spacer"></span><button class="ghost" data-clear="${m.k}" type="button">Clear</button>` : ''}</div>
+        ${entries.length ? barList(entries, base.length, m.k, filt[m.k], limit) : '<div class="muted">No values</div>'}
+        ${entries.length > 8 ? `<div class="axis-note"><button class="ghost" data-open="${m.k}" type="button">${open ? 'Show top 8' : `Show all ${fmt(entries.length)}`}</button></div>` : ''}</div>`;
+    }).join('');
+
+    const get = { n: (r) => r.d.nl, src: (r) => srcLabel(r.d), os: (r) => r.d.osLabel, b: (r) => r.d.b, patch: (r) => (STATUS[r.d.status] || STATUS.none).order,
+      m: (r) => r.d.m, seen: (r) => (r.d.age == null ? 1e9 : r.d.age), u: (r) => r.d.u, site: (r) => r.d.site, dept: (r) => r.d.dept, found: (r) => r.f };
+    Object.assign(get, devGets((r) => r.d), { found: (r) => r.f });
+    const [sk, sd] = state.sort.cvedev; sortRows(rows, sk, sd, get);
+    const shown = rows.slice(0, state.limit.cvedev);
+    const cols = devCols((r) => r.d, [{ k: 'found', h: 'Found by', td: (r) => `<td class="nowrap">${esc(FOUND[r.f])}</td>` }],
+      ['n', 'src', 'os', 'b', 'patch', 'm', 'seen', 'u', 'site', 'dept', 'found']);
+    const chips = Object.keys(filt).map((k) => `<button class="ghost" data-clear="${k}" type="button">${esc(MEASURES.find((m) => m.k === k).label)}: ${esc(filt[k])} &#10005;</button>`).join(' ');
+    const links = [`<a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">NVD</a>`];
+    if ((v.src || []).includes('msrc')) links.push(`<a href="https://msrc.microsoft.com/update-guide/vulnerability/${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">Microsoft</a>`);
+    if (v.kev) links.push(`<a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">CISA</a>`);
+
+    view.innerHTML = `
+      <div class="card">
+        <div class="drawer-head"><div><a href="#/vulns">&larr; All vulnerabilities</a><h2 class="mono" style="margin-top:6px">${esc(v.id)}</h2><div>${esc(v.t)}</div></div></div>
+        <div class="cve-top">
+          <dl class="kv">
+            <dt>Severity</dt><dd>${sevHtml(v.sev)} ${v.cvss != null ? `· CVSS ${v.cvss.toFixed(1)}` : ''}</dd>
+            <dt>Exploitation</dt><dd>${exploitHtml(v) || 'No exploitation reported'}${v.dx ? ` <span class="muted">Defender: ${esc(v.dx)}</span>` : ''}</dd>
+            <dt>EPSS</dt><dd>${epssHtml(v)}</dd>
+            ${v.kev ? `<dt>CISA dates</dt><dd>Added ${esc(v.kev.a)} · due ${esc(v.kev.d)}${v.kevDue ? ' <b>(overdue)</b>' : ''}</dd><dt>CISA action</dt><dd>${esc(v.kev.act)}</dd>` : ''}
+            ${v.prod ? `<dt>Products</dt><dd>${esc(v.prod)}</dd>` : ''}
+            ${(v.kb || []).length ? `<dt>Microsoft KBs</dt><dd>${v.kb.map((k) => 'KB' + esc(k)).join(', ')}</dd>` : ''}
+            <dt>Published</dt><dd>${esc((v.pub || '').slice(0, 10))}</dd>
+            ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
+            <dt>More</dt><dd>${links.join(' · ')}</dd>
+          </dl>
+          <div><h3>How to fix</h3>${fixHtml || '<div class="muted">No fix data</div>'}</div>
+        </div>
+      </div>
+      <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} affected devices</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
+      <div class="grid cols-3">${cards}</div>
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
+        ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
+        ${moreHtml('cvedev', shown.length, rows.length)}
+      </div>`;
+    wireTips(view);
+    const rr = () => renderCve(view, id);
+    wireSort(view, 'cvedev', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
+    const pick = (el) => { const m = el.dataset.m, val = el.dataset.v; if (filt[m] === val) delete filt[m]; else filt[m] = val; rr(); };
+    $$('.bars [data-m]', view).forEach((el) => { el.addEventListener('click', () => pick(el)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(el); }); });
+    $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
+    $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
+    $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial'],
+      rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn])));
+  }
+
+  // ------------------------------------------------------------------ view: devices
+  function renderDevices(view) {
+    if (!AGG) aggregate();
+    if (!DSTATS) deviceStats();
+    const q = state.dq.toLowerCase();
+    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q)));
+    const S = DSTATS;
+    const get = Object.assign(devGets((d) => d), {
+      cves: (d) => S[d.i].n, kev: (d) => S[d.i].kev * 1e6 + S[d.i].risk, crit: (d) => S[d.i].crit, risk: (d) => S[d.i].risk });
+    const [sk, sd] = state.sort.devices; sortRows(rows, sk, sd, get);
+    const shown = rows.slice(0, state.limit.devices);
+    const cols = devCols((d) => d, [
+      { k: 'cves', h: 'CVEs', num: true, td: (d) => `<td class="num">${fmt(S[d.i].n)}</td>` },
+      { k: 'kev', h: 'Known exploited', num: true, td: (d) => `<td class="num">${S[d.i].kev ? `<b>${fmt(S[d.i].kev)}</b>` : '0'}</td>` },
+      { k: 'crit', h: 'Critical', num: true, td: (d) => `<td class="num">${fmt(S[d.i].crit)}</td>` },
+      { k: 'risk', h: 'Priority', num: true, title: 'Sum of the weights of its CVEs', td: (d) => `<td class="num">${fmt(S[d.i].risk)}</td>` },
+    ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
+    view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
+      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, OS, site, department"></label> ${colsBtn('devices')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
+    const rr = () => renderDevices(view);
+    wireSort(view, 'devices', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
+    let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
+    $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections'],
+      rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; ')]; })));
+  }
+
+  function openDevice(di) {
+    const d = M.devices[di];
+    const cves = new Map();
+    // One fix per product: a Defender finding for the same product joins the Bworld Secure fix.
+    const byProd = new Map();
+    for (const gi of d.g) {
+      const g = M.groups[gi];
+      const lists = state.f.possible ? [g.ci, g.pi] : [g.ci];
+      const fx = byProd.get(g.prodL) || { gs: [], set: new Set(), f: 0 };
+      let n = 0;
+      for (const list of lists) for (const c of list) {
+        const e = cves.get(c) || { f: 0 };
+        e.f |= g.k === 'dfd' ? 2 : 1; cves.set(c, e); fx.set.add(c); n++;
+      }
+      if (!n) continue;
+      fx.gs.push(g); fx.f |= g.k === 'dfd' ? 2 : 1; byProd.set(g.prodL, fx);
+    }
+    const fixes = Array.from(byProd.values()).map((fx) => {
+      const own = fx.gs.filter((g) => g.k !== 'dfd');
+      const main = own.length ? own : fx.gs;
+      const whats = [...new Set(main.map((g) => g.fix || 'Update the affected software'))];
+      const g0 = main[0];
+      let kev = 0; for (const c of fx.set) if (M.vulns[c].kev) kev++;
+      return { whats, g: g0, n: fx.set.size, kev, f: fx.f };
+    });
+    fixes.sort((a, b) => b.kev - a.kev || b.n - a.n);
+    const list = Array.from(cves.entries()).map(([c, e]) => ({ v: M.vulns[c], f: e.f })).sort((a, b) => b.v.w - a.v.w);
+    const dr = $('#drawer');
+    dr.innerHTML = `<div class="drawer-head"><div><h2>${esc(d.n)}</h2><div class="muted">${esc(srcLabel(d))}</div></div><button class="ghost close" type="button">Close</button></div>
+      <dl class="kv">
+        <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>Patch status</dt><dd>${statusHtml(d.status)}</dd>
+        <dt>Model</dt><dd>${esc(d.m) || '-'}</dd><dt>Serial</dt><dd>${esc(d.sn) || '-'}</dd><dt>Primary user</dt><dd>${esc(d.u) || '-'}</dd>
+        <dt>Site</dt><dd>${esc(d.site) || '-'}</dd><dt>Department</dt><dd>${esc(d.dept) || '-'}</dd>
+        <dt>SCCM collections</dt><dd>${esc(d.coll.join(', ')) || '-'}</dd><dt>Last seen</dt><dd>${esc(seenText(d))}</dd>
+        ${d.cmp ? `<dt>Intune compliance</dt><dd>${esc(d.cmp)}</dd>` : ''}${d.dx ? `<dt>Defender exposure</dt><dd>${esc(d.dx)}</dd>` : ''}
+      </dl>
+      <h3 class="section">What to fix (${fixes.length})</h3>
+      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div></div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
+      <h3 class="section">Vulnerabilities (${fmt(list.length)}, highest weight first)</h3>
+      <div class="table-wrap"><table class="data"><thead><tr><th>CVE</th><th>Vulnerability</th><th>Severity</th><th>Exploitation</th><th>Found by</th></tr></thead><tbody>
+      ${list.slice(0, 300).map((x) => `<tr data-cve="${esc(x.v.id)}" tabindex="0"><td class="mono nowrap">${esc(x.v.id)}</td><td>${esc(x.v.t)}</td><td>${sevHtml(x.v.sev)}</td><td>${exploitHtml(x.v)}</td><td class="nowrap">${FOUND[x.f]}</td></tr>`).join('')}
+      </tbody></table></div>${list.length > 300 ? `<div class="more">Showing the top 300 of ${fmt(list.length)}. Export the device list for the full set.</div>` : ''}`;
+    dr.hidden = false; $('#scrim').hidden = false;
+    $('.close', dr).focus();
+    $('.close', dr).addEventListener('click', closeDrawer);
+    rowActivate(dr, 'tr[data-cve]', (tr) => { closeDrawer(); location.hash = '#/cve/' + encodeURIComponent(tr.dataset.cve); });
+  }
+  function closeDrawer() { $('#drawer').hidden = true; $('#scrim').hidden = true; }
+  $('#scrim').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+
+  // ------------------------------------------------------------------ view: products
+  function renderProducts(view) {
+    if (!AGG) aggregate();
+    const mask = AGG.mask;
+    const P = new Map();
+    for (const g of M.groups) {
+      if (!g.ci.length && !(state.f.possible && g.pi.length)) continue;
+      const devs = g.devs.filter((d) => mask[d]);
+      if (!devs.length) continue;
+      const key = g.prodL;
+      const e = P.get(key) || { name: g.prod, cves: new Set(), devs: new Set(), kinds: new Set() };
+      for (const c of g.ci) e.cves.add(c);
+      if (state.f.possible) for (const c of g.pi) e.cves.add(c);
+      for (const d of devs) e.devs.add(d);
+      e.kinds.add(g.k === 'dfd' ? 2 : 1);
+      P.set(key, e);
+    }
+    const rows = Array.from(P.values()).map((e) => {
+      let kev = 0, crit = 0, high = 0;
+      for (const c of e.cves) { const v = M.vulns[c]; if (v.kev) kev++; if (v.sev === 'Critical') crit++; if (v.sev === 'High') high++; }
+      return { name: e.name, cves: e.cves.size, kev, crit, high, devices: e.devs.size, by: FOUND[Array.from(e.kinds).reduce((a, b) => a | b, 0)] };
+    });
+    const get = { prod: (r) => r.name.toLowerCase(), cves: (r) => r.cves, kev: (r) => r.kev, crit: (r) => r.crit, high: (r) => r.high, devices: (r) => r.devices, by: (r) => r.by };
+    const [sk, sd] = state.sort.products; sortRows(rows, sk, sd, get);
+    const cols = [
+      { k: 'prod', h: 'Product', td: (r) => `<td><b>${esc(r.name)}</b></td>` },
+      { k: 'devices', h: 'Devices affected', num: true, td: (r) => `<td class="num">${fmt(r.devices)}</td>` },
+      { k: 'cves', h: 'CVEs', num: true, td: (r) => `<td class="num">${fmt(r.cves)}</td>` },
+      { k: 'kev', h: 'Known exploited', num: true, td: (r) => `<td class="num">${r.kev ? `<b>${fmt(r.kev)}</b>` : '0'}</td>` },
+      { k: 'crit', h: 'Critical', num: true, td: (r) => `<td class="num">${fmt(r.crit)}</td>` },
+      { k: 'high', h: 'High', num: true, off: true, td: (r) => `<td class="num">${fmt(r.high)}</td>` },
+      { k: 'by', h: 'Found by', td: (r) => `<td>${esc(r.by)}</td>` },
+    ];
+    const shown = rows.slice(0, state.limit.products);
+    view.innerHTML = `<div class="card"><div class="card-head"><h2>Products with vulnerabilities</h2><span class="sub">Click a product to list its vulnerabilities.</span><span class="spacer"></span>${colsBtn('products')} <button class="ghost" id="pExport" type="button">Export CSV</button></div>
+      ${tableHtml('products', cols, shown, (r) => `data-prod="${esc(r.name)}"`, 'No products match.')}
+      ${moreHtml('products', shown.length, rows.length)}</div>`;
+    const rr = () => renderProducts(view);
+    wireSort(view, 'products', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-prod]', (tr) => { state.v.prod = tr.dataset.prod; AGG = null; DSTATS = null; location.hash = '#/vulns'; });
+    $('#pExport', view).addEventListener('click', () => csvDownload(`products-${today}.csv`, ['Product', 'Devices affected', 'CVEs', 'Known exploited', 'Critical', 'Found by'], rows.map((r) => [r.name, r.devices, r.cves, r.kev, r.crit, r.by])));
+  }
+
+  // ------------------------------------------------------------------ view: coverage
+  function renderCoverage(view) {
+    if (!AGG) aggregate();
+    const mask = AGG.mask;
+    const lists = {
+      notDefender: { label: 'Computers not in Defender', help: 'Windows, macOS and Linux devices in SCCM or Intune with no matching Defender machine. Check Defender onboarding.', test: (d) => (d.pl === 'Windows' || d.pl === 'macOS' || d.pl === 'Linux') && (d.src.includes('sccm') || d.src.includes('intune')) && !d.src.includes('defender') },
+      defOnly: { label: 'In Defender only', help: 'Defender sees these machines, but SCCM and Intune do not manage them.', test: (d) => d.src.length === 1 && d.src[0] === 'defender' },
+      noPatch: { label: 'Patch level not reported', help: 'Windows devices with no full build number. Patch status cannot be checked.', test: (d) => d.status === 'unknown' },
+      unsupported: { label: 'Unsupported Windows version', help: 'Windows versions that no longer get monthly security updates.', test: (d) => d.status === 'unsupported' },
+      stale: { label: `Not seen in ${D.meta.staleDays} days`, help: 'Hidden from other views unless the stale filter is on.', test: (d) => d.stale, ignoreMask: true },
+    };
+    const by = { SCCM: 0, Intune: 0, 'Defender only': 0 };
+    for (const d of M.devices) if (mask[d.i]) by[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : 'Defender only']++;
+    const parts = [{ label: 'SCCM', n: by.SCCM, color: 'var(--s1)' }, { label: 'Intune', n: by.Intune, color: 'var(--s2)' }, { label: 'Defender only', n: by['Defender only'], color: 'var(--s3)' }];
+    const counts = {};
+    for (const k of Object.keys(lists)) counts[k] = M.devices.filter((d) => (lists[k].ignoreMask ? true : mask[d.i]) && lists[k].test(d)).length;
+    const cur = lists[state.coverageList] ? state.coverageList : 'notDefender';
+    const L = lists[cur];
+    const rows = M.devices.filter((d) => (L.ignoreMask ? true : mask[d.i]) && L.test(d));
+    const [sk, sd] = state.sort.coverage; sortRows(rows, sk, sd, devGets((d) => d));
+    const cols = devCols((d) => d, [], ['n', 'src', 'os', 'b', 'seen', 'u', 'site']);
+    const shown = rows.slice(0, state.limit.coverage);
+    const srcCards = (D.meta.sources || []).map((s) => `<div class="tile"><div class="label">${esc(s.name)}</div><div class="value">${s.ok ? fmt(s.devices) : 'Failed'}</div><div class="delta ${s.ok ? '' : 'bad'}">${s.ok ? 'devices read in the last run' : esc(s.error || '')}</div></div>`).join('');
+    view.innerHTML = `
+      <div class="card"><div class="card-head"><h2>Where devices come from</h2><span class="sub">${fmt(AGG.maskN)} devices in view</span></div>
+        <div class="tiles" style="margin-bottom:14px">${srcCards}</div>
+        ${segBar(parts, AGG.maskN, 'Devices by managing source')}
+      </div>
+      <div class="tiles" style="margin:16px 0">${Object.keys(lists).map((k) => `<div class="tile link" data-list="${k}" tabindex="0" role="button" ${k === cur ? 'style="border-color:var(--accent)"' : ''}><div class="label">${esc(lists[k].label)}</div><div class="value">${fmt(counts[k])}</div><div class="delta">${esc(lists[k].help)}</div></div>`).join('')}</div>
+      <div class="card"><div class="card-head"><h2>${esc(L.label)}</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('coverage')} <button class="ghost" id="covExport" type="button">Export CSV</button></div>
+        ${tableHtml('coverage', cols, shown, (d) => `data-dev="${d.i}"`, 'None.')}${moreHtml('coverage', shown.length, rows.length)}</div>`;
+    fitSegLabels(view); wireTips(view);
+    const rr = () => renderCoverage(view);
+    wireSort(view, 'coverage', rr); wireMore(view, rr);
+    $$('[data-list]', view).forEach((t) => { const go = () => { state.coverageList = t.dataset.list; state.limit.coverage = 200; rr(); }; t.addEventListener('click', go); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
+    rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
+    $('#covExport', view).addEventListener('click', () => csvDownload(`coverage-${cur}-${today}.csv`, ['Device', 'Source', 'OS', 'Build or version', 'Last seen', 'Primary user', 'Site', 'Serial'], rows.map((d) => [d.n, srcLabel(d), d.osLabel, d.b, d.ls, d.u, d.site, d.sn])));
+  }
+
+  // ------------------------------------------------------------------ view: management report
+  // A printable report: where we are, where we need to go, and the top actions.
+  // Fixed light colours so it prints and exports the same in any theme.
+  const RX = { good: '#0aac23', warning: '#fbb315', serious: '#f18a59', critical: '#dc3c3d', none: '#b8b8b8', s1: '#257de0', s2: '#f47230', s3: '#00b894' };
+  const RPT_DEFAULTS = { OrgName: '', PreparedBy: '', TargetPatchPct: 95, TargetKevPct: 5, TargetDays: 30 };
+  const RPT_CSS = `
+.rpt{font-family:"Segoe UI",system-ui,-apple-system,Arial,sans-serif;color:#191919;font-size:13.5px;line-height:1.5;max-width:860px;margin:0 auto}
+.rpt *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.rpt h1{font-size:30px;margin:6px 0 4px;font-weight:650;letter-spacing:-.01em}
+.rpt h2{font-size:19px;margin:30px 0 10px;padding-bottom:6px;border-bottom:2px solid #191919}
+.rpt h3{font-size:12px;margin:22px 0 8px;color:#5c5c5c;text-transform:uppercase;letter-spacing:.05em}
+.rpt p{margin:6px 0}
+.rpt-cover{padding:4px 0 14px;border-bottom:1px solid #e0e0e0}
+.rpt-brand{font-weight:700;color:#1757ac;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+.rpt-meta{color:#5c5c5c}.rpt-scope{color:#5c5c5c;font-size:12.5px;margin-top:4px}
+.rpt-demo{margin:10px 0;padding:8px 12px;border:1.5px solid #dc3c3d;color:#b42324;font-weight:600}
+.rpt-lead{font-size:15px;line-height:1.6;margin:10px 0 16px}
+.rpt-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.rpt-kpi{border:1px solid #e0e0e0;border-top:4px solid #257de0;padding:10px 12px}
+.rpt-kpi .v{font-size:28px;font-weight:650;line-height:1.1}
+.rpt-kpi .l{font-size:12px;color:#5c5c5c;margin-top:3px}
+.rpt-kpi .t{font-size:12px;margin-top:6px}
+.rpt-ok{color:#006c10;font-weight:600}.rpt-gap{color:#b42324;font-weight:600}
+.rpt-seg{display:flex;gap:2px;height:22px}.rpt-seg div{height:100%}
+.rpt-seg div:first-child{border-radius:3px 0 0 3px}.rpt-seg div:last-child{border-radius:0 3px 3px 0}
+.rpt-legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px;font-size:12.5px}
+.rpt-legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.rpt-bars{display:grid;grid-template-columns:minmax(150px,230px) 1fr;gap:6px 12px;align-items:center}
+.rb-l{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rb-t{display:flex;align-items:center;gap:8px}.rb-b{height:14px;border-radius:0 3px 3px 0;min-width:2px}
+.rb-t span{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}.rb-t em{color:#5c5c5c;font-style:normal}
+.rpt table{width:100%;border-collapse:collapse;font-size:12.5px}
+.rpt th{text-align:left;font-weight:600;color:#5c5c5c;border-bottom:1.5px solid #191919;padding:6px 8px;vertical-align:bottom}
+.rpt td{border-bottom:1px solid #e7e7e7;padding:7px 8px;vertical-align:top}
+.rpt td.n,.rpt th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rpt td .sub{color:#5c5c5c;font-size:12px}
+.rpt-mark{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.rpt-grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.rpt-notes li{margin:4px 0}
+.rpt-foot{margin-top:28px;color:#8a8a8a;font-size:11.5px;border-top:1px solid #e7e7e7;padding-top:8px}
+.rpt-break{break-before:page}
+.rpt tr,.rpt-kpi,.rpt-bars,.rpt svg{break-inside:avoid}
+.rpt h2,.rpt h3{break-after:avoid}
+@page{size:letter;margin:16mm 14mm}
+body.rpt-doc{margin:28px;background:#fff}
+@media (max-width:720px){.rpt-kpis{grid-template-columns:1fr 1fr}.rpt-grid2{grid-template-columns:1fr}}`;
+
+  function actionKey(g) {
+    if (g.k === 'os') return (g.st === 'unsupported' ? 'osu|' : 'os|') + g.prod;
+    if (g.k === 'dfd' && /^windows/i.test(g.prod)) return 'os|' + g.prod;
+    return 'p|' + g.prodL;
+  }
+  function actionLabel(a) {
+    if (a.kind === 'os') return /^windows/i.test(a.prod) ? `Install the latest monthly update on ${a.prod}` : `Update ${a.prod} devices to the latest version`;
+    if (a.kind === 'osu') return `Upgrade ${a.prod} devices to a supported version`;
+    return `Update ${a.prod}`;
+  }
+
+  function reportModel(cfg) {
+    if (!AGG) aggregate();
+    const ds = DSTATS || deviceStats();
+    const mask = AGG.mask, N = AGG.maskN;
+    const lists = (g) => (state.f.possible ? g.ci.concat(g.pi) : g.ci);
+    let withKev = 0, withAny = 0, windows = 0, notDef = 0, defOnly = 0;
+    const st = {}, src = { SCCM: 0, Intune: 0, 'Defender only': 0 };
+    for (const d of M.devices) {
+      if (!mask[d.i]) continue;
+      const s = ds[d.i]; if (s.kev) withKev++; if (s.n) withAny++;
+      if (d.pl === 'Windows') { windows++; st[d.status] = (st[d.status] || 0) + 1; }
+      const managed = d.src.includes('sccm') || d.src.includes('intune');
+      src[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : 'Defender only']++;
+      if ((d.pl === 'Windows' || d.pl === 'macOS' || d.pl === 'Linux') && managed && !d.src.includes('defender')) notDef++;
+      if (!managed) defOnly++;
+    }
+    let cves = 0, kevCves = 0, critCves = 0, overdue = 0;
+    for (const v of M.vulns) { if (!AGG.count[v.i]) continue; cves++; if (v.kev) kevCves++; if (v.sev === 'Critical') critCves++; if (v.kevDue) overdue++; }
+    const stale = M.devices.filter((d) => d.stale).length;
+    const current = st.current || 0, unsupported = st.unsupported || 0;
+
+    // Actions: one per product (one per Windows family), Defender findings joined in.
+    const A = new Map(); const gKev = []; const kp = new Map();
+    M.groups.forEach((g, gi) => {
+      const cs = lists(g);
+      gKev[gi] = cs.some((c) => M.vulns[c].kev);
+      if (!cs.length) return;
+      const devs = g.devs.filter((x) => mask[x]); if (!devs.length) return;
+      const key = actionKey(g);
+      let e = A.get(key);
+      if (!e) { e = { key, kind: key.split('|')[0], prod: g.prod, fixes: new Set(), devs: new Set(), kevDevs: new Set(), cves: new Set() }; A.set(key, e); }
+      if (g.k === 'app' || g.k === 'kb') { if (g.fix) e.fixes.add(g.fix); }
+      for (const x of devs) { e.devs.add(x); if (gKev[gi]) e.kevDevs.add(x); }
+      for (const c of cs) e.cves.add(c);
+      if (gKev[gi]) { const p = kp.get(g.prodL) || { name: g.prod, devs: new Set() }; for (const x of devs) p.devs.add(x); kp.set(g.prodL, p); }
+    });
+    const actions = Array.from(A.values()).map((e) => {
+      let kev = 0, crit = 0; for (const c of e.cves) { const v = M.vulns[c]; if (v.kev) kev++; if (v.sev === 'Critical') crit++; }
+      return Object.assign(e, { kev, crit, nDev: e.devs.size, nKevDev: e.kevDevs.size, nCve: e.cves.size, label: actionLabel(e) });
+    }).sort((a, b) => b.nKevDev - a.nKevDev || b.crit * b.nDev - a.crit * a.nDev || b.nDev - a.nDev);
+    const top = actions.slice(0, 10);
+    const topKeys = new Set(top.map((a) => a.key));
+    let cleared = 0;
+    for (const d of M.devices) {
+      if (!mask[d.i] || !ds[d.i].kev) continue;
+      if (d.g.every((gi) => !gKev[gi] || topKeys.has(actionKey(M.groups[gi])))) cleared++;
+    }
+    const kevProducts = Array.from(kp.values()).map((p) => [p.name, p.devs.size]).sort((a, b) => b[1] - a[1]).slice(0, 8);
+
+    const tp = +cfg.TargetPatchPct, tk = +cfg.TargetKevPct, days = +cfg.TargetDays;
+    const needCurrent = Math.max(0, Math.ceil((tp / 100) * windows) - current);
+    const kevAllowed = Math.floor((tk / 100) * N);
+    const needKev = Math.max(0, withKev - kevAllowed);
+    const gen = new Date(D.meta.generated);
+    const targets = [
+      { m: 'Windows devices on the current monthly update', now: `${pct(current, windows)}%`, target: `${tp}% or more`, met: needCurrent === 0, gap: `${fmt(needCurrent)} more devices`, csv: [pct(current, windows), tp] },
+      { m: 'Devices with a known exploited vulnerability', now: `${pct(withKev, N)}% (${fmt(withKev)})`, target: `${tk}% or less`, met: needKev === 0, gap: `${fmt(needKev)} fewer devices`, csv: [pct(withKev, N), tk] },
+      { m: 'Known exploited vulnerabilities past the CISA due date', now: fmt(overdue), target: '0', met: !overdue, gap: `${fmt(overdue)} to close`, csv: [overdue, 0] },
+      { m: 'Windows devices on unsupported versions', now: fmt(unsupported), target: '0', met: !unsupported, gap: `${fmt(unsupported)} to upgrade`, csv: [unsupported, 0] },
+      { m: 'Computers not in Defender', now: fmt(notDef), target: '0', met: !notDef, gap: `${fmt(notDef)} to onboard`, csv: [notDef, 0] },
+      { m: `Devices not seen in ${D.meta.staleDays} days`, now: fmt(stale), target: '0', met: !stale, gap: `${fmt(stale)} to check or retire`, csv: [stale, 0] },
+    ];
+    const hist = HIST.filter((h) => !!h.demo === !!D.meta.demo && h.devices);
+    return { N, withKev, withAny, windows, st, src, current, unsupported, notDef, defOnly, stale, cves, kevCves, critCves, overdue,
+      actions, top, cleared, kevProducts, targets, kevAllowed, needCurrent, tp, tk, days, gen, due: new Date(gen.getTime() + days * day), hist, cfg };
+  }
+
+  const longDate = (d) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+  function scopeText(R) {
+    const f = state.f;
+    const srcT = { all: 'SCCM, Intune and Defender', sccm: 'SCCM', intune: 'Intune', defender: 'Defender', nodef: 'SCCM and Intune, not in Defender', defonly: 'Defender only' }[f.src];
+    const platT = { all: '', wc: 'Windows clients', ws: 'Windows servers', mac: 'macOS', ios: 'iOS and iPadOS', android: 'Android', other: 'other platforms' }[f.plat];
+    return `${fmt(R.N)} devices from ${srcT}${platT ? `, ${platT} only` : ''}. ${f.stale ? 'Includes' : 'Excludes'} devices not seen in ${D.meta.staleDays} days.${f.possible ? ' Includes possible software matches.' : ''}`;
+  }
+  function summaryText(R) {
+    const s = [`On ${longDate(R.gen)}, ${fmt(R.withAny)} of ${fmt(R.N)} devices (${pct(R.withAny, R.N)}%) had at least one known vulnerability.`];
+    if (R.withKev) s.push(`${fmt(R.withKev)} devices (${pct(R.withKev, R.N)}%) have a vulnerability that attackers are known to use, from the CISA known exploited list.`);
+    else s.push('No device has a vulnerability from the CISA known exploited list.');
+    if (R.windows) s.push(`${pct(R.current, R.windows)}% of Windows devices have the current monthly update. The target is ${R.tp}%.`);
+    if (R.withKev && R.top.length) s.push(`The ${R.top.length} actions in this report clear every known exploited vulnerability from ${fmt(R.cleared)} of those ${fmt(R.withKev)} devices (${pct(R.cleared, R.withKev)}%).`);
+    return s;
+  }
+  function rptBars(rows) {
+    const max = Math.max(1, ...rows.map((r) => r[1]));
+    return `<div class="rpt-bars">${rows.map(([l, n, color, note]) => `<div class="rb-l" title="${esc(l)}">${esc(l)}</div><div class="rb-t"><div class="rb-b" style="width:${(n / max) * 82}%;background:${color}"></div><span>${fmt(n)}${note ? ` <em>${esc(note)}</em>` : ''}</span></div>`).join('')}</div>`;
+  }
+  function rptTrend(hist) {
+    const pts = hist.map((h) => ({ d: h.date, kev: (h.kevDevices / h.devices) * 100, cur: h.windows ? (h.current / h.windows) * 100 : null }));
+    if (pts.length < 2) return '';
+    const W = 680, H = 210, L = 40, Rm = 170, T = 12, B = 26;
+    const x = (i) => L + (i * (W - L - Rm)) / (pts.length - 1);
+    const y = (v) => T + ((100 - v) * (H - T - B)) / 100;
+    const grid = [0, 25, 50, 75, 100].map((v) => `<line x1="${L}" x2="${W - Rm}" y1="${y(v)}" y2="${y(v)}" stroke="#e7e7e7"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5c5c5c">${v}%</text>`).join('');
+    const series = [{ k: 'cur', name: 'Windows up to date', c: RX.s1 }, { k: 'kev', name: 'Devices with a known exploited CVE', c: RX.s2 }]
+      .filter((s) => pts.some((p) => p[s.k] != null));
+    const ends = series.map((s) => ({ s, v: pts[pts.length - 1][s.k], ly: y(pts[pts.length - 1][s.k]) }));
+    if (ends.length === 2 && Math.abs(ends[0].ly - ends[1].ly) < 26) { const mid = (ends[0].ly + ends[1].ly) / 2, up = ends[0].ly <= ends[1].ly ? 0 : 1; ends[up].ly = mid - 13; ends[1 - up].ly = mid + 13; }
+    const lines = series.map((s) => `<polyline fill="none" stroke="${s.c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts.map((p, i) => (p[s.k] == null ? '' : `${x(i)},${y(p[s.k])}`)).join(' ')}"/><circle cx="${x(pts.length - 1)}" cy="${y(pts[pts.length - 1][s.k])}" r="4" fill="${s.c}" stroke="#fff" stroke-width="2"/>`).join('');
+    const labels = ends.map((e) => `<text x="${x(pts.length - 1) + 12}" y="${e.ly + 4}" font-size="11.5" fill="#191919"><tspan font-weight="600">${Math.round(e.v)}%</tspan> ${esc(e.s.name)}</text>`).join('');
+    const xl = `<text x="${L}" y="${H - 6}" font-size="11" fill="#5c5c5c">${esc(pts[0].d)}</text><text x="${W - Rm}" y="${H - 6}" font-size="11" fill="#5c5c5c" text-anchor="end">${esc(pts[pts.length - 1].d)}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Trend of Windows devices up to date and devices with a known exploited vulnerability">${grid}${lines}${labels}${xl}</svg>`;
+  }
+
+  function reportHtml(R) {
+    const c = R.cfg;
+    const statusParts = [['current', 'Up to date', RX.good], ['behind1', '1 month behind', RX.warning], ['behind2', '2+ months behind', RX.serious], ['unsupported', 'Unsupported version', RX.critical], ['unknown', 'Not reported', RX.none]]
+      .map(([k, l, col]) => ({ n: R.st[k] || 0, l, col }));
+    const kpi = (v, l, t) => `<div class="rpt-kpi"><div class="v">${v}</div><div class="l">${l}</div>${t ? `<div class="t">${t}</div>` : ''}</div>`;
+    const met = (ok, gap) => (ok ? '<span class="rpt-ok">&#10003; On target</span>' : `<span class="rpt-gap">&#9650; Gap: ${esc(gap)}</span>`);
+    const T = R.targets;
+    const srcOk = (D.meta.sources || []).filter((s) => s.ok).map((s) => `${s.name}: ${fmt(s.devices)} devices`).join('; ');
+    return `<div class="rpt">
+  <section class="rpt-cover">
+    <div class="rpt-brand">Bworld Secure</div>
+    <h1>Vulnerability status report</h1>
+    <div class="rpt-meta">${esc(c.OrgName ? c.OrgName + ' · ' : '')}${esc(longDate(R.gen))}${c.PreparedBy ? ` · Prepared by ${esc(c.PreparedBy)}` : ''}</div>
+    <div class="rpt-scope">Scope: ${esc(scopeText(R))}</div>
+    ${D.meta.demo ? '<div class="rpt-demo">Demo data: the devices in this report are made up.</div>' : ''}
+  </section>
+  <section>
+    <h2>Summary</h2>
+    <p class="rpt-lead">${summaryText(R).map(esc).join(' ')}</p>
+    <div class="rpt-kpis">
+      ${kpi(`${pct(R.withKev, R.N)}%`, `Devices with a known exploited vulnerability (${fmt(R.withKev)})`, met(T[1].met, T[1].gap) + `<div class="sub">Target: ${esc(T[1].target)}</div>`)}
+      ${kpi(`${pct(R.current, R.windows)}%`, 'Windows devices on the current monthly update', met(T[0].met, T[0].gap) + `<div class="sub">Target: ${esc(T[0].target)}</div>`)}
+      ${kpi(fmt(R.overdue), 'Known exploited vulnerabilities past the CISA due date', met(T[2].met, T[2].gap))}
+      ${kpi(fmt(R.cleared), `Devices the top ${R.top.length} actions clear of known exploited vulnerabilities`, `<span class="sub">${pct(R.cleared, R.withKev)}% of exposed devices</span>`)}
+    </div>
+  </section>
+  <section>
+    <h2>Where we are</h2>
+    <h3>Windows patch status (${fmt(R.windows)} devices)</h3>
+    <div class="rpt-seg">${statusParts.filter((p) => p.n).map((p) => `<div style="width:${(p.n / Math.max(1, R.windows)) * 100}%;background:${p.col}"></div>`).join('')}</div>
+    <div class="rpt-legend">${statusParts.map((p) => `<span><i style="background:${p.col}"></i>${esc(p.l)} <b>${fmt(p.n)}</b> (${pct(p.n, R.windows)}%)</span>`).join('')}</div>
+    ${R.kevProducts.length ? `<h3>Products behind the known exploited exposure (devices)</h3>${rptBars(R.kevProducts.map(([l, n]) => [l, n, RX.s1, `${pct(n, R.N)}%`]))}` : ''}
+    ${R.hist.length > 1 ? `<h3>Trend</h3>${rptTrend(R.hist)}` : ''}
+    <div class="rpt-grid2">
+      <div><h3>Where devices come from</h3>${rptBars([['SCCM', R.src.SCCM, RX.s1], ['Intune', R.src.Intune, RX.s2], ['Defender only', R.src['Defender only'], RX.s3]])}</div>
+      <div><h3>Coverage to close</h3><table><tbody>
+        <tr><td>Computers not in Defender</td><td class="n">${fmt(R.notDef)}</td></tr>
+        <tr><td>Devices only in Defender (not managed)</td><td class="n">${fmt(R.defOnly)}</td></tr>
+        <tr><td>Windows devices on unsupported versions</td><td class="n">${fmt(R.unsupported)}</td></tr>
+        <tr><td>Devices not seen in ${D.meta.staleDays} days</td><td class="n">${fmt(R.stale)}</td></tr>
+      </tbody></table></div>
+    </div>
+  </section>
+  <section>
+    <h2>Where we need to go</h2>
+    <p>Targets for <b>${esc(longDate(R.due))}</b>, ${R.days} days after this report.</p>
+    <table><thead><tr><th>Measure</th><th class="n">Now</th><th class="n">Target</th><th>Status</th></tr></thead><tbody>
+      ${T.map((t) => `<tr><td>${esc(t.m)}</td><td class="n">${esc(t.now)}</td><td class="n">${esc(t.target)}</td><td><span class="rpt-mark" style="background:${t.met ? RX.good : RX.critical}"></span>${t.met ? 'On target' : `Gap: ${esc(t.gap)}`}</td></tr>`).join('')}
+    </tbody></table>
+    ${R.withKev ? `<h3>Devices with a known exploited vulnerability</h3>${rptBars([['Now', R.withKev, RX.s2], [`After the top ${R.top.length} actions`, R.withKev - R.cleared, RX.s1], [`Target (${R.tk}% of devices)`, R.kevAllowed, RX.none]])}` : ''}
+    <h3>Action plan, in priority order</h3>
+    <table><thead><tr><th>#</th><th>Action</th><th class="n">Devices</th><th class="n">CVEs fixed</th><th class="n">Known exploited</th><th class="n">Critical</th></tr></thead><tbody>
+      ${R.top.map((a, i) => `<tr><td>${i + 1}</td><td><b>${esc(a.label)}</b>${a.fixes.size ? `<div class="sub">${esc(Array.from(a.fixes).slice(0, 2).join('; '))}</div>` : ''}</td><td class="n">${fmt(a.nDev)}</td><td class="n">${fmt(a.nCve)}</td><td class="n">${fmt(a.kev)}</td><td class="n">${fmt(a.crit)}</td></tr>`).join('') || '<tr><td colspan="6">No actions needed.</td></tr>'}
+    </tbody></table>
+  </section>
+  <section class="rpt-notes">
+    <h3>How to read this report</h3>
+    <ul>
+      <li><b>Known exploited</b> means the vulnerability is on the CISA Known Exploited Vulnerabilities list. Attackers use these now.</li>
+      <li><b>Up to date</b> means the Windows build is at or above the latest monthly update Microsoft released for that version.</li>
+      <li><b>Devices</b> are active devices. A machine found in several tools counts once.</li>
+      <li><b>Actions</b> are ranked by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities. A device is cleared when no known exploited vulnerability is left on it.</li>
+      <li><b>Sources:</b> ${esc(srcOk || 'none')}. Vulnerability data from CISA, Microsoft, NIST NVD and FIRST EPSS.</li>
+    </ul>
+    <div class="rpt-foot">Bworld Secure · data from ${esc(R.gen.toLocaleString('en-US'))}</div>
+  </section>
+</div>`;
+  }
+
+  async function renderReport(view) {
+    let cfg = Object.assign({}, RPT_DEFAULTS);
+    if (SERVER) { const j = await api('api/settings'); if (j && j.config && j.config.Report) cfg = Object.assign(cfg, j.config.Report); }
+    if (route().tab !== 'report') return;
+    if (!$('#rptCss')) { const s = document.createElement('style'); s.id = 'rptCss'; s.textContent = RPT_CSS; document.head.appendChild(s); }
+    const R = reportModel(cfg);
+    const html = reportHtml(R);
+    const stamp = R.gen.toISOString().slice(0, 10);
+    view.innerHTML = `<div class="card rpt-toolbar"><div class="card-head"><h2>Management report</h2><span class="sub">Uses the device filters above. Set the targets and names in Settings.</span><span class="spacer"></span>
+        <button class="primary" id="rPrint" type="button">Print or save as PDF</button>
+        <button class="ghost" id="rHtml" type="button">Download report (HTML)</button>
+        <button class="ghost" id="rCsv" type="button">Download data (CSV)</button>
+        <button class="ghost" id="rCopy" type="button">Copy summary</button><span id="rMsg" class="muted" aria-live="polite"></span></div></div>
+      <div class="rpt-paper">${html}</div>`;
+    $('#rPrint').addEventListener('click', () => {
+      const old = document.title; document.title = `Vulnerability status report ${stamp}`;
+      window.addEventListener('afterprint', () => { document.title = old; }, { once: true });
+      window.print();
+    });
+    $('#rHtml').addEventListener('click', () => {
+      const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vulnerability status report ${stamp}</title><style>${RPT_CSS}</style></head><body class="rpt-doc">${html}</body></html>`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' })); a.download = `vulnerability-report-${stamp}.html`;
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    });
+    $('#rCsv').addEventListener('click', () => {
+      const rows = [
+        ['Summary', 'Devices in scope', R.N, '', ''], ['Summary', 'Devices with any vulnerability', R.withAny, '', ''],
+        ['Summary', 'Devices with a known exploited vulnerability', R.withKev, '', ''], ['Summary', 'Windows devices', R.windows, '', ''],
+        ['Summary', 'Windows devices up to date', R.current, '', ''], ['Summary', 'Distinct CVEs on devices', R.cves, '', ''],
+        ['Summary', 'Known exploited CVEs on devices', R.kevCves, '', ''], ['Summary', 'Critical CVEs on devices', R.critCves, '', ''],
+        ['Summary', `Devices cleared by the top ${R.top.length} actions`, R.cleared, '', ''],
+      ].concat(R.targets.map((t) => ['Target', t.m, t.csv[0], t.csv[1], t.met ? 'On target' : 'Gap: ' + t.gap]))
+        .concat(R.top.map((a, i) => ['Action ' + (i + 1), a.label, a.nDev, '', `${a.nKevDev} devices with a known exploited CVE; ${a.nCve} CVEs; ${a.kev} known exploited; ${a.crit} critical; ${Array.from(a.fixes).join('; ')}`]));
+      csvDownload(`vulnerability-report-${stamp}.csv`, ['Section', 'Item', 'Value', 'Target', 'Detail'], rows);
+    });
+    $('#rCopy').addEventListener('click', async () => {
+      const lines = [`Vulnerability status report, ${longDate(R.gen)}`, '', summaryText(R).join(' '), '', `Targets for ${longDate(R.due)}:`]
+        .concat(R.targets.map((t) => `- ${t.m}: now ${t.now}, target ${t.target}${t.met ? ' (on target)' : ` (gap: ${t.gap})`}`))
+        .concat(['', 'Top actions:'], R.top.map((a, i) => `${i + 1}. ${a.label}: ${fmt(a.nDev)} devices, ${fmt(a.kev)} known exploited CVEs`));
+      try { await navigator.clipboard.writeText(lines.join('\n')); $('#rMsg').textContent = 'Copied.'; } catch (e) { $('#rMsg').textContent = 'Could not copy. Select the text in the report instead.'; }
+    });
+  }
+
+  // ------------------------------------------------------------------ view: settings
+  const SCHEMA = [
+    { sec: 'General', title: 'General', fields: [
+      { k: 'DemoMode', label: 'Use demo data', type: 'bool', help: 'Builds a made-up fleet instead of reading SCCM, Intune and Defender. The vulnerability feeds stay real.' },
+      { k: 'StaleDays', label: 'Hide devices not seen for (days)', type: 'number', help: 'These devices are hidden by default and listed under Coverage.' },
+      { k: 'MsrcMonths', label: 'Microsoft months to read', type: 'number', help: 'How many monthly Microsoft security releases to check. Default 3.' },
+      { k: 'NvdRecentDays', label: 'Recent NVD CVEs (days)', type: 'number', help: 'Also check new CVEs from this many days back, besides all known exploited ones. 0 turns this off.' },
+      { k: 'NvdSeverities', label: 'Recent NVD severities', type: 'text', help: 'Comma list from CRITICAL, HIGH, MEDIUM, LOW.' },
+      { k: 'NvdApiKey', label: 'NVD API key', type: 'secret', help: 'Optional and free. Makes NVD downloads about ten times faster.', test: 'nvd' },
+      { k: 'ProxyUrl', label: 'Proxy address', type: 'text', help: 'Leave blank to use the Windows proxy setting. Example: http://proxy:8080' },
+      { k: 'HistoryDays', label: 'Keep trend history (days)', type: 'number' },
+    ], tests: [['feeds', 'Test internet feeds'], ['nvd', 'Test NVD key']] },
+    { sec: 'Sccm', title: 'SCCM', fields: [
+      { k: 'Enabled', label: 'Read SCCM', type: 'bool' },
+      { k: 'SqlServer', label: 'SQL server', type: 'text', help: 'Name of the SQL server that holds the SCCM database. Add \\instance or ,port if needed.' },
+      { k: 'Database', label: 'Site database', type: 'text', help: 'CM_ followed by your site code, for example CM_P01.' },
+      { k: 'SqlAuth', label: 'Sign in with', type: 'select', options: [['Windows', 'My Windows account'], ['Sql', 'A SQL login']] },
+      { k: 'SqlUser', label: 'SQL login', type: 'text', help: 'Only for a SQL login.' },
+      { k: 'SqlPassword', label: 'SQL password', type: 'secret', help: 'Only for a SQL login.' },
+      { k: 'Encrypt', label: 'Encrypt the SQL connection', type: 'bool', help: 'Keep this on. It protects the data on the network between this server and SQL.' },
+      { k: 'TrustServerCertificate', label: 'Trust the SQL server certificate', type: 'bool', help: 'Leave off. Tick it only if the SQL server uses a self-signed certificate and the test says the certificate is not trusted.' },
+      { k: 'SoftwareSource', label: 'Installed software from', type: 'select', options: [['ARP', 'Add or Remove Programs'], ['InstalledSoftware', 'Installed Software']], help: 'Add or Remove Programs is the default. Installed Software needs the asset intelligence class turned on.' },
+      { k: 'UseUpdateCompliance', label: 'Use SCCM missing-update data', type: 'bool', help: 'Finds Office, .NET, SQL and Exchange fixes that SCCM reports as required.' },
+      { k: 'UsePrimaryUser', label: 'Use primary user', type: 'bool', help: 'Uses the SCCM primary user. Off uses the last logged-on user.' },
+      { k: 'CollectionFilter', label: 'Collections to show', type: 'text', help: 'Comma list of words. Only collections whose name contains one of them are shown. Blank shows all custom collections.' },
+    ], tests: [['sccm', 'Test SCCM connection']] },
+    { sec: 'Azure', title: 'Azure app (used by Intune and Defender)', fields: [
+      { k: 'Cloud', label: 'Cloud', type: 'select', options: [['Global', 'Commercial'], ['USGovGCC', 'US Government GCC'], ['USGov', 'US Government GCC High'], ['USGovDoD', 'US Government DoD']] },
+      { k: 'TenantId', label: 'Tenant ID', type: 'text' },
+      { k: 'ClientId', label: 'Application (client) ID', type: 'text' },
+      { k: 'AuthMode', label: 'Sign in with', type: 'select', options: [['Certificate', 'Certificate (recommended)'], ['Secret', 'Client secret']] },
+      { k: 'CertThumbprint', label: 'Certificate thumbprint', type: 'text', help: 'The certificate must be in the LocalMachine or your personal certificate store on this server.' },
+      { k: 'ClientSecret', label: 'Client secret', type: 'secret', help: 'Only when signing in with a client secret.' },
+    ], tests: [] },
+    { sec: 'Intune', title: 'Intune', fields: [
+      { k: 'Enabled', label: 'Read Intune', type: 'bool' },
+      { k: 'IncludeApps', label: 'Read installed apps', type: 'bool', help: 'Uses the Intune app inventory report.' },
+      { k: 'IncludeUserDetails', label: 'Read user department and office', type: 'bool', help: 'Needs the User.Read.All permission. Fills Department and Site.' },
+    ], tests: [['intune', 'Test Intune connection']] },
+    { sec: 'Defender', title: 'Defender', fields: [
+      { k: 'Enabled', label: 'Read Defender', type: 'bool', help: 'Adds Defender vulnerability findings and machines. Uses the Azure app above.' },
+    ], tests: [['defender', 'Test Defender connection']] },
+    { sec: 'Report', title: 'Management report', fields: [
+      { k: 'OrgName', label: 'Organization name', type: 'text', help: 'Shown on the report cover.' },
+      { k: 'PreparedBy', label: 'Prepared by', type: 'text', help: 'Your name or team, shown on the report cover.' },
+      { k: 'TargetPatchPct', label: 'Target: Windows up to date (%)', type: 'number', help: 'Share of Windows devices on the current monthly update. Default 95.' },
+      { k: 'TargetKevPct', label: 'Target: devices with a known exploited CVE (%)', type: 'number', help: 'The most you accept. Default 5.' },
+      { k: 'TargetDays', label: 'Target date (days from the report)', type: 'number', help: 'When the targets should be met. Default 30.' },
+    ], tests: [] },
+    { sec: 'Web', title: 'This page', fields: [
+      { k: 'Port', label: 'Port', type: 'number', help: 'The page only answers on this server (localhost).' },
+    ], tests: [] },
+  ];
+
+  let CFG = null;
+  async function api(path, body) {
+    const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-BworldSecure': '1' }, body: JSON.stringify(body) };
+    const r = await fetch(path, opt);
+    let j = null; try { j = await r.json(); } catch (e) { j = { ok: false, error: `The server answered ${r.status}.` }; }
+    if (!r.ok && j && j.ok !== false) j.ok = false;
+    return j;
+  }
+
+  function formValues() {
+    const out = {};
+    for (const s of SCHEMA) {
+      out[s.sec] = {};
+      for (const f of s.fields) {
+        const el = $(`#cfg-${s.sec}-${f.k}`);
+        if (!el) continue;
+        if (f.type === 'bool') out[s.sec][f.k] = el.checked;
+        else if (f.type === 'secret') {
+          const clr = $(`#clr-${s.sec}-${f.k}`);
+          out[s.sec][f.k] = clr && clr.checked ? '__clear__' : el.value;
+        } else out[s.sec][f.k] = el.value;
+      }
+    }
+    out.General.ScheduleTime = ($('#schedTime') || {}).value || (CFG ? CFG.config.General.ScheduleTime : '05:30');
+    return out;
+  }
+
+  async function renderSettings(view) {
+    if (!SERVER) {
+      view.innerHTML = `<div class="card welcome"><h1>Settings need the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder. That opens the page with Settings, Run now and the Test buttons.</p></div>`;
+      return;
+    }
+    if (WHO && !WHO.admin) { view.innerHTML = '<div class="card empty">Only administrators can change settings.</div>'; return; }
+    view.innerHTML = '<div class="card empty">Loading settings...</div>';
+    CFG = await api('api/settings');
+    if (!CFG || CFG.ok === false) { view.innerHTML = `<div class="card empty">Could not load settings: ${esc(CFG && CFG.error)}</div>`; return; }
+    const c = CFG.config;
+    const field = (s, f) => {
+      const id = `cfg-${s}-${f.k}`; const v = c[s][f.k];
+      let input;
+      if (f.type === 'bool') input = `<input type="checkbox" id="${id}" ${v ? 'checked' : ''}>`;
+      else if (f.type === 'select') input = `<select id="${id}">${f.options.map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      else if (f.type === 'secret') {
+        const set = CFG.secretsSet[`${s}.${f.k}`];
+        input = `<div><input type="password" id="${id}" autocomplete="new-password" placeholder="${set ? 'Saved. Leave blank to keep it.' : 'Not set'}">${set ? `<label class="secret-note"><input type="checkbox" id="clr-${s}-${f.k}"> Remove the saved value</label>` : ''}</div>`;
+      } else input = `<input type="${f.type === 'number' ? 'number' : 'text'}" id="${id}" value="${esc(v)}" spellcheck="false">`;
+      return `<label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}`;
+    };
+    const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
+      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}</div>`).join('');
+    view.innerHTML = `
+      <div class="settings">
+        <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
+        ${sections}
+      </div>
+      <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span></div></div>`;
+    $$('[data-test]', view).forEach((b) => b.addEventListener('click', async () => {
+      const sec = SCHEMA.find((s) => s.tests.some((t) => t[0] === b.dataset.test)).sec;
+      const out = $(`#res-${sec}`); out.className = 'result'; out.textContent = 'Testing...'; b.disabled = true;
+      const r = await api('api/test', { target: b.dataset.test, config: formValues() });
+      b.disabled = false;
+      out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
+    }));
+    $('#saveBtn').addEventListener('click', async () => {
+      const res = $('#saveRes'); res.textContent = 'Saving...';
+      const r = await api('api/settings', formValues());
+      if (!r.ok) { res.textContent = `Not saved: ${r.error}`; return; }
+      res.textContent = 'Saved. ' + (r.notes || []).join(' ');
+      if (r.reload) setTimeout(() => { location.href = `http://localhost:${r.port}/#/settings`; }, 2500);
+      else setTimeout(() => renderSettings(view), 800);
+    });
+    renderRunCard();
+  }
+
+  async function renderRunCard() {
+    const body = $('#runBody'); if (!body) return;
+    const st = await api('api/status');
+    const c = CFG ? CFG.config : null;
+    const last = st.finished ? new Date(st.finished).toLocaleString() : 'never';
+    const stateText = st.running ? `Running: ${esc(st.phase)}` : st.state === 'error' ? `Last run failed: ${esc(st.error)}` : st.state === 'done' ? esc(st.phase) : 'No run yet.';
+    body.innerHTML = `
+      <p class="${st.state === 'error' ? 'delta bad' : ''}">${stateText}</p>
+      <p class="muted">Last finished: ${esc(last)}${st.nextRun ? ` · Next daily run: ${esc(new Date(st.nextRun).toLocaleString())}` : ''}</p>
+      <div class="actions"><button class="primary" id="runNow" type="button" ${st.running ? 'disabled' : ''}>Run now</button>
+        <button class="ghost" id="runDemo" type="button" ${st.running ? 'disabled' : ''}>Run with demo data</button></div>
+      <div class="section"><h3>Daily run</h3>
+        <div class="form">
+          <label for="schedTime">Time</label><input type="time" id="schedTime" value="${esc(c ? c.General.ScheduleTime : '05:30')}">
+          <label for="schedPw">Your Windows password</label><input type="password" id="schedPw" autocomplete="off" placeholder="Optional">
+          <div class="help">With a password, the run also happens when you are signed out. The password goes to Windows Task Scheduler. Bworld Secure does not keep it. Without it, the run only happens while you are signed in.</div>
+        </div>
+        <div class="actions"><button class="ghost" id="schedOn" type="button">${st.taskExists ? 'Update daily run' : 'Turn on daily run'}</button>${st.taskExists ? '<button class="ghost" id="schedOff" type="button">Turn off daily run</button>' : ''}</div>
+        <div class="result" id="schedRes"></div>
+      </div>
+      ${st.logTail && st.logTail.length ? `<details ${st.state === 'error' || st.running ? 'open' : ''}><summary>Log of the latest run</summary><pre class="log">${esc(st.logTail.join('\n'))}</pre></details>` : ''}`;
+    const start = async (demo) => { const r = await api('api/run', { demo }); if (!r.ok) alert(r.error); pollStatus(true); renderRunCard(); };
+    $('#runNow').addEventListener('click', () => start(false));
+    $('#runDemo').addEventListener('click', () => start(true));
+    const sched = async (enable) => {
+      const out = $('#schedRes'); out.className = 'result'; out.textContent = 'Working...';
+      const r = await api('api/schedule', { enable, time: $('#schedTime').value, password: $('#schedPw').value });
+      out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
+      $('#schedPw').value = '';
+      if (r.ok) setTimeout(renderRunCard, 1200);
+    };
+    $('#schedOn').addEventListener('click', () => sched(true));
+    if ($('#schedOff')) $('#schedOff').addEventListener('click', () => sched(false));
+  }
+
+  // ------------------------------------------------------------------ welcome (no data yet)
+  function renderWelcome(view) {
+    view.innerHTML = `<div class="card welcome"><h1>No data yet</h1>
+      <p>Bworld Secure compares the latest vulnerabilities with the devices in SCCM, Intune and Defender.</p>
+      <ol class="steps"><li>Open <a href="#/settings">Settings</a>.</li><li>Fill in SCCM, the Azure app, Intune and Defender. Press each Test button.</li><li>Press <b>Run now</b>. The first run takes a few minutes.</li></ol>
+      ${SERVER ? '<div class="actions"><button class="primary" id="goSettings" type="button">Open Settings</button><button class="ghost" id="tryDemo" type="button">Try it with demo data</button></div>' : '<p>Start Bworld Secure with <b>Start Bworld Secure.cmd</b> to use Settings.</p>'}</div>`;
+    if (SERVER) {
+      $('#goSettings').addEventListener('click', () => { location.hash = '#/settings'; });
+      $('#tryDemo').addEventListener('click', async () => { const r = await api('api/run', { demo: true }); if (!r.ok) alert(r.error); pollStatus(true); });
+    }
+  }
+
+  // ------------------------------------------------------------------ run status in the header
+  let pollTimer = null;
+  async function pollStatus(force) {
+    if (!SERVER) return;
+    clearTimeout(pollTimer);
+    let st;
+    try { st = await api('api/status'); } catch (e) { return; }
+    const el = $('#runstate');
+    if (st.running) {
+      el.className = 'runstate busy'; el.textContent = `Collecting: ${st.phase || ''}`;
+      state.wasRunning = true;
+      pollTimer = setTimeout(pollStatus, 2500);
+      if (route().tab === 'settings') renderRunCard();
+    } else {
+      el.className = 'runstate';
+      if (state.wasRunning) {
+        state.wasRunning = false;
+        if (st.state === 'done') { location.reload(); return; }
+        el.textContent = 'The last run failed. See Settings.';
+        if (route().tab === 'settings') renderRunCard();
+      } else if (D) {
+        el.textContent = `Data from ${new Date(D.meta.generated).toLocaleString()}`;
+      }
+      if (force) pollTimer = setTimeout(pollStatus, 1500);
+    }
+  }
+
+  // ------------------------------------------------------------------ main render
+  function render() {
+    renderTabs(); renderFilters(); renderBanner();
+    const view = $('#view');
+    const r = route();
+    closeDrawer(); tip.hidden = true;
+    if (r.tab === 'settings') { renderSettings(view); return; }
+    if (!D) { renderWelcome(view); return; }
+    if (r.tab === 'cve') renderCve(view, r.arg);
+    else if (r.tab === 'devices') renderDevices(view);
+    else if (r.tab === 'products') renderProducts(view);
+    else if (r.tab === 'coverage') renderCoverage(view);
+    else if (r.tab === 'report') renderReport(view);
+    else renderVulns(view);
+  }
+
+  // Theme: follows Windows unless chosen here.
+  const savedTheme = localStorage.getItem('vulndash-theme');
+  if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  $('#themeBtn').addEventListener('click', () => {
+    const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    const next = dark ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next; localStorage.setItem('vulndash-theme', next);
+  });
+
+  window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+  if (D) buildModel();
+  (async () => {
+    if (location.protocol.startsWith('http')) {
+      try { WHO = await api('api/whoami'); SERVER = !!(WHO && WHO.ok !== false && 'admin' in WHO); } catch (e) { SERVER = false; }
+    }
+    render();
+    pollStatus();
+  })();
+})();

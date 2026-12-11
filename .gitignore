@@ -1,0 +1,11 @@
+# Settings with encrypted secrets, created on first save
+config.json
+config.json.*
+
+# Results, logs and cached feeds from each run
+data/
+
+# Local editor and OS files
+.vscode/
+*.bak
+Thumbs.db

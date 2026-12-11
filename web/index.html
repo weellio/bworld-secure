@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bworld Secure</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script src="../data/latest.js"></script>
+<script src="../data/history.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 5 7v8c0 7 4.6 12 11 14 6.4-2 11-7 11-14V7L16 3Z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="m11 16 3.5 3.5L21 13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><strong>Bworld Secure</strong><span>Latest vulnerabilities against your SCCM, Intune and Defender devices</span></div>
+  </div>
+  <nav id="tabs" role="tablist" aria-label="Views"></nav>
+  <div class="top-right">
+    <span id="runstate" class="runstate" aria-live="polite"></span>
+    <button id="themeBtn" class="ghost" type="button" title="Switch light or dark">Theme</button>
+  </div>
+</header>
+<div id="banner"></div>
+<section id="filters" class="filters" aria-label="Filters"></section>
+<main id="view" tabindex="-1"></main>
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden aria-modal="true" role="dialog"></aside>
+<div id="tip" class="tip" hidden></div>
+</body>
+</html>

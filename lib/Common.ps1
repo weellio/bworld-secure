@@ -1,0 +1,357 @@
+# Shared helpers: paths, config, secrets, HTTP, JSON, logging, version compare.
+# Dot-source this file. Windows PowerShell 5.1 compatible (no PS7 syntax).
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+Add-Type -AssemblyName System.Web.Extensions
+Add-Type -AssemblyName System.Security
+
+$script:VdRoot    = Split-Path -Parent $PSScriptRoot
+$script:VdData    = Join-Path $script:VdRoot 'data'
+$script:VdCache   = Join-Path $script:VdData 'cache'
+$script:VdLogs    = Join-Path $script:VdData 'logs'
+$script:VdConfigPath = Join-Path $script:VdRoot 'config.json'
+foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force $d | Out-Null } }
+
+$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret')
+
+# ---------------------------------------------------------------- JSON
+function New-VdSerializer {
+    $s = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $s.MaxJsonLength = [int]::MaxValue
+    $s.RecursionLimit = 256
+    return $s
+}
+function ConvertFrom-VdJson([string]$Text) { return (New-VdSerializer).DeserializeObject($Text) }
+
+# JavaScriptSerializer cannot write PowerShell-wrapped values, so writing uses this instead.
+$script:VdSer = New-VdSerializer
+$script:VdInv = [Globalization.CultureInfo]::InvariantCulture
+function Add-VdJson([Text.StringBuilder]$Sb, $V) {
+    if ($null -eq $V -or $V -is [DBNull]) { [void]$Sb.Append('null'); return }
+    $t = $V.GetType()
+    if ($t -eq [string] -or $t -eq [char] -or $t -eq [guid]) { [void]$Sb.Append($script:VdSer.Serialize([string]$V)); return }
+    if ($t -eq [bool]) { [void]$Sb.Append($(if ($V) { 'true' } else { 'false' })); return }
+    if ($t -eq [double] -or $t -eq [single]) {
+        if ([double]::IsNaN($V) -or [double]::IsInfinity($V)) { [void]$Sb.Append('null') } else { [void]$Sb.Append(([double]$V).ToString('R', $script:VdInv)) }
+        return
+    }
+    if ($t.IsPrimitive -or $t -eq [decimal]) { [void]$Sb.Append(([IFormattable]$V).ToString($null, $script:VdInv)); return }
+    if ($t -eq [datetime]) { [void]$Sb.Append('"' + ([datetime]$V).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') + '"'); return }
+    if ($V -is [System.Collections.IDictionary]) {
+        [void]$Sb.Append('{'); $first = $true
+        foreach ($k in $V.Keys) {
+            if (-not $first) { [void]$Sb.Append(',') }; $first = $false
+            [void]$Sb.Append($script:VdSer.Serialize([string]$k)); [void]$Sb.Append(':')
+            Add-VdJson $Sb $V[$k]
+        }
+        [void]$Sb.Append('}'); return
+    }
+    if ($V -is [System.Management.Automation.PSCustomObject]) {
+        [void]$Sb.Append('{'); $first = $true
+        foreach ($p in $V.PSObject.Properties) {
+            if (-not $first) { [void]$Sb.Append(',') }; $first = $false
+            [void]$Sb.Append($script:VdSer.Serialize([string]$p.Name)); [void]$Sb.Append(':')
+            Add-VdJson $Sb $p.Value
+        }
+        [void]$Sb.Append('}'); return
+    }
+    if ($V -is [System.Collections.IEnumerable]) {
+        [void]$Sb.Append('['); $first = $true
+        foreach ($x in $V) {
+            if (-not $first) { [void]$Sb.Append(',') }; $first = $false
+            Add-VdJson $Sb $x
+        }
+        [void]$Sb.Append(']'); return
+    }
+    [void]$Sb.Append($script:VdSer.Serialize([string]$V))
+}
+function ConvertTo-VdJson($Object) {
+    $sb = New-Object Text.StringBuilder 65536
+    Add-VdJson $sb $Object
+    return $sb.ToString()
+}
+function Read-VdJsonFile([string]$Path) {
+    if (-not (Test-Path $Path)) { return $null }
+    return ConvertFrom-VdJson ([IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8))
+}
+function Write-VdTextFile([string]$Path, [string]$Text) {
+    # Write to a temp file, then swap, so readers never see half a file.
+    $tmp = "$Path.tmp"
+    [IO.File]::WriteAllText($tmp, $Text, (New-Object Text.UTF8Encoding($false)))
+    if (Test-Path $Path) { Remove-Item $Path -Force }
+    Move-Item $tmp $Path -Force
+}
+function Write-VdJsonFile([string]$Path, $Object) { Write-VdTextFile $Path (ConvertTo-VdJson $Object) }
+
+# ---------------------------------------------------------------- config
+function Get-VdDefaultConfig {
+    return @{
+        General = @{ ScheduleTime = '05:30'; StaleDays = 30; MsrcMonths = 3; NvdRecentDays = 30; NvdSeverities = 'CRITICAL,HIGH'; NvdApiKey = ''; ProxyUrl = ''; HistoryDays = 365; DemoMode = $false }
+        Sccm     = @{ Enabled = $false; SqlServer = ''; Database = ''; SqlAuth = 'Windows'; SqlUser = ''; SqlPassword = ''; SoftwareSource = 'ARP'; UseUpdateCompliance = $true; Encrypt = $true; TrustServerCertificate = $false; CollectionFilter = ''; UsePrimaryUser = $true }
+        Azure    = @{ Cloud = 'Global'; TenantId = ''; ClientId = ''; AuthMode = 'Certificate'; ClientSecret = ''; CertThumbprint = '' }
+        Intune   = @{ Enabled = $false; IncludeApps = $true; IncludeUserDetails = $true }
+        Defender = @{ Enabled = $false }
+        Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30 }
+        Web      = @{ Port = 5525 }
+    }
+}
+
+function Get-VdConfig {
+    $cfg = Get-VdDefaultConfig
+    $saved = Read-VdJsonFile $script:VdConfigPath
+    if ($saved) {
+        foreach ($sec in @($cfg.Keys)) {
+            if ($saved.ContainsKey($sec)) {
+                foreach ($k in @($cfg[$sec].Keys)) {
+                    if ($saved[$sec].ContainsKey($k) -and $null -ne $saved[$sec][$k]) { $cfg[$sec][$k] = $saved[$sec][$k] }
+                }
+            }
+        }
+    }
+    return $cfg
+}
+
+function Save-VdConfig($Cfg) {
+    $exists = Test-Path $script:VdConfigPath
+    Write-VdJsonFile $script:VdConfigPath $Cfg
+    if (-not $exists) { Protect-VdConfigFile }
+}
+
+# The config holds encrypted secrets. Limit it to SYSTEM and Administrators.
+function Protect-VdConfigFile {
+    try {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $id = (New-Object System.Security.Principal.SecurityIdentifier($sid)).Translate([System.Security.Principal.NTAccount])
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', 'Allow')))
+        }
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($me, 'FullControl', 'Allow')))
+        Set-Acl -Path $script:VdConfigPath -AclObject $acl
+    } catch { Write-Warning "Could not lock down config.json: $($_.Exception.Message)" }
+}
+
+# The program folder holds scripts that the daily run executes as your account.
+# Lock it to SYSTEM, Administrators and you, so no other user can read results or change the scripts.
+function Protect-VdFolder {
+    try {
+        $acl = Get-Acl -Path $script:VdRoot
+        $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+        $want = @('S-1-5-18', 'S-1-5-32-544', $me.Value)
+        $have = @($acl.Access | ForEach-Object { try { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { '?' } } | Sort-Object -Unique)
+        if ($acl.AreAccessRulesProtected -and -not ($have | Where-Object { $_ -notin $want })) { return }
+        $new = New-Object System.Security.AccessControl.DirectorySecurity
+        $new.SetAccessRuleProtection($true, $false)
+        $inh = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit, ObjectInherit'
+        foreach ($sid in $want) {
+            $id = New-Object System.Security.Principal.SecurityIdentifier($sid)
+            $new.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($id, 'FullControl', $inh, 'None', 'Allow')))
+        }
+        Set-Acl -Path $script:VdRoot -AclObject $new
+        Write-VdLog "Locked $($script:VdRoot) to SYSTEM, Administrators and $([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)."
+    } catch { Write-VdLog "Could not lock the program folder: $($_.Exception.Message)" 'WARN' }
+}
+
+# Secrets use DPAPI user scope: only the Windows account that saved a secret can read it.
+# The daily run uses the same account. The ACL on config.json is a second layer.
+function Protect-VdSecret([string]$Plain) {
+    if (-not $Plain) { return '' }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Plain)
+    $enc = [Security.Cryptography.ProtectedData]::Protect($bytes, [Text.Encoding]::UTF8.GetBytes('Bworld Secure'), 'CurrentUser')
+    return 'dpapi:' + [Convert]::ToBase64String($enc)
+}
+function Unprotect-VdSecret([string]$Stored) {
+    if (-not $Stored) { return '' }
+    if (-not $Stored.StartsWith('dpapi:')) { return $Stored }
+    $enc = [Convert]::FromBase64String($Stored.Substring(6))
+    try {
+        $bytes = [Security.Cryptography.ProtectedData]::Unprotect($enc, [Text.Encoding]::UTF8.GetBytes('Bworld Secure'), 'CurrentUser')
+    } catch { throw 'A saved secret could not be read. It was saved by another Windows account or on another server. Sign in as the account that runs Bworld Secure and enter it again in Settings.' }
+    return [Text.Encoding]::UTF8.GetString($bytes)
+}
+function Get-VdSecret($Cfg, [string]$Section, [string]$Key) { return Unprotect-VdSecret ([string]$Cfg[$Section][$Key]) }
+
+# ---------------------------------------------------------------- logging + status
+$script:VdLogFile = $null
+function Start-VdLog([string]$Name) {
+    $script:VdLogFile = Join-Path $script:VdLogs ("{0}-{1}.log" -f $Name, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    Get-ChildItem $script:VdLogs -Filter "$Name-*.log" | Sort-Object LastWriteTime -Descending | Select-Object -Skip 30 | Remove-Item -Force -ErrorAction SilentlyContinue
+    return $script:VdLogFile
+}
+function Write-VdLog([string]$Message, [string]$Level = 'INFO') {
+    $line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    Write-Host $line
+    if ($script:VdLogFile) { [IO.File]::AppendAllText($script:VdLogFile, $line + "`r`n") }
+}
+function Set-VdStatus([hashtable]$Fields) {
+    $path = Join-Path $script:VdData 'status.json'
+    $st = Read-VdJsonFile $path
+    if (-not $st) { $st = @{} }
+    foreach ($k in $Fields.Keys) { $st[$k] = $Fields[$k] }
+    $st['updated'] = (Get-Date).ToUniversalTime().ToString('o')
+    Write-VdJsonFile $path $st
+}
+
+# ---------------------------------------------------------------- HTTP
+$script:VdProxy = $null
+function Initialize-VdProxy($Cfg) {
+    $url = [string]$Cfg.General.ProxyUrl
+    if ($url) {
+        $p = New-Object System.Net.WebProxy($url, $true)
+        $p.UseDefaultCredentials = $true
+        $script:VdProxy = $p
+    } else {
+        $p = [System.Net.WebRequest]::GetSystemWebProxy()
+        $p.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials
+        $script:VdProxy = $p
+    }
+}
+
+function Get-VdWebException($ErrorRecord) {
+    $ex = $ErrorRecord.Exception
+    while ($ex -and -not ($ex -is [System.Net.WebException])) { $ex = $ex.InnerException }
+    return $ex
+}
+
+# Returns @{ Status; Content } or writes to OutFile. Retries 429, 5xx and network errors.
+function Invoke-VdRequest {
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [string]$Method = 'GET',
+        [hashtable]$Headers = @{},
+        [string]$Body,
+        [string]$ContentType,
+        [string]$OutFile,
+        [int]$Retries = 4,
+        [int]$TimeoutSec = 300
+    )
+    $attempt = 0
+    while ($true) {
+        $attempt++
+        $req = [System.Net.HttpWebRequest]::Create($Uri)
+        $req.Method = $Method
+        $req.Timeout = $TimeoutSec * 1000
+        $req.ReadWriteTimeout = $TimeoutSec * 1000
+        $req.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+        $req.UserAgent = 'BworldSecure/1.0 (+PowerShell)'
+        if ($script:VdProxy) { $req.Proxy = $script:VdProxy }
+        foreach ($k in $Headers.Keys) {
+            if ($k -eq 'Accept') { $req.Accept = $Headers[$k] }
+            elseif ($k -eq 'Content-Type') { $req.ContentType = $Headers[$k] }
+            else { $req.Headers[$k] = $Headers[$k] }
+        }
+        $resp = $null
+        try {
+            if ($PSBoundParameters.ContainsKey('Body')) {
+                if ($ContentType) { $req.ContentType = $ContentType }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($Body)
+                $req.ContentLength = $bytes.Length
+                $rs = $req.GetRequestStream(); $rs.Write($bytes, 0, $bytes.Length); $rs.Close()
+            }
+            $resp = $req.GetResponse()
+        } catch {
+            $wex = Get-VdWebException $_
+            $eresp = if ($wex) { $wex.Response } else { $null }
+            if (-not $eresp) {
+                if ($attempt -le $Retries) { Start-Sleep -Seconds ([Math]::Min(60, 5 * $attempt)); continue }
+                throw "Network error calling $(([Uri]$Uri).Host): $($_.Exception.Message)"
+            }
+            $code = [int]$eresp.StatusCode
+            $ra = $eresp.Headers['Retry-After']
+            $sr = New-Object IO.StreamReader($eresp.GetResponseStream()); $etext = $sr.ReadToEnd(); $sr.Close(); $eresp.Close()
+            if (($code -eq 429 -or $code -ge 500 -or ($code -eq 403 -and $Uri -like '*nvd.nist.gov*')) -and $attempt -le $Retries) {
+                $wait = 6 * $attempt
+                $n = 0; if ($ra -and [int]::TryParse($ra, [ref]$n)) { $wait = [Math]::Min(120, [Math]::Max(1, $n)) }
+                Start-Sleep -Seconds $wait
+                continue
+            }
+            if ($etext.Length -gt 400) { $etext = $etext.Substring(0, 400) }
+            throw "HTTP $code from $(([Uri]$Uri).Host): $etext"
+        }
+        try {
+            $stream = $resp.GetResponseStream()
+            if ($OutFile) {
+                $fs = [IO.File]::Create($OutFile)
+                try { $stream.CopyTo($fs) } finally { $fs.Close() }
+                return @{ Status = [int]$resp.StatusCode; Content = $null }
+            }
+            $sr = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
+            $text = $sr.ReadToEnd(); $sr.Close()
+            return @{ Status = [int]$resp.StatusCode; Content = $text }
+        } finally { $resp.Close() }
+    }
+}
+
+function Invoke-VdJson {
+    param([string]$Uri, [string]$Method = 'GET', [hashtable]$Headers = @{}, $Body, [int]$TimeoutSec = 300)
+    $p = @{ Uri = $Uri; Method = $Method; Headers = $Headers; TimeoutSec = $TimeoutSec }
+    if ($null -ne $Body) {
+        $p.Body = if ($Body -is [string]) { $Body } else { ConvertTo-VdJson $Body }
+        $p.ContentType = 'application/json'
+    }
+    if (-not $Headers.ContainsKey('Accept')) { $Headers['Accept'] = 'application/json' }
+    $r = Invoke-VdRequest @p
+    if (-not $r.Content) { return $null }
+    return ConvertFrom-VdJson $r.Content
+}
+
+# ---------------------------------------------------------------- versions
+# Splits "1.2.3-beta4" into runs of digits and letters: 1 2 3 beta 4.
+$script:VdVerSplit = @{}
+function Split-VdVersion([string]$V) {
+    if (-not $V) { return ,@() }
+    $hit = $script:VdVerSplit[$V]
+    if ($null -ne $hit) { return ,$hit }
+    $parts = @([regex]::Matches($V.ToLowerInvariant(), '\d+|[a-z]+') | ForEach-Object { $_.Value })
+    $script:VdVerSplit[$V] = $parts
+    return ,$parts
+}
+
+# Returns -1, 0 or 1. Missing parts count as 0. Letters sort below numbers (1.0beta < 1.0.1).
+$script:VdVerCmp = @{}
+function Compare-VdVersion([string]$A, [string]$B) {
+    $key = "$A|$B"
+    $hit = $script:VdVerCmp[$key]
+    if ($null -ne $hit) { return $hit }
+    $pa = Split-VdVersion $A; $pb = Split-VdVersion $B
+    $n = [Math]::Max($pa.Count, $pb.Count)
+    $res = 0
+    for ($i = 0; $i -lt $n; $i++) {
+        $x = if ($i -lt $pa.Count) { $pa[$i] } else { $null }
+        $y = if ($i -lt $pb.Count) { $pb[$i] } else { $null }
+        $xn = ($null -eq $x) -or ($x -match '^\d+$')
+        $yn = ($null -eq $y) -or ($y -match '^\d+$')
+        if ($xn -and $yn) {
+            $xs = if ($null -eq $x) { '0' } else { $x.TrimStart('0') }
+            $ys = if ($null -eq $y) { '0' } else { $y.TrimStart('0') }
+            if ($xs -eq '') { $xs = '0' }; if ($ys -eq '') { $ys = '0' }
+            if ($xs.Length -ne $ys.Length) { $res = if ($xs.Length -lt $ys.Length) { -1 } else { 1 }; break }
+            $c = [string]::CompareOrdinal($xs, $ys)
+            if ($c -ne 0) { $res = if ($c -lt 0) { -1 } else { 1 }; break }
+        } elseif ($xn) {
+            # number (or end) vs letters: a pre-release tag sorts lower
+            $res = 1; break
+        } elseif ($yn) {
+            $res = -1; break
+        } else {
+            $c = [string]::CompareOrdinal($x, $y)
+            if ($c -ne 0) { $res = if ($c -lt 0) { -1 } else { 1 }; break }
+        }
+    }
+    $script:VdVerCmp[$key] = $res
+    return $res
+}
+
+# ---------------------------------------------------------------- misc
+function Get-VdIsoNow { return (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+function ConvertTo-VdIso($Value) {
+    if ($null -eq $Value -or $Value -is [DBNull]) { return $null }
+    try { return ([datetime]$Value).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { return $null }
+}
+function Test-VdAdmin {
+    $p = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+    return $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}

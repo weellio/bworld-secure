@@ -1,0 +1,323 @@
+<#
+.SYNOPSIS
+  Serves the Bworld Secure page and its Settings on http://localhost:<port>/ only.
+  Started by "Start Bworld Secure.cmd". Closing the window stops it.
+.PARAMETER Open
+  Open the page in the default browser once the server is listening.
+#>
+param([switch]$Open)
+
+. (Join-Path $PSScriptRoot 'lib\Common.ps1')
+. (Join-Path $PSScriptRoot 'lib\Feeds.ps1')
+. (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
+. (Join-Path $PSScriptRoot 'lib\Intune.ps1')
+. (Join-Path $PSScriptRoot 'lib\Defender.ps1')
+
+$ErrorActionPreference = 'Stop'
+$script:Web = Join-Path $PSScriptRoot 'web'
+$script:Rebind = $false
+$script:TaskName = 'Bworld Secure - Collect'
+Start-VdLog 'web' | Out-Null
+Protect-VdFolder
+
+$script:Mime = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'application/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
+    '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.ico' = 'image/x-icon'; '.json' = 'application/json; charset=utf-8' }
+
+# ---------------------------------------------------------------- responses
+function Send-VdBytes($Ctx, [int]$Code, [string]$Type, [byte[]]$Bytes, [switch]$NoCache) {
+    $r = $Ctx.Response
+    $r.StatusCode = $Code
+    $r.ContentType = $Type
+    $r.Headers['X-Content-Type-Options'] = 'nosniff'
+    $r.Headers['X-Frame-Options'] = 'DENY'
+    $r.Headers['Referrer-Policy'] = 'no-referrer'
+    # Stops other websites from loading these files with <script> or <img> tags.
+    $r.Headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    $r.Headers['Cross-Origin-Opener-Policy'] = 'same-origin'
+    $r.Headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    $r.Headers['Cache-Control'] = $(if ($NoCache) { 'no-store' } else { 'no-cache' })
+    $r.ContentLength64 = $Bytes.Length
+    $r.OutputStream.Write($Bytes, 0, $Bytes.Length)
+    $r.OutputStream.Close()
+}
+function Send-VdJson($Ctx, [int]$Code, $Obj) { Send-VdBytes $Ctx $Code 'application/json; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes((ConvertTo-VdJson $Obj))) -NoCache }
+function Send-VdError($Ctx, [int]$Code, [string]$Msg) { Send-VdJson $Ctx $Code @{ ok = $false; error = $Msg } }
+function Send-VdFile($Ctx, [string]$Path, [switch]$NoCache) {
+    if (-not (Test-Path $Path -PathType Leaf)) { Send-VdError $Ctx 404 'Not found'; return }
+    $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+    $type = $script:Mime[$ext]; if (-not $type) { $type = 'application/octet-stream' }
+    Send-VdBytes $Ctx 200 $type ([IO.File]::ReadAllBytes($Path)) -NoCache:$NoCache
+}
+function Read-VdBody($Ctx) {
+    $req = $Ctx.Request
+    if ($req.ContentLength64 -gt 1MB) { throw 'Request too large.' }
+    $sr = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
+    $t = $sr.ReadToEnd(); $sr.Close()
+    if (-not $t) { return @{} }
+    return ConvertFrom-VdJson $t
+}
+
+# ---------------------------------------------------------------- settings
+$script:Choices = @{
+    'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
+    'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
+}
+$script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365) }
+
+function Get-VdPublicConfig($Cfg) {
+    $out = @{}; $set = @{}
+    foreach ($sec in $Cfg.Keys) {
+        $out[$sec] = @{}
+        foreach ($k in $Cfg[$sec].Keys) {
+            if ($script:VdSecretKeys -contains "$sec.$k") { $out[$sec][$k] = ''; $set["$sec.$k"] = [bool]$Cfg[$sec][$k] }
+            else { $out[$sec][$k] = $Cfg[$sec][$k] }
+        }
+    }
+    return @{ ok = $true; config = $out; secretsSet = $set; path = $script:VdRoot }
+}
+
+# Applies posted values onto a copy of the saved config. Blank secrets keep the saved value.
+function Merge-VdPostedConfig($Saved, $Posted) {
+    $defaults = Get-VdDefaultConfig
+    $cfg = ConvertFrom-VdJson (ConvertTo-VdJson $Saved)
+    $errors = New-Object System.Collections.ArrayList
+    if (-not $Posted) { return @{ cfg = $cfg; errors = $errors } }
+    foreach ($sec in $defaults.Keys) {
+        if (-not $Posted.ContainsKey($sec)) { continue }
+        foreach ($k in $defaults[$sec].Keys) {
+            if (-not $Posted[$sec].ContainsKey($k)) { continue }
+            $v = $Posted[$sec][$k]; $name = "$sec.$k"; $def = $defaults[$sec][$k]
+            if ($script:VdSecretKeys -contains $name) {
+                $s = [string]$v
+                if ($s -eq '__clear__') { $cfg[$sec][$k] = '' } elseif ($s) { $cfg[$sec][$k] = Protect-VdSecret $s }
+                continue
+            }
+            if ($def -is [bool]) { $cfg[$sec][$k] = [bool]$v; continue }
+            if ($def -is [int]) {
+                $n = 0
+                if (-not [int]::TryParse([string]$v, [ref]$n)) { [void]$errors.Add("$name must be a whole number."); continue }
+                $rg = $script:Ranges[$name]
+                if ($rg -and ($n -lt $rg[0] -or $n -gt $rg[1])) { [void]$errors.Add("$name must be between $($rg[0]) and $($rg[1])."); continue }
+                $cfg[$sec][$k] = $n; continue
+            }
+            $s = ([string]$v).Trim()
+            $ch = $script:Choices[$name]
+            if ($ch -and $ch -notcontains $s) { [void]$errors.Add("$name must be one of: $($ch -join ', ')."); continue }
+            if ($name -eq 'General.ScheduleTime' -and $s -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { [void]$errors.Add('The daily run time must look like 05:30.'); continue }
+            if ($name -eq 'General.NvdSeverities') {
+                $parts = @($s.ToUpperInvariant().Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($parts | Where-Object { $_ -notin 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW' }) { [void]$errors.Add('Recent NVD severities must be CRITICAL, HIGH, MEDIUM or LOW.'); continue }
+                $s = $parts -join ','
+            }
+            if ($name -eq 'Azure.CertThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
+            $cfg[$sec][$k] = $s
+        }
+    }
+    return @{ cfg = $cfg; errors = $errors }
+}
+
+# ---------------------------------------------------------------- daily run (scheduled task)
+function Get-VdTask { return Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue }
+
+function Set-VdSchedule([bool]$Enable, [string]$Time, [string]$Password) {
+    if (-not $Enable) {
+        if (Get-VdTask) { Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false }
+        return 'The daily run is off.'
+    }
+    if ($Time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw 'The time must look like 05:30.' }
+    $cfg = Get-VdConfig
+    $cfg.General.ScheduleTime = $Time
+    Save-VdConfig $cfg
+    $ps = Join-Path $PSHOME 'powershell.exe'
+    $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $PSScriptRoot 'Collect.ps1')) -WorkingDirectory $PSScriptRoot
+    $trigger = New-ScheduledTaskTrigger -Daily -At $Time
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -StartWhenAvailable -MultipleInstances IgnoreNew
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $desc = 'Bworld Secure: downloads vulnerability feeds and reads SCCM, Intune and Defender (read-only).'
+    if ($Password) {
+        Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trigger -Settings $settings -User $user -Password $Password -RunLevel Limited -Description $desc -Force | Out-Null
+        return "The daily run is on at $Time as $user. It also runs when you are signed out."
+    }
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $desc -Force | Out-Null
+    return "The daily run is on at $Time as $user. It runs only while you are signed in. Add your password to run it when you are signed out."
+}
+
+# ---------------------------------------------------------------- collect runs
+function Get-VdRunState {
+    $lock = Join-Path $script:VdData 'collect.lock'
+    $running = $false
+    if (Test-Path $lock) {
+        $n = 0
+        if ([int]::TryParse([string](Get-Content $lock -ErrorAction SilentlyContinue), [ref]$n) -and (Get-Process -Id $n -ErrorAction SilentlyContinue)) { $running = $true }
+    }
+    $st = Read-VdJsonFile (Join-Path $script:VdData 'status.json')
+    if (-not $st) { $st = @{} }
+    $st['ok'] = $true
+    $st['running'] = $running
+    if (-not $running -and $st['state'] -eq 'running') { $st['state'] = 'error'; $st['error'] = 'The last run stopped before it finished. Check the log.' }
+    $tail = @()
+    if ($st['log'] -and (Test-Path $st['log'])) { $tail = @(Get-Content $st['log'] -Tail 60) }
+    $st['logTail'] = $tail
+    $st['hasData'] = Test-Path (Join-Path $script:VdData 'latest.js')
+    $task = Get-VdTask
+    $st['taskExists'] = [bool]$task
+    $st['nextRun'] = $null
+    if ($task) { try { $info = Get-ScheduledTaskInfo -TaskName $script:TaskName -ErrorAction Stop; if ($info.NextRunTime) { $st['nextRun'] = ConvertTo-VdIso $info.NextRunTime } } catch { } }
+    return $st
+}
+
+function Start-VdCollect([bool]$Demo) {
+    $st = Get-VdRunState
+    if ($st['running']) { return @{ ok = $false; error = 'A collection is already running.' } }
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f (Join-Path $PSScriptRoot 'Collect.ps1')))
+    if ($Demo) { $argList += '-Demo'; $argList += '-DemoSize'; $argList += '5000' }
+    $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argList -WindowStyle Hidden -PassThru
+    Set-VdStatus @{ state = 'running'; phase = 'Starting'; started = (Get-VdIsoNow); pid = $p.Id; error = $null; log = $null }
+    return @{ ok = $true; pid = $p.Id }
+}
+
+# ---------------------------------------------------------------- connection tests
+function Invoke-VdTest([string]$Target, $Cfg) {
+    Initialize-VdProxy $Cfg
+    switch ($Target) {
+        'sccm'     { return Test-VdSccm $Cfg }
+        'intune'   { return Test-VdIntune $Cfg }
+        'defender' { return Test-VdDefender $Cfg }
+        'nvd' {
+            $h = @{}; $key = Get-VdSecret $Cfg 'General' 'NvdApiKey'
+            if ($key) { $h['apiKey'] = $key }
+            $j = Invoke-VdJson -Uri 'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-44228' -Headers $h -TimeoutSec 60
+            $what = if ($key) { 'NVD accepted the API key.' } else { 'NVD answered. No API key is set, so downloads are slower.' }
+            return "$what ($($j['totalResults']) test record returned)"
+        }
+        'feeds' {
+            $lines = @(); $bad = 0
+            foreach ($u in 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', 'https://api.msrc.microsoft.com/cvrf/v3.0/updates',
+                'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1', 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz') {
+                $h1 = ([Uri]$u).Host
+                $err = $null
+                foreach ($method in 'HEAD', 'GET') {
+                    try {
+                        $req = [System.Net.HttpWebRequest]::Create($u); $req.Method = $method; $req.Timeout = 30000; $req.UserAgent = 'BworldSecure/1.0'
+                        $req.Accept = 'application/json, */*'
+                        if ($script:VdProxy) { $req.Proxy = $script:VdProxy }
+                        $req.GetResponse().Close(); $err = $null; break
+                    } catch {
+                        $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }
+                        $err = $ex.Message
+                        $code = $null
+                        if ($ex -is [System.Net.WebException] -and $ex.Response) { $code = [int]$ex.Response.StatusCode }
+                        if ($method -eq 'HEAD' -and ($code -eq 405 -or $code -eq 403 -or $code -eq 501)) { continue }
+                        break
+                    }
+                }
+                if ($err) { $bad++; $lines += "FAILED  $h1 : $err" } else { $lines += "OK      $h1" }
+            }
+            if ($bad) { throw ($lines -join "`n") }
+            return ($lines -join "`n")
+        }
+        default { throw "Unknown test '$Target'." }
+    }
+}
+
+# ---------------------------------------------------------------- router
+function Invoke-VdRoute($Ctx, $Cfg) {
+    $req = $Ctx.Request
+    $path = $req.Url.AbsolutePath
+    $method = $req.HttpMethod
+
+    # 1. Only this computer. The listener is bound to localhost; this checks the caller too.
+    if (-not $req.IsLocal -or -not [Net.IPAddress]::IsLoopback($req.RemoteEndPoint.Address)) { Send-VdError $Ctx 403 'Bworld Secure only answers on this computer.'; return }
+    # 2. Only the names this page is opened with. Blocks DNS rebinding.
+    if ($req.Url.Host -notin 'localhost', '127.0.0.1') { Send-VdError $Ctx 403 'Open Bworld Secure at http://localhost:<port>/ .'; return }
+    # 3. Not from other websites. Browsers mark each request with where it came from.
+    $site = $req.Headers['Sec-Fetch-Site']
+    if ($site -and $site -notin 'same-origin', 'none') { Send-VdError $Ctx 403 'Requests from other websites are blocked. Type the Bworld Secure address in the browser.'; return }
+    $origin = $req.Headers['Origin']
+    if ($origin -and $origin -notin "http://localhost:$($Cfg.Web.Port)", "http://127.0.0.1:$($Cfg.Web.Port)") { Send-VdError $Ctx 403 'Requests from other websites are blocked.'; return }
+    # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
+    if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+
+    switch -Regex ($path) {
+        '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
+        '^/(app\.js|app\.css|favicon\.svg)$' { Send-VdFile $Ctx (Join-Path $script:Web $Matches[1]); return }
+        '^/data/(latest|history)\.js$' {
+            $f = Join-Path $script:VdData "$($Matches[1]).js"
+            if (Test-Path $f) { Send-VdFile $Ctx $f -NoCache } else { Send-VdBytes $Ctx 200 'application/javascript' ([Text.Encoding]::UTF8.GetBytes('')) -NoCache }
+            return
+        }
+        '^/api/whoami$' { Send-VdJson $Ctx 200 @{ ok = $true; name = [Security.Principal.WindowsIdentity]::GetCurrent().Name; admin = $true }; return }
+        '^/api/status$' { Send-VdJson $Ctx 200 (Get-VdRunState); return }
+        '^/api/settings$' {
+            if ($method -eq 'GET') { Send-VdJson $Ctx 200 (Get-VdPublicConfig $Cfg); return }
+            $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)
+            if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
+            Save-VdConfig $m.cfg
+            $notes = @()
+            if ($m.cfg.General.ScheduleTime -ne $Cfg.General.ScheduleTime -and (Get-VdTask)) {
+                try { Set-ScheduledTask -TaskName $script:TaskName -Trigger (New-ScheduledTaskTrigger -Daily -At $m.cfg.General.ScheduleTime) | Out-Null; $notes += "Daily run moved to $($m.cfg.General.ScheduleTime)." }
+                catch { $notes += "The daily run time was saved, but the task was not changed: $($_.Exception.Message)" }
+            }
+            if ($m.cfg.Web.Port -ne $Cfg.Web.Port) { $script:Rebind = $true; $notes += "The page moves to http://localhost:$($m.cfg.Web.Port)/ ." }
+            Write-VdLog 'Settings saved'
+            Send-VdJson $Ctx 200 @{ ok = $true; notes = $notes; reload = $script:Rebind; port = $m.cfg.Web.Port }
+            return
+        }
+        '^/api/test$' {
+            $body = Read-VdBody $Ctx
+            $m = Merge-VdPostedConfig $Cfg $body['config']
+            if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
+            try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Invoke-VdTest ([string]$body['target']) $m.cfg) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/run$' {
+            $r = Start-VdCollect ([bool](Read-VdBody $Ctx)['demo'])
+            Send-VdJson $Ctx $(if ($r.ok) { 200 } else { 409 }) $r
+            return
+        }
+        '^/api/schedule$' {
+            $b = Read-VdBody $Ctx
+            try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdSchedule ([bool]$b['enable']) ([string]$b['time']) ([string]$b['password'])) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        default { Send-VdError $Ctx 404 'Not found' }
+    }
+}
+
+# ---------------------------------------------------------------- listener loop (localhost only)
+$opened = $false
+while ($true) {
+    $cfg = Get-VdConfig
+    $port = [int]$cfg.Web.Port
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$port/")
+    $listener.Prefixes.Add("http://127.0.0.1:$port/")
+    try { $listener.Start() }
+    catch {
+        Write-VdLog "Could not use port $port : $($_.Exception.Message). Is Bworld Secure already open? Retrying in 15 seconds." 'ERROR'
+        Start-Sleep -Seconds 15
+        continue
+    }
+    Write-VdLog "Bworld Secure is open at http://localhost:$port/ . Keep this window open. Close it to stop Bworld Secure."
+    if ($Open -and -not $opened) { Start-Process "http://localhost:$port/"; $opened = $true }
+    $script:Rebind = $false
+    while ($listener.IsListening -and -not $script:Rebind) {
+        $task = $listener.GetContextAsync()
+        while (-not $task.AsyncWaitHandle.WaitOne(500)) { }
+        try { $ctx = $task.GetAwaiter().GetResult() } catch { continue }
+        $cfg = Get-VdConfig
+        try { Invoke-VdRoute $ctx $cfg }
+        catch {
+            Write-VdLog "Request $($ctx.Request.HttpMethod) $($ctx.Request.Url.AbsolutePath) failed: $($_.Exception.Message)" 'ERROR'
+            try { Send-VdError $ctx 500 $_.Exception.Message } catch { }
+        }
+    }
+    Start-Sleep -Milliseconds 300
+    $listener.Stop(); $listener.Close()
+}

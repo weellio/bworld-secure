@@ -1,0 +1,126 @@
+# Bworld Secure
+
+Bworld Secure compares the latest public vulnerability data with the devices in SCCM, Intune and Microsoft Defender. It shows which vulnerabilities are on your devices, how many devices each one affects, and what to fix first.
+
+- Read-only: it never changes SCCM, Intune, Defender or any device.
+- Portable: one folder, Windows PowerShell 5.1, no installs and no modules.
+- Local: the page answers only on `http://localhost:5525/` on the server it runs on.
+
+## Start
+
+1. Copy the folder to the server, for example `D:\Tools\BworldSecure`.
+2. Unblock the files: `Get-ChildItem D:\Tools\BworldSecure -Recurse | Unblock-File`
+3. Double-click `Start Bworld Secure.cmd`. Your browser opens the page.
+4. Open **Settings**, fill in each source, and use its Test button.
+5. Select **Save settings**, then **Run now**.
+
+To try it without SCCM, Intune or Defender, select **Run with demo data**. The feeds are real. The 5,000 devices are made up.
+
+The full first-run steps are in [docs/First-Run-Checklist.md](docs/First-Run-Checklist.md).
+
+## What it reads
+
+| Source | What | How |
+|---|---|---|
+| CISA KEV | Known exploited vulnerabilities and due dates | Public JSON |
+| Microsoft MSRC | Monthly security updates: CVE, KB, fixed build per Windows version | Public CVRF API |
+| NIST NVD | Known exploited CVEs and recent critical and high CVEs, with affected product versions | Public API, optional free key |
+| FIRST EPSS | Exploit likelihood per CVE | Public daily file |
+| SCCM | Devices, OS build, model, serial, primary user, OU, site, collections, installed software, missing updates | SQL SELECT on site database views |
+| Intune | Managed devices, installed apps, user department and office | Microsoft Graph, app-only sign-in |
+| Defender | Onboarded machines and their vulnerability findings | Defender for Endpoint API, app-only sign-in |
+
+The permissions each team grants are in [docs/Permission-Request.md](docs/Permission-Request.md).
+
+## How matching works
+
+- **Windows:** the device build (for example `10.0.26100.7019`) is compared with the fixed build Microsoft lists for each CVE. A build Microsoft no longer lists is shown as an unsupported version.
+- **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported.
+- **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version data from NVD is a possible match, hidden unless **Include possible matches** is ticked.
+- **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
+- **Defender:** Defender findings are added as their own source. Each CVE shows who found it: Bworld Secure, Defender, or both.
+- **One device, many sources:** the same machine in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.
+
+## Pages
+
+| Page | What it shows |
+|---|---|
+| Vulnerabilities | Headline counts, Windows patch status, and every CVE on your devices. Filter by product, severity, known exploited and who found it. Click a device count for the CVE page. |
+| CVE page | Details, how to fix it, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
+| Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
+| Products | Every product with vulnerabilities and the devices affected. |
+| Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
+| Report | A management report: where we are, targets, and a ranked top-10 action plan. |
+| Settings | Every setting, Test buttons, Run now and the daily run. |
+
+Every list has an **Export CSV** button and a **Columns** button. Use **Columns** to show or hide columns, including extra ones such as serial number, model, SCCM collections, CISA due date and Microsoft KBs. Your choice is saved in this browser. **Default** puts the columns back. The CSV export always has every column.
+
+## Management report
+
+Open the **Report** tab. The report uses the device filters at the top of the page.
+
+- **Summary:** devices with a known exploited vulnerability, Windows patch level, overdue CISA items, and how many devices the top 10 actions clear.
+- **Where we are:** Windows patch status, the products behind the exposure, the trend over time, and coverage gaps.
+- **Where we need to go:** each measure against its target, and the action plan in priority order.
+
+Export options:
+
+- **Print or save as PDF:** prints only the report. Choose "Save as PDF" as the printer.
+- **Download report (HTML):** one file with no scripts. It opens in any browser and can go in an email.
+- **Download data (CSV):** the numbers, targets and actions for Excel.
+- **Copy summary:** plain text for an email or a chat message.
+
+Set the organization name, your name and the targets in **Settings > Management report**. The trend chart appears once there are two or more daily runs.
+
+## Security
+
+- **Network:** nothing listens on the network. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
+- **Actions:** saving settings, tests, runs and the daily run need a POST from the page itself.
+- **Secrets:** encrypted for the Windows account that saved them. Sign in as the run account to enter them. Another account must enter them again.
+- **Folder:** on start, Bworld Secure locks its folder to SYSTEM, Administrators and your account.
+- **SQL:** the connection is encrypted and the SQL server certificate is checked. Tick **Trust the SQL server certificate** only for a self-signed certificate.
+
+The full review for a security team is in [docs/Security-Review.md](docs/Security-Review.md).
+
+## Daily run
+
+In **Settings > Data collection > Daily run**, pick a time and select **Turn on daily run**. This creates the scheduled task `Bworld Secure - Collect` for your account. Enter your Windows password if it should also run while you are signed out. Bworld Secure passes the password to Task Scheduler and does not keep it.
+
+You can also run a collection from a PowerShell window:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\Tools\BworldSecure\Collect.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\Tools\BworldSecure\Collect.ps1 -Demo -DemoSize 5000
+```
+
+## Files
+
+| Path | What |
+|---|---|
+| `Start Bworld Secure.cmd` | Starts the page and opens your browser |
+| `Serve.ps1` | The local web server (localhost only) |
+| `Collect.ps1` | One collection run: feeds, sources, matching, results |
+| `lib\` | Feeds, SCCM, Intune, Defender, matching and demo code |
+| `web\` | The page |
+| `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
+| `data\latest.js` | Results of the last run |
+| `data\history.json` | Daily totals for the trend line |
+| `data\cache\` | Last good copy of each feed |
+| `data\logs\` | Run logs, last 30 kept |
+| `docs\` | Change request, permission request, security review, notice and first-run checklist |
+| `tests\Run-Tests.ps1` | Unit checks for the matching logic |
+
+## Tests
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
+```
+
+This checks version compare, app name matching, version ranges, product names, device joining, JSON and secret encryption. It needs no network or sources.
+
+## Limits
+
+- Linux and other non-Windows devices get app matches only from Defender.
+- The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
+- Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
+- To stop Bworld Secure, close its PowerShell window.

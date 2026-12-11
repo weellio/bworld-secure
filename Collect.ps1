@@ -1,0 +1,192 @@
+<#
+.SYNOPSIS
+  Pulls the latest vulnerability feeds, reads SCCM, Intune and Defender, matches them,
+  and writes data\latest.js for the dashboard.
+.PARAMETER Demo
+  Use a made-up fleet instead of SCCM, Intune and Defender. The feeds are still real.
+.PARAMETER DemoSize
+  Number of demo devices (default 400).
+.PARAMETER UseCache
+  Reuse feed files already in data\cache instead of downloading them again (for testing).
+#>
+param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
+
+. (Join-Path $PSScriptRoot 'lib\Common.ps1')
+. (Join-Path $PSScriptRoot 'lib\Feeds.ps1')
+. (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
+. (Join-Path $PSScriptRoot 'lib\Intune.ps1')
+. (Join-Path $PSScriptRoot 'lib\Defender.ps1')
+. (Join-Path $PSScriptRoot 'lib\Correlate.ps1')
+. (Join-Path $PSScriptRoot 'lib\Demo.ps1')
+
+$script:VdPreferCache = [bool]$UseCache
+$lock = Join-Path $script:VdData 'collect.lock'
+if (Test-Path $lock) {
+    $other = [string](Get-Content $lock -ErrorAction SilentlyContinue)
+    $n = 0
+    if ([int]::TryParse($other, [ref]$n) -and (Get-Process -Id $n -ErrorAction SilentlyContinue)) {
+        Write-Host "A collection is already running (process $n)."
+        exit 2
+    }
+}
+Set-Content -Path $lock -Value $PID
+
+$log = Start-VdLog 'collect'
+$t0 = Get-Date
+function Step([string]$Text) { Write-VdLog $Text; Set-VdStatus @{ phase = $Text } }
+
+try {
+    $cfg = Get-VdConfig
+    $useDemo = $Demo -or [bool]$cfg.General.DemoMode
+    Set-VdStatus @{ state = 'running'; phase = 'Starting'; started = (Get-VdIsoNow); finished = $null; pid = $PID; log = $log; error = $null; demo = $useDemo }
+    Initialize-VdProxy $cfg
+
+    Step 'Downloading the CISA known exploited list'
+    $kev = Get-VdKev
+    Write-VdLog "KEV: $($kev.Map.Count) entries (catalog $($kev.Version))"
+
+    Step 'Downloading Microsoft security updates'
+    $msrc = Get-VdMsrc -Months ([int]$cfg.General.MsrcMonths)
+    Write-VdLog "MSRC: $($msrc.Vulns.Count) CVEs, $($msrc.OsFix.Count) Windows versions, $($msrc.KbIndex.Count) KBs"
+
+    Step 'Downloading NVD version data (a few minutes without an API key)'
+    $nvd = Get-VdNvd $cfg
+    Write-VdLog "NVD: $($nvd.Map.Count) CVEs with product data"
+
+    # ---- inventory sources (Defender last, so it merges onto SCCM and Intune devices)
+    $sources = New-Object System.Collections.ArrayList
+    $srcStatus = New-Object System.Collections.ArrayList
+    $addStatus = { param($name, $kind, $ok, $count, $err, $warn) [void]$srcStatus.Add(@{ name = $name; kind = $kind; ok = $ok; devices = $count; error = $err; warnings = @($warn) }) }
+    if ($useDemo) {
+        Step "Building the demo fleet ($DemoSize devices)"
+        foreach ($s in (New-VdDemoSources $msrc $nvd.Map $DemoSize)) { [void]$sources.Add($s); & $addStatus $s.name $s.demoOf $true $s.devices.Count $null @() }
+    } else {
+        $readers = @(
+            @{ on = $cfg.Sccm.Enabled; name = 'SCCM'; kind = 'sccm'; step = 'Reading SCCM inventory'; fn = { Get-VdSccmInventory $cfg } },
+            @{ on = $cfg.Intune.Enabled; name = 'Intune'; kind = 'intune'; step = 'Reading Intune inventory'; fn = { Get-VdIntuneInventory $cfg } },
+            @{ on = $cfg.Defender.Enabled; name = 'Defender'; kind = 'defender'; step = 'Reading Defender vulnerability data'; fn = { Get-VdDefenderInventory $cfg } }
+        )
+        foreach ($rd in $readers) {
+            if (-not $rd.on) { continue }
+            Step $rd.step
+            try { $s = & $rd.fn; [void]$sources.Add($s); & $addStatus $rd.name $rd.kind $true $s.devices.Count $null $s.warnings }
+            catch { Write-VdLog "$($rd.name) failed: $($_.Exception.Message)" 'ERROR'; & $addStatus $rd.name $rd.kind $false 0 $_.Exception.Message @() }
+        }
+    }
+
+    Step 'Matching devices to vulnerabilities'
+    $res = Invoke-VdCorrelate -Sources $sources -Msrc $msrc -Nvd $nvd.Map -Cfg $cfg
+
+    $wanted = @{}
+    foreach ($g in $res.groups) { foreach ($c in $g.c.Keys) { $wanted[$c] = 1 }; foreach ($c in $g.p.Keys) { $wanted[$c] = 1 } }
+
+    Step 'Adding EPSS exploit likelihood scores'
+    $epss = Get-VdEpss -Wanted $wanted
+
+    Step 'Writing dashboard data'
+    $dfMeta = @{}
+    foreach ($s in $sources) { if ($s.cveMeta) { foreach ($k in $s.cveMeta.Keys) { $dfMeta[$k] = $s.cveMeta[$k] } } }
+    $sevRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Low' = 1; 'Unknown' = 0 }
+    $vout = @{}
+    foreach ($cve in $wanted.Keys) {
+        $ms = $msrc.Vulns[$cve]; $nv = $nvd.Map[$cve]; $kv = $kev.Map[$cve]; $ep = $epss.Map[$cve]; $dm = $dfMeta[$cve]
+        $title = if ($ms -and $ms.title) { $ms.title } elseif ($kv) { $kv.name } elseif ($nv -and $nv['desc']) { $s = [string]$nv['desc']; if ($s.Length -gt 110) { $s.Substring(0, 107) + '...' } else { $s } } else { '' }
+        $sev = 'Unknown'
+        if ($ms -and $ms.sev -ne 'Unknown') { $sev = $ms.sev } elseif ($nv -and $nv['sev']) { $sev = [string]$nv['sev'] } elseif ($dm -and $dm.sev) { $sev = ConvertTo-VdSeverity $dm.sev $null }
+        $cvss = $null
+        if ($ms -and $null -ne $ms.cvss) { $cvss = $ms.cvss }
+        if ($nv -and $null -ne $nv['cvss'] -and ($null -eq $cvss -or [double]$nv['cvss'] -gt $cvss)) { $cvss = [double]$nv['cvss'] }
+        if ($null -eq $cvss -and $dm -and $dm.cvss) { $cvss = [double]$dm.cvss }
+        if ($sev -eq 'Unknown' -and $null -ne $cvss) { $sev = ConvertTo-VdSeverity '' $cvss }
+        if (-not $sevRank.ContainsKey($sev)) { $sev = 'Unknown' }
+        $src = @(); if ($ms) { $src += 'msrc' }; if ($nv) { $src += 'nvd' }; if ($kv) { $src += 'kev' }; if ($dm) { $src += 'defender' }
+        $prod = if ($ms -and $ms.products.Count) { (@($ms.products.Keys) | Select-Object -First 3) -join '; ' } elseif ($kv) { "$($kv.vendor) $($kv.product)" } else { '' }
+        $dx = if ($dm) { [string]$dm.expl } else { '' }
+        # A variable keeps a one-item list as a list; $(if ...) would unwrap it to a plain value.
+        [object[]]$kbList = @(); if ($ms) { $kbList = @($ms.kbs.Keys) }
+        $v = @{ t = $title; sev = $sev; cvss = $cvss; src = $src; prod = $prod; dx = $dx
+            x = [bool](($ms -and $ms.exploited) -or $kv -or $dx -match 'Verified|InKit')
+            pub = $(if ($ms -and $ms.published) { $ms.published } elseif ($nv) { [string]$nv['published'] } else { $null })
+            kb = $kbList; desc = $(if ($kv -and $kv.desc) { $kv.desc } elseif ($nv) { [string]$nv['desc'] } else { '' }) }
+        if ($ep) { $v.epss = $ep[0]; $v.pct = $ep[1] }
+        if ($kv) { $v.kev = @{ a = $kv.added; d = $kv.due; r = $kv.ransom; act = $kv.action } }
+        $vout[$cve] = $v
+    }
+
+    $gout = New-Object System.Collections.ArrayList
+    $gHasC = @{}; $gHasKev = @{}
+    foreach ($g in $res.groups) {
+        $c = @($g.c.Keys); $p = @($g.p.Keys)
+        $hk = $false; foreach ($x in $c) { if ($kev.Map.ContainsKey($x)) { $hk = $true; break } }
+        $gHasC[$g.id] = ($c.Count -gt 0); $gHasKev[$g.id] = $hk
+        $o = @{ k = $g.k; l = $g.l; v = $g.v; prod = $g.prod; fix = $g.fix; c = $c; p = $p }
+        if ($g.k -eq 'os') { $o.st = $g.st; $o.mb = $g.mb }
+        [void]$gout.Add($o)
+    }
+
+    $collIdx = @{}; $collNames = New-Object System.Collections.ArrayList
+    $stale = (Get-Date).ToUniversalTime().AddDays(- [int]$cfg.General.StaleDays).ToString('yyyy-MM-ddTHH:mm:ss')
+    $dout = New-Object System.Collections.ArrayList
+    $sum = @{ devices = 0; exposed = 0; kevDevices = 0; current = 0; windows = 0 }
+    foreach ($d in $res.devices) {
+        $gids = [int[]]@($d.groups.Keys); [Array]::Sort($gids)
+        $ci = @()
+        foreach ($cn in @($d.coll)) {
+            if (-not $cn) { continue }
+            if (-not $collIdx.ContainsKey($cn)) { $collIdx[$cn] = $collNames.Count; [void]$collNames.Add($cn) }
+            $ci += $collIdx[$cn]
+        }
+        $o = @{ n = $d.name; src = @($d.src.Keys | Sort-Object); os = $d.osName; b = $d.build; pl = $d.platform; srv = [bool]$d.isServer
+            u = $d.user; ls = $d.lastSeen; sn = $d.serial; m = $d.model; cmp = $d.compliance; mg = $d.mgmt; site = $d.site; dept = $d.dept; coll = $ci; g = $gids
+            dh = $d.dfHealth; dx = $d.dfExposure }
+        if ($null -ne $d.osGroup) { $o.og = $d.osGroup }
+        [void]$dout.Add($o)
+        if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
+        $sum.devices++
+        $anyC = $false; $anyK = $false
+        foreach ($gid in $gids) { if ($gHasC[$gid]) { $anyC = $true }; if ($gHasKev[$gid]) { $anyK = $true } }
+        if ($anyC) { $sum.exposed++ }; if ($anyK) { $sum.kevDevices++ }
+        if ($d.platform -eq 'Windows') { $sum.windows++; if ($null -ne $d.osGroup -and $res.groups[$d.osGroup].st -eq 'current') { $sum.current++ } }
+    }
+    $fleetCves = @{}; $fleetKev = @{}
+    foreach ($g in $res.groups) { foreach ($x in $g.c.Keys) { $fleetCves[$x] = 1; if ($kev.Map.ContainsKey($x)) { $fleetKev[$x] = 1 } } }
+    $sum.cves = $fleetCves.Count; $sum.kevCves = $fleetKev.Count
+
+    $meta = @{
+        generated = (Get-VdIsoNow); demo = $useDemo; staleDays = [int]$cfg.General.StaleDays; seconds = [int]((Get-Date) - $t0).TotalSeconds
+        feeds = @{
+            kev = @{ count = $kev.Map.Count; version = $kev.Version; cached = $kev.FromCache; error = $kev.Error }
+            msrc = @{ docs = @($msrc.Docs | ForEach-Object { $_.title }); cves = $msrc.Vulns.Count; errors = @($msrc.Errors) }
+            nvd = @{ count = $nvd.Map.Count; errors = @($nvd.Errors); cached = @($nvd.Cached); recentDays = [int]$cfg.General.NvdRecentDays }
+            epss = @{ date = $epss.Date; error = $epss.Error }
+        }
+        sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()
+    }
+    $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
+    Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')
+
+    # One summary point per day for the trend lines. Demo and real runs are kept apart.
+    $histPath = Join-Path $script:VdData 'history.json'
+    $hist = Read-VdJsonFile $histPath
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    $keep = New-Object System.Collections.ArrayList
+    $cut = (Get-Date).AddDays(- [int]$cfg.General.HistoryDays).ToString('yyyy-MM-dd')
+    foreach ($h in @($hist)) { if ($h -and $h['date'] -ne $today -and $h['date'] -ge $cut -and [bool]$h['demo'] -eq $useDemo) { [void]$keep.Add($h) } }
+    [void]$keep.Add(@{ date = $today; demo = $useDemo; devices = $sum.devices; exposed = $sum.exposed; kevDevices = $sum.kevDevices; cves = $sum.cves; kevCves = $sum.kevCves; current = $sum.current; windows = $sum.windows })
+    Write-VdJsonFile $histPath $keep.ToArray()
+    Write-VdTextFile (Join-Path $script:VdData 'history.js') ('window.VULNDASH_HISTORY = ' + (ConvertTo-VdJson $keep.ToArray()) + ';')
+
+    $secs = [int]((Get-Date) - $t0).TotalSeconds
+    $msg = "Done in $secs s. $($sum.devices) active devices, $($sum.exposed) with at least one CVE, $($sum.kevDevices) with a known exploited CVE."
+    Write-VdLog $msg
+    Set-VdStatus @{ state = 'done'; phase = $msg; finished = (Get-VdIsoNow) }
+    $code = 0
+} catch {
+    $err = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber) in $(Split-Path -Leaf $_.InvocationInfo.ScriptName))"
+    Write-VdLog $err 'ERROR'
+    Set-VdStatus @{ state = 'error'; phase = 'Failed'; error = $err; finished = (Get-VdIsoNow) }
+    $code = 1
+} finally {
+    Remove-Item $lock -Force -ErrorAction SilentlyContinue
+}
+exit $code

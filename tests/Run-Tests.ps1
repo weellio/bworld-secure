@@ -1,0 +1,126 @@
+<#
+.SYNOPSIS
+  Unit checks for the Bworld Secure matching logic. No network, SCCM, Intune or Defender needed.
+.EXAMPLE
+  powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
+#>
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+foreach ($f in 'Common', 'Feeds', 'Sccm', 'Intune', 'Defender', 'Correlate') { . (Join-Path $root "lib\$f.ps1") }
+
+$script:pass = 0; $script:fail = 0
+function Assert-Equal($Name, $Expected, $Actual) {
+    if ("$Expected" -ceq "$Actual") { $script:pass++; Write-Host "  ok    $Name" }
+    else { $script:fail++; Write-Host "  FAIL  $Name  (expected '$Expected', got '$Actual')" -ForegroundColor Red }
+}
+function Assert-True($Name, [bool]$Value) { Assert-Equal $Name 'True' "$Value" }
+
+# ---------------------------------------------------------------- versions
+Write-Host 'Version compare'
+Assert-Equal 'build UBR 10 > 9'           1  (Compare-VdVersion '10.0.19045.10' '10.0.19045.9')
+Assert-Equal 'missing parts are zero'     0  (Compare-VdVersion '1.2' '1.2.0')
+Assert-Equal '7-Zip 24.09 > 23.01'        1  (Compare-VdVersion '24.09' '23.01')
+Assert-Equal 'Chrome 116 < 159'          -1  (Compare-VdVersion '116.0.5845.110' '159.0.8154.58')
+Assert-Equal 'letters sort below numbers' -1 (Compare-VdVersion '1.0a' '1.0.1')
+Assert-Equal 'equal versions'             0  (Compare-VdVersion '8.0.4111' '8.0.4111')
+
+# ---------------------------------------------------------------- CPE parsing and labels
+Write-Host 'Feed parsing'
+$cpe = ConvertFrom-VdCpe 'cpe:2.3:a:notepad-plus-plus:notepad\+\+:*:*:*:*:*:*:*:*'
+Assert-Equal 'CPE escaped product'  'notepad++' $cpe.product
+Assert-Equal 'CPE vendor'           'notepad-plus-plus' $cpe.vendor
+Assert-Equal 'MSRC Important = High' 'High' (ConvertTo-VdSeverity 'Important' $null)
+Assert-Equal 'MSRC Moderate = Medium' 'Medium' (ConvertTo-VdSeverity 'Moderate' $null)
+Assert-Equal 'MSRC label drops Systems' 'Windows 11 Version 24H2' (Get-VdMsrcLabel 'Windows 11 Version 24H2 for x64-based Systems')
+Assert-Equal 'MSRC label drops Server Core' 'Windows Server 2022' (Get-VdMsrcLabel 'Windows Server 2022 (Server Core installation)')
+
+# ---------------------------------------------------------------- app name matching
+Write-Host 'App name matching'
+function New-TestEntry([string]$Vendor, [string]$Product, [hashtable]$Range) {
+    $e = @{ part = 'a'; vendor = $Vendor; product = $Product; ver = '*'; upd = '*' }
+    if ($Range) { foreach ($k in $Range.Keys) { $e[$k] = $Range[$k] } }
+    return $e
+}
+$nvd = @{
+    'CVE-TEST-0001' = @{ cpes = @((New-TestEntry 'rarlab' 'winrar' @{ vee = '7.00' })) }
+    'CVE-TEST-0002' = @{ cpes = @((New-TestEntry '7-zip' '7-zip' @{ vee = '24.09' })) }
+    'CVE-TEST-0003' = @{ cpes = @((New-TestEntry 'notepad-plus-plus' 'notepad++' @{ vee = '8.6.5' })) }
+    'CVE-TEST-0004' = @{ cpes = @((New-TestEntry 'google' 'chrome' @{ vee = '120.0.6099.62' })) }
+    'CVE-TEST-0005' = @{ cpes = @((New-TestEntry 'mozilla' 'firefox' @{ vee = '121.0' }), (New-TestEntry 'mozilla' 'firefox_esr' @{ vee = '115.6' })) }
+    'CVE-TEST-0006' = @{ cpes = @((New-TestEntry 'adobe' 'acrobat_reader_dc' $null)) }
+}
+$idx = New-VdCpeIndex $nvd
+function Get-Matches([string]$Name, [string]$Publisher) { ((Find-VdProducts $idx $Name $Publisher) | ForEach-Object { $_.key } | Sort-Object) -join ',' }
+
+Assert-Equal 'WinRAR (64-bit)'          'rarlab:winrar'   (Get-Matches 'WinRAR 6.24 (64-bit)' 'win.rar GmbH')
+Assert-Equal '7-Zip (x64)'              '7-zip:7-zip'     (Get-Matches '7-Zip 23.01 (x64)' 'Igor Pavlov')
+Assert-Equal 'Notepad++ (64-bit x64)'   'notepad-plus-plus:notepad++' (Get-Matches 'Notepad++ (64-bit x64)' 'Notepad++ Team')
+Assert-Equal 'Google Chrome'            'google:chrome'   (Get-Matches 'Google Chrome' 'Google LLC')
+Assert-Equal 'Chrome Remote Desktop is not Chrome' '' (Get-Matches 'Chrome Remote Desktop Host' 'Google LLC')
+Assert-Equal 'Firefox ESR is not Firefox' 'mozilla:firefox_esr' (Get-Matches 'Mozilla Firefox ESR (x64 en-US)' 'Mozilla')
+Assert-Equal 'Firefox is not Firefox ESR' 'mozilla:firefox' (Get-Matches 'Mozilla Firefox (x64 en-US)' 'Mozilla')
+Assert-Equal 'Unrelated app'            ''                (Get-Matches 'Contoso Payroll Client' 'Contoso')
+
+Write-Host 'Version ranges'
+$e7 = $nvd['CVE-TEST-0002'].cpes[0]
+Assert-Equal '7-Zip 23.01 is vulnerable' 'c' (Test-VdCpeVersion $e7 '23.01')
+Assert-Equal '7-Zip 24.09 is fixed'      ''  (Test-VdCpeVersion $e7 '24.09')
+Assert-Equal 'no version from NVD = possible' 'p' (Test-VdCpeVersion $nvd['CVE-TEST-0006'].cpes[0] '24.1')
+$rng = @{ vsi = '1.0'; vei = '2.0' }
+Assert-Equal 'inclusive end matches'     'c' (Test-VdCpeVersion $rng '2.0')
+Assert-Equal 'past inclusive end'        ''  (Test-VdCpeVersion $rng '2.0.1')
+Assert-Equal 'before inclusive start'    ''  (Test-VdCpeVersion $rng '0.9')
+
+# ---------------------------------------------------------------- product names
+Write-Host 'Product names'
+Assert-Equal 'OS family drops version'   'Windows 11'          (Get-VdOsFamily 'Windows 11 Version 24H2')
+Assert-Equal 'OS family drops Microsoft' 'Windows Server 2022' (Get-VdOsFamily 'Microsoft Windows Server 2022')
+Assert-Equal 'App name drops version'    '7-Zip'               (Get-VdAppProduct '7-Zip 23.01 (x64)')
+Assert-Equal 'App name drops arch'       'Mozilla Firefox'     (Get-VdAppProduct 'Mozilla Firefox (x64 en-US)')
+Assert-Equal 'Defender alias WinRAR'     'WinRAR'              (Get-VdDefenderProduct 'rarlab' 'winrar')
+Assert-Equal 'Defender alias 7-Zip'      '7-Zip'               (Get-VdDefenderProduct '7-zip' '7-zip')
+
+# ---------------------------------------------------------------- device merge
+Write-Host 'Device merge'
+function New-TestDevice($Id, $Name, $Platform, $Serial, $Aad) {
+    return @{ id = $Id; name = $Name; platform = $Platform; serial = $Serial; aadId = $Aad; build = '10.0.22631.4890'; osName = 'Windows 11'; lastSeen = '2026-12-01T00:00:00Z' }
+}
+$sources = @(
+    @{ kind = 'sccm'; devices = @(
+        (New-TestDevice 's1' 'PC-001' 'Windows' 'SN12345' $null),
+        (New-TestDevice 's2' 'PC-002' 'Windows' 'To be filled by O.E.M.' $null),
+        (New-TestDevice 's3' 'PC-003' 'Windows' 'To be filled by O.E.M.' $null),
+        (New-TestDevice 's4' 'LAB-01' 'Windows' 'SNLAB1' $null),
+        (New-TestDevice 's5' 'LAB-01' 'Windows' 'SNLAB2' $null)) }
+    @{ kind = 'intune'; devices = @(
+        (New-TestDevice 'i1' 'LAPTOP-7' 'Windows' 'SN777' 'aaaaaaaa-0000-0000-0000-000000000001'),
+        (New-TestDevice 'i2' 'MAC-01' 'macOS' 'C02XYZ' $null)) }
+    @{ kind = 'defender'; devices = @(
+        (New-TestDevice 'd1' 'pc-001.corp.example' 'Windows' $null $null),
+        (New-TestDevice 'd2' 'LAPTOP-7-RENAMED' 'Windows' $null 'AAAAAAAA-0000-0000-0000-000000000001'),
+        (New-TestDevice 'd3' 'MAC-01' 'Windows' $null $null)) }
+)
+$m = Merge-VdDevices $sources
+$srcOf = { param($id) (($m.idMap[$id].src.Keys | Sort-Object) -join '+') }
+Assert-Equal 'name match joins SCCM and Defender'  'defender+sccm'   (& $srcOf 'd1')
+Assert-Equal 'Entra ID match joins across names'   'defender+intune' (& $srcOf 'd2')
+Assert-True  'junk serial does not join devices'   ($m.idMap['s2'].idx -ne $m.idMap['s3'].idx)
+Assert-True  'same source never joins twice'       ($m.idMap['s4'].idx -ne $m.idMap['s5'].idx)
+Assert-True  'different platform does not join'    ($m.idMap['i2'].idx -ne $m.idMap['d3'].idx)
+Assert-Equal 'unique device count'                  8 $m.list.Count
+
+# ---------------------------------------------------------------- JSON and secrets
+Write-Host 'JSON and secrets'
+$json = ConvertTo-VdJson @{ a = 1; b = @('x', 'y "quoted"'); c = $null; d = @{ e = $true } }
+$back = ConvertFrom-VdJson $json
+Assert-Equal 'JSON number'       1 $back['a']
+Assert-Equal 'JSON quoted text'  'y "quoted"' $back['b'][1]
+Assert-Equal 'JSON nested bool'  'True' $back['d']['e']
+$enc = Protect-VdSecret 'fake-test-value'
+Assert-True  'secret is stored encrypted' ($enc.StartsWith('dpapi:') -and -not $enc.Contains('fake-test-value'))
+Assert-Equal 'secret round trip' 'fake-test-value' (Unprotect-VdSecret $enc)
+
+Write-Host ''
+$color = if ($script:fail) { 'Red' } else { 'Green' }
+Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color
+exit $script:fail

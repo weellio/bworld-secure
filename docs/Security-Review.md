@@ -1,0 +1,91 @@
+# Security Review: Bworld Secure
+
+| | |
+|---|---|
+| Tool | Bworld Secure, a read-only vulnerability dashboard |
+| Runs on | <SCCM server>, as <DOMAIN\run account> |
+| Prepared by | <your name> |
+| Date | <date> |
+
+## Summary
+
+- Bworld Secure only reads data. It cannot change SCCM, Intune, Defender or any device.
+- It opens no network port. Its page answers only on the server itself (`localhost`).
+- It sends no data out. Outbound traffic is downloads of public vulnerability feeds and reads from our own Microsoft tenant.
+- Secrets are encrypted so that only the run account can read them.
+- The program folder is locked to SYSTEM, Administrators and the run account.
+- It is PowerShell 5.1 with no installs, no modules and no third-party code. The full source is in the folder and can be reviewed.
+
+## What it reads, and with what access
+
+| System | Access | Notes |
+|---|---|---|
+| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 15 views, see below) | SELECT queries only. Queries are fixed text with parameters. |
+| Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional) | Read only. No delegated permissions. |
+| Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
+| Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
+
+Full details and the grant steps are in `Permission-Request.md`.
+
+## Network
+
+| Direction | What | Controls |
+|---|---|---|
+| Inbound | None | The web listener is bound to `localhost` and `127.0.0.1` only. The code also rejects any request that does not come from this computer. No firewall rule is added. |
+| Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
+| Outbound SQL | <SCCM server> to <SQL server>, TCP 1433 | Windows sign-in (Kerberos). The connection is encrypted by default, and the SQL server certificate is checked. |
+
+## The local web page
+
+The page is served by a small web server built into the script. It is protected against these attacks:
+
+| Threat | Control |
+|---|---|
+| Access from another computer | Listener bound to the loopback address. Each request is also checked for a loopback source address. |
+| A malicious website opened in a browser on the server, reading the results | Every response carries `Cross-Origin-Resource-Policy: same-origin`. Requests that the browser marks as coming from another site (`Sec-Fetch-Site`) or with a foreign `Origin` are refused. |
+| A malicious website triggering actions (cross-site request forgery) | Actions accept POST only, with a custom header (`X-BworldSecure: 1`) that other sites cannot send without the browser's permission check, which this server never grants. |
+| DNS rebinding | Requests whose host name is not `localhost` or `127.0.0.1` are refused. |
+| Script injection from feed text, device names or app names | All text is HTML-escaped. A strict Content Security Policy (`script-src 'self'`) blocks inline script as a second layer. |
+| Clickjacking | `X-Frame-Options: DENY` and `frame-ancestors 'none'`. |
+| Reading other files on the server | The server serves only a fixed list of files. There is no file browsing and no path from the URL to the disk. |
+| Formulas hidden in names in CSV exports | Values that start with `=`, `+`, `-` or `@` are prefixed so Excel shows them as text. |
+| Bad settings | Every setting is checked for type, range or allowed values. Request bodies are limited to 1 MB. |
+
+## Secrets
+
+| Item | How it is kept |
+|---|---|
+| Entra client secret, SQL password (if used), NVD API key | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
+| `config.json` | Access limited to SYSTEM, Administrators and the run account. |
+| Certificate sign-in | Preferred over a client secret. The private key stays in the run account's certificate store. |
+| Windows password for the daily run | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
+
+## Data at rest
+
+- Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server.
+- On start, Bworld Secure locks its whole folder to SYSTEM, Administrators and the run account. This keeps other users from reading results or editing the scripts that the daily run executes.
+- Logs keep 30 runs and contain no secrets.
+- Exports (CSV, HTML report, PDF) contain the same data and should be handled as internal data.
+
+## Remaining risks and options
+
+| Risk | Level | Option |
+|---|---|---|
+| `db_datareader` allows reading every table in the SCCM database, not just the 15 views used. | Low | Grant SELECT on the 15 views only. The T-SQL is in `Permission-Request.md`. |
+| Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
+| The scripts are not code-signed. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. The scripts can be signed with an internal code-signing certificate if policy requires it. |
+| The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
+| A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
+| Not yet tested against our live SCCM, Intune and Defender. | n/a | Run the first-run checklist under change control before relying on the numbers. |
+
+## Checks done
+
+- 43 unit checks pass (matching logic, JSON, secret encryption).
+- Web server checks:
+  - Requests marked as from other sites are refused with 403.
+  - A foreign host name (DNS rebinding) is refused with 403.
+  - GET and OPTIONS requests to action endpoints are refused with 405.
+  - A POST without the app header is refused with 400.
+  - `../` paths and `config.json` are not served.
+  - Security headers are present on every response.
+- Browser check: every page and export works with the protections on, with no console errors.

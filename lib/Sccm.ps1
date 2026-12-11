@@ -1,0 +1,187 @@
+# SCCM / ConfigMgr inventory from the site database (CM_<SiteCode>) over SQL.
+# Needs read access to the site database (db_datareader is enough).
+
+function New-VdSqlConnection($Cfg) {
+    $s = $Cfg.Sccm
+    if (-not $s.SqlServer -or -not $s.Database) { throw 'Enter the SCCM SQL server and site database name in Settings.' }
+    $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $b['Data Source'] = [string]$s.SqlServer
+    $b['Initial Catalog'] = [string]$s.Database
+    $b['Application Name'] = 'Bworld Secure'
+    $b['Connect Timeout'] = 30
+    $b['Encrypt'] = [bool]$s.Encrypt
+    $b['TrustServerCertificate'] = [bool]$s.TrustServerCertificate
+    if ($s.SqlAuth -eq 'Sql') {
+        $b['User ID'] = [string]$s.SqlUser
+        $b['Password'] = Get-VdSecret $Cfg 'Sccm' 'SqlPassword'
+    } else {
+        $b['Integrated Security'] = $true
+    }
+    $c = New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+    try { $c.Open() }
+    catch {
+        $m = $_.Exception.Message
+        if ($b['Encrypt'] -and -not $b['TrustServerCertificate'] -and $m -match 'certificate|SSL|TLS|trust') {
+            throw "$m The SQL server's certificate is not trusted by this server. Ask the DBA for a trusted certificate, or tick 'Trust the SQL server certificate' in Settings."
+        }
+        throw
+    }
+    return $c
+}
+
+function Invoke-VdSql {
+    param($Cfg, [string]$Query, [hashtable]$Params = @{}, [scriptblock]$OnRow)
+    $conn = New-VdSqlConnection $Cfg
+    try {
+        $cmd = $conn.CreateCommand()
+        $cmd.CommandText = $Query
+        $cmd.CommandTimeout = 900
+        foreach ($k in $Params.Keys) { [void]$cmd.Parameters.AddWithValue($k, $Params[$k]) }
+        $rd = $cmd.ExecuteReader()
+        $rows = New-Object System.Collections.ArrayList
+        try {
+            $n = $rd.FieldCount
+            while ($rd.Read()) {
+                $vals = New-Object object[] $n
+                [void]$rd.GetValues($vals)
+                for ($i = 0; $i -lt $n; $i++) { if ($vals[$i] -is [DBNull]) { $vals[$i] = $null } }
+                if ($OnRow) { & $OnRow $vals } else { [void]$rows.Add($vals) }
+            }
+        } finally { $rd.Close() }
+        return , $rows
+    } finally { $conn.Close() }
+}
+
+function Test-VdSccm($Cfg) {
+    $rows = Invoke-VdSql $Cfg 'SELECT COUNT(*) FROM v_R_System WHERE Client0 = 1 AND ISNULL(Obsolete0,0) = 0'
+    return "Connected. $($rows[0][0]) active SCCM clients found."
+}
+
+function Get-VdSccmInventory($Cfg) {
+    Write-VdLog 'SCCM: reading devices'
+    $devices = @{}
+    $q = @'
+SELECT s.ResourceID, s.Name0, s.Operating_System_Name_and0, s.Build01, s.User_Name0, s.Full_Domain_Name0, s.AD_Site_Name0
+FROM v_R_System s
+WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0, 0) = 0
+'@
+    foreach ($r in (Invoke-VdSql $Cfg $q)) {
+        $osName = [string]$r[2]
+        $devices[[string]$r[0]] = @{
+            id = "sccm:$($r[0])"; name = [string]$r[1]; osName = $osName; build = [string]$r[3]
+            platform = 'Windows'; isServer = ($osName -match 'Server'); user = [string]$r[4]; domain = [string]$r[5]; site = [string]$r[6]; dept = $null; coll = $null
+            serial = $null; lastSeen = $null; model = $null; caption = $null
+        }
+    }
+    Write-VdLog "SCCM: $($devices.Count) active clients"
+
+    # Optional detail. Each query runs alone so one missing view does not stop the run.
+    $extras = @(
+        @{ name = 'serial numbers'; q = 'SELECT ResourceID, MAX(SerialNumber0) FROM v_GS_PC_BIOS GROUP BY ResourceID'; f = 'serial' },
+        @{ name = 'last active time'; q = 'SELECT ResourceID, LastActiveTime FROM v_CH_ClientSummary'; f = 'lastSeen' },
+        @{ name = 'OS caption'; q = 'SELECT ResourceID, MAX(Caption0), MAX(BuildNumber0) FROM v_GS_OPERATING_SYSTEM GROUP BY ResourceID'; f = 'caption' },
+        @{ name = 'model'; q = 'SELECT ResourceID, MAX(Model0) FROM v_GS_COMPUTER_SYSTEM GROUP BY ResourceID'; f = 'model' },
+        @{ name = 'organizational unit'; q = 'SELECT ResourceID, System_OU_Name0 FROM v_RA_System_SystemOUName'; f = 'ou' },
+        @{ name = 'primary user'; q = 'SELECT upm.MachineID, MAX(u.Unique_User_Name0) FROM v_UsersPrimaryMachines upm JOIN v_R_User u ON u.ResourceID = upm.UserResourceID GROUP BY upm.MachineID'; f = 'primary' }
+    )
+    $warnings = New-Object System.Collections.ArrayList
+    foreach ($x in $extras) {
+        try {
+            foreach ($r in (Invoke-VdSql $Cfg $x.q)) {
+                $d = $devices[[string]$r[0]]
+                if (-not $d) { continue }
+                if ($x.f -eq 'lastSeen') { $d.lastSeen = ConvertTo-VdIso $r[1] }
+                elseif ($x.f -eq 'caption') {
+                    $d.caption = [string]$r[1]
+                    if (-not $d.build -and $r[2]) { $d.build = "10.0.$($r[2])" }
+                }
+                elseif ($x.f -eq 'ou') {
+                    # Keep the deepest OU, without the domain part: CONTOSO.COM/WORKSTATIONS/FINANCE -> WORKSTATIONS/FINANCE
+                    $ou = [string]$r[1]
+                    if (-not $d.dept -or $ou.Length -gt $d.ouFull.Length) { $d.ouFull = $ou; $i = $ou.IndexOf('/'); $d.dept = if ($i -ge 0) { $ou.Substring($i + 1) } else { $ou } }
+                }
+                elseif ($x.f -eq 'primary') { if ($Cfg.Sccm.UsePrimaryUser -and $r[1]) { $d.user = [string]$r[1] } }
+                else { $d[$x.f] = [string]$r[1] }
+            }
+        } catch { [void]$warnings.Add("Could not read $($x.name): $($_.Exception.Message)"); Write-VdLog "SCCM: could not read $($x.name): $($_.Exception.Message)" 'WARN' }
+    }
+    foreach ($d in $devices.Values) { if ($d.caption) { $d.osName = $d.caption } }
+
+    # Collection membership. Built-in collections (IDs starting SMS) are skipped.
+    try {
+        $terms = @(([string]$Cfg.Sccm.CollectionFilter).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $q = "SELECT fcm.ResourceID, c.Name FROM v_FullCollectionMembership fcm JOIN v_Collection c ON c.CollectionID = fcm.CollectionID WHERE c.CollectionID NOT LIKE 'SMS%'"
+        $keep = @{}
+        foreach ($r in (Invoke-VdSql $Cfg $q)) {
+            $d = $devices[[string]$r[0]]
+            if (-not $d) { continue }
+            $cn = [string]$r[1]
+            if (-not $keep.ContainsKey($cn)) {
+                $ok = $terms.Count -eq 0
+                foreach ($tm in $terms) { if ($cn.IndexOf($tm, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $ok = $true; break } }
+                $keep[$cn] = $ok
+            }
+            if ($keep[$cn]) { if (-not $d.coll) { $d.coll = New-Object System.Collections.ArrayList }; [void]$d.coll.Add($cn) }
+        }
+    } catch { [void]$warnings.Add("Could not read collection membership: $($_.Exception.Message)"); Write-VdLog "SCCM: could not read collections: $($_.Exception.Message)" 'WARN' }
+
+    $src = @{ kind = 'sccm'; name = 'SCCM'; devices = @($devices.Values); warnings = $warnings; distinctApps = @(); cfg = $Cfg; resIds = $devices }
+
+    Write-VdLog 'SCCM: reading distinct installed software'
+    try {
+        $src.distinctApps = Get-VdSccmDistinctApps $Cfg
+        Write-VdLog "SCCM: $($src.distinctApps.Count) distinct name and version pairs"
+    } catch { [void]$warnings.Add("Could not read installed software: $($_.Exception.Message)"); Write-VdLog "SCCM software read failed: $($_.Exception.Message)" 'WARN' }
+    return $src
+}
+
+function Get-VdSccmSoftwareViews($Cfg) {
+    if ($Cfg.Sccm.SoftwareSource -eq 'InstalledSoftware') {
+        return @(@{ view = 'v_GS_INSTALLED_SOFTWARE'; n = 'ProductName0'; v = 'ProductVersion0'; p = 'Publisher0' })
+    }
+    return @(
+        @{ view = 'v_GS_ADD_REMOVE_PROGRAMS'; n = 'DisplayName0'; v = 'Version0'; p = 'Publisher0' },
+        @{ view = 'v_GS_ADD_REMOVE_PROGRAMS_64'; n = 'DisplayName0'; v = 'Version0'; p = 'Publisher0' }
+    )
+}
+
+function Get-VdSccmDistinctApps($Cfg) {
+    $parts = Get-VdSccmSoftwareViews $Cfg | ForEach-Object { "SELECT $($_.n) AS N, $($_.v) AS V, $($_.p) AS P FROM $($_.view)" }
+    $q = "SELECT N, V, MAX(P) FROM (" + ($parts -join ' UNION ALL ') + ") a WHERE N IS NOT NULL GROUP BY N, V"
+    $out = New-Object System.Collections.ArrayList
+    foreach ($r in (Invoke-VdSql $Cfg $q)) { [void]$out.Add(@{ n = [string]$r[0]; v = [string]$r[1]; p = [string]$r[2] }) }
+    return $out
+}
+
+# Returns rows of @(deviceId, name, version) for the given display names only.
+function Get-VdSccmInstalls($Src, [string[]]$Names) {
+    $out = New-Object System.Collections.ArrayList
+    $views = Get-VdSccmSoftwareViews $Src.cfg
+    for ($i = 0; $i -lt $Names.Count; $i += 400) {
+        $chunk = $Names[$i..([Math]::Min($i + 399, $Names.Count - 1))]
+        $params = @{}; $ph = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@p$j"] = $chunk[$j]; $ph += "@p$j" }
+        $in = $ph -join ','
+        $q = ($views | ForEach-Object { "SELECT ResourceID, $($_.n), $($_.v) FROM $($_.view) WHERE $($_.n) IN ($in)" }) -join ' UNION ALL '
+        foreach ($r in (Invoke-VdSql $Src.cfg $q $params)) { [void]$out.Add(@("sccm:$($r[0])", [string]$r[1], [string]$r[2])) }
+    }
+    return $out
+}
+
+# Returns rows of @(deviceId, kb) where SCCM reports the update as required.
+function Get-VdSccmRequiredKbs($Src, [string[]]$Kbs) {
+    $out = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $Kbs.Count; $i += 400) {
+        $chunk = $Kbs[$i..([Math]::Min($i + 399, $Kbs.Count - 1))]
+        $params = @{}; $ph = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $ph += "@k$j" }
+        $q = @"
+SELECT DISTINCT ucs.ResourceID, ui.ArticleID
+FROM v_UpdateComplianceStatus ucs
+JOIN v_UpdateInfo ui ON ui.CI_ID = ucs.CI_ID
+WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ui.ArticleID IN ($($ph -join ','))
+"@
+        foreach ($r in (Invoke-VdSql $Src.cfg $q $params)) { [void]$out.Add(@("sccm:$($r[0])", [string]$r[1])) }
+    }
+    return $out
+}

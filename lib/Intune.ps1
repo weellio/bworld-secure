@@ -1,0 +1,205 @@
+# Intune inventory through Microsoft Graph (app-only sign-in).
+# App permissions needed (admin consent): DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All
+
+Add-Type -AssemblyName Microsoft.VisualBasic
+
+function Get-VdGraphHosts([string]$Cloud) {
+    switch ($Cloud) {
+        'USGovGCC' { return @{ login = 'https://login.microsoftonline.com'; graph = 'https://graph.microsoft.com'; defender = 'https://api-gcc.securitycenter.microsoft.us' } }
+        'USGov'    { return @{ login = 'https://login.microsoftonline.us'; graph = 'https://graph.microsoft.us'; defender = 'https://api-gov.securitycenter.microsoft.us' } }
+        'USGovDoD' { return @{ login = 'https://login.microsoftonline.us'; graph = 'https://dod-graph.microsoft.us'; defender = 'https://api-gov.securitycenter.microsoft.us' } }
+        default    { return @{ login = 'https://login.microsoftonline.com'; graph = 'https://graph.microsoft.com'; defender = 'https://api.securitycenter.microsoft.com' } }
+    }
+}
+function ConvertTo-VdBase64Url([byte[]]$Bytes) { return [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+
+function Get-VdCertificate([string]$Thumbprint) {
+    $t = ($Thumbprint -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    foreach ($store in 'Cert:\LocalMachine\My', 'Cert:\CurrentUser\My') {
+        $c = Get-Item "$store\$t" -ErrorAction SilentlyContinue
+        if ($c) { return $c }
+    }
+    throw "Certificate $t was not found in the LocalMachine or CurrentUser personal store."
+}
+
+function Get-VdGraphToken($Cfg, [string]$Api = 'graph') {
+    $i = $Cfg.Azure
+    if (-not $i.TenantId -or -not $i.ClientId) { throw 'Enter the tenant ID and app (client) ID under Azure app in Settings.' }
+    $h = Get-VdGraphHosts $i.Cloud
+    $tokenUrl = "$($h.login)/$($i.TenantId)/oauth2/v2.0/token"
+    $resource = $h[$Api]
+    $form = @{ client_id = [string]$i.ClientId; scope = "$resource/.default"; grant_type = 'client_credentials' }
+    if ($i.AuthMode -eq 'Certificate') {
+        if (-not $i.CertThumbprint) { throw 'Enter the certificate thumbprint in Settings.' }
+        $cert = Get-VdCertificate $i.CertThumbprint
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $head = ConvertTo-VdJson @{ alg = 'RS256'; typ = 'JWT'; x5t = (ConvertTo-VdBase64Url $cert.GetCertHash()) }
+        $body = ConvertTo-VdJson @{ aud = $tokenUrl; iss = [string]$i.ClientId; sub = [string]$i.ClientId; jti = [guid]::NewGuid().ToString(); nbf = $now; exp = $now + 600 }
+        $unsigned = (ConvertTo-VdBase64Url ([Text.Encoding]::UTF8.GetBytes($head))) + '.' + (ConvertTo-VdBase64Url ([Text.Encoding]::UTF8.GetBytes($body)))
+        $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($cert)
+        if (-not $rsa) { throw 'The certificate has no usable private key for this account.' }
+        $sig = $rsa.SignData([Text.Encoding]::UTF8.GetBytes($unsigned), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $form.client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+        $form.client_assertion = $unsigned + '.' + (ConvertTo-VdBase64Url $sig)
+    } else {
+        $secret = Get-VdSecret $Cfg 'Azure' 'ClientSecret'
+        if (-not $secret) { throw 'Enter the client secret under Azure app in Settings.' }
+        $form.client_secret = $secret
+    }
+    $pairs = $form.Keys | ForEach-Object { [Uri]::EscapeDataString($_) + '=' + [Uri]::EscapeDataString([string]$form[$_]) }
+    $r = Invoke-VdRequest -Uri $tokenUrl -Method POST -Body ($pairs -join '&') -ContentType 'application/x-www-form-urlencoded' -Retries 2
+    return @{ token = (ConvertFrom-VdJson $r.Content)['access_token']; graph = $resource; base = $resource }
+}
+
+function Invoke-VdGraphPaged($Auth, [string]$Path) {
+    $uri = if ($Path.StartsWith('http')) { $Path } else { "$($Auth.graph)$Path" }
+    $items = New-Object System.Collections.ArrayList
+    while ($uri) {
+        $j = Invoke-VdJson -Uri $uri -Headers @{ Authorization = "Bearer $($Auth.token)" }
+        foreach ($v in $j['value']) { [void]$items.Add($v) }
+        $uri = $j['@odata.nextLink']
+    }
+    return , $items
+}
+
+function Test-VdIntune($Cfg) {
+    $a = Get-VdGraphToken $Cfg
+    $j = Invoke-VdJson -Uri "$($a.graph)/v1.0/deviceManagement/managedDevices?`$top=1&`$select=id" -Headers @{ Authorization = "Bearer $($a.token)" }
+    $n = if ($j['@odata.count']) { $j['@odata.count'] } else { @($j['value']).Count }
+    return "Signed in to Microsoft Graph. Managed device read works ($n returned on the test page)."
+}
+
+function ConvertTo-VdPlatform([string]$Os) {
+    switch -Regex ($Os) {
+        '^Windows' { return 'Windows' }
+        '^iPadOS' { return 'iPadOS' }
+        '^iOS' { return 'iOS' }
+        '^mac' { return 'macOS' }
+        '^Android' { return 'Android' }
+        '^Linux' { return 'Linux' }
+        default { return $(if ($Os) { $Os } else { 'Other' }) }
+    }
+}
+
+function Get-VdIntuneInventory($Cfg) {
+    $auth = Get-VdGraphToken $Cfg
+    Write-VdLog 'Intune: reading managed devices'
+    $sel = 'id,deviceName,operatingSystem,osVersion,serialNumber,azureADDeviceId,lastSyncDateTime,complianceState,userPrincipalName,managementAgent,model,manufacturer'
+    $raw = Invoke-VdGraphPaged $auth "/v1.0/deviceManagement/managedDevices?`$select=$sel&`$top=999"
+    $devices = New-Object System.Collections.ArrayList
+    foreach ($m in $raw) {
+        $os = [string]$m['operatingSystem']
+        $ver = [string]$m['osVersion']
+        [void]$devices.Add(@{
+            id = "intune:$($m['id'])"; name = [string]$m['deviceName']; osName = $os; build = $ver
+            platform = (ConvertTo-VdPlatform $os); isServer = ($os -match 'Server'); user = [string]$m['userPrincipalName']
+            serial = [string]$m['serialNumber']; lastSeen = [string]$m['lastSyncDateTime']; model = [string]$m['model']
+            compliance = [string]$m['complianceState']; mgmt = [string]$m['managementAgent']; aadId = [string]$m['azureADDeviceId']
+        })
+    }
+    Write-VdLog "Intune: $($devices.Count) managed devices"
+    $src = @{ kind = 'intune'; name = 'Intune'; devices = $devices.ToArray(); warnings = (New-Object System.Collections.ArrayList); distinctApps = @(); csv = $null }
+
+    # Department and office come from the device's user in Entra ID (needs User.Read.All).
+    if ($Cfg.Intune.IncludeUserDetails) {
+        try {
+            Write-VdLog 'Intune: reading user department and office'
+            $users = @{}
+            foreach ($u in (Invoke-VdGraphPaged $auth "/v1.0/users?`$select=userPrincipalName,department,officeLocation&`$top=999")) {
+                $users[([string]$u['userPrincipalName']).ToLowerInvariant()] = $u
+            }
+            foreach ($d in $src.devices) {
+                $u = if ($d.user) { $users[$d.user.ToLowerInvariant()] } else { $null }
+                if ($u) { $d.dept = [string]$u['department']; $d.site = [string]$u['officeLocation'] }
+            }
+        } catch { [void]$src.warnings.Add("Could not read user department and office (needs User.Read.All): $($_.Exception.Message)") }
+    }
+    if ($Cfg.Intune.IncludeApps) {
+        try {
+            $src.csv = Get-VdIntuneAppCsv $auth
+        } catch {
+            Write-VdLog "Intune app report export failed, trying detected apps: $($_.Exception.Message)" 'WARN'
+            try { $src.csv = Get-VdIntuneDetectedAppsCsv $auth } catch { [void]$src.warnings.Add("Could not read Intune apps: $($_.Exception.Message)") }
+        }
+        if ($src.csv) {
+            $seen = @{}
+            $list = New-Object System.Collections.ArrayList
+            Read-VdAppCsv $src.csv { param($dev, $n, $v, $p) $k = "$n|$v"; if (-not $seen.ContainsKey($k)) { $seen[$k] = 1; [void]$list.Add(@{ n = $n; v = $v; p = $p }) } }
+            $src.distinctApps = $list
+            Write-VdLog "Intune: $($list.Count) distinct name and version pairs"
+        }
+    }
+    return $src
+}
+
+# Intune report export "AppInvRawData": one CSV row per app per device.
+function Get-VdIntuneAppCsv($Auth) {
+    $h = @{ Authorization = "Bearer $($Auth.token)" }
+    Write-VdLog 'Intune: requesting app inventory export'
+    $job = Invoke-VdJson -Uri "$($Auth.graph)/beta/deviceManagement/reports/exportJobs" -Method POST -Headers $h -Body @{ reportName = 'AppInvRawData'; format = 'csv'; localizationType = 'ReplaceLocalizableValues' }
+    $id = $job['id']
+    $deadline = (Get-Date).AddMinutes(20)
+    while ($true) {
+        Start-Sleep -Seconds 5
+        $job = Invoke-VdJson -Uri "$($Auth.graph)/beta/deviceManagement/reports/exportJobs('$id')" -Headers @{ Authorization = "Bearer $($Auth.token)" }
+        if ($job['status'] -eq 'completed') { break }
+        if ($job['status'] -eq 'failed') { throw 'Intune reported the export job as failed.' }
+        if ((Get-Date) -gt $deadline) { throw 'The Intune export job did not finish within 20 minutes.' }
+    }
+    $zip = Join-Path $script:VdCache 'intune-apps.zip'
+    $dir = Join-Path $script:VdCache 'intune-apps'
+    Invoke-VdRequest -Uri $job['url'] -OutFile $zip | Out-Null
+    if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
+    $csv = Get-ChildItem $dir -Filter *.csv | Select-Object -First 1
+    if (-not $csv) { throw 'The Intune export contained no CSV file.' }
+    return $csv.FullName
+}
+
+# Fallback: walk detectedApps and their devices, and write the same CSV columns.
+function Get-VdIntuneDetectedAppsCsv($Auth) {
+    $apps = Invoke-VdGraphPaged $Auth '/v1.0/deviceManagement/detectedApps?$top=999'
+    $path = Join-Path $script:VdCache 'intune-detectedapps.csv'
+    $sw = New-Object IO.StreamWriter($path, $false, (New-Object Text.UTF8Encoding($false)))
+    try {
+        $sw.WriteLine('DeviceId,ApplicationName,ApplicationVersion,ApplicationPublisher')
+        $q = { param($s) '"' + ([string]$s).Replace('"', '""') + '"' }
+        $i = 0
+        foreach ($a in $apps) {
+            $i++
+            if ($i % 200 -eq 0) { Write-VdLog "Intune: detected apps $i of $($apps.Count)" }
+            $devs = Invoke-VdGraphPaged $Auth "/v1.0/deviceManagement/detectedApps/$($a['id'])/managedDevices?`$select=id"
+            foreach ($d in $devs) { $sw.WriteLine((& $q $d['id']) + ',' + (& $q $a['displayName']) + ',' + (& $q $a['version']) + ',' + (& $q $a['publisher'])) }
+        }
+    } finally { $sw.Close() }
+    return $path
+}
+
+# Streams the app CSV and calls $OnRow with (deviceId, name, version, publisher).
+function Read-VdAppCsv([string]$Path, [scriptblock]$OnRow) {
+    $p = New-Object Microsoft.VisualBasic.FileIO.TextFieldParser($Path, [Text.Encoding]::UTF8)
+    try {
+        $p.TextFieldType = 'Delimited'; $p.SetDelimiters(','); $p.HasFieldsEnclosedInQuotes = $true
+        $head = $p.ReadFields()
+        $ix = @{}
+        for ($i = 0; $i -lt $head.Count; $i++) { $ix[$head[$i].Trim().ToLowerInvariant()] = $i }
+        $iDev = $ix['deviceid']; $iName = $ix['applicationname']; $iPub = $ix['applicationpublisher']
+        $iVer = if ($null -ne $ix['applicationversion']) { $ix['applicationversion'] } else { $ix['applicationshortversion'] }
+        if ($null -eq $iDev -or $null -eq $iName) { throw "The app CSV has unexpected columns: $($head -join ', ')" }
+        while (-not $p.EndOfData) {
+            $f = $p.ReadFields()
+            if (-not $f[$iName]) { continue }
+            $ver = if ($null -ne $iVer) { $f[$iVer] } else { '' }
+            $pub = if ($null -ne $iPub) { $f[$iPub] } else { '' }
+            & $OnRow ("intune:" + $f[$iDev]) $f[$iName] $ver $pub
+        }
+    } finally { $p.Close() }
+}
+
+function Get-VdIntuneInstalls($Src, [hashtable]$NameSet) {
+    $out = New-Object System.Collections.ArrayList
+    if (-not $Src.csv) { return $out }
+    Read-VdAppCsv $Src.csv { param($dev, $n, $v, $p) if ($NameSet.ContainsKey($n)) { [void]$out.Add(@($dev, $n, $v)) } }
+    return $out
+}
