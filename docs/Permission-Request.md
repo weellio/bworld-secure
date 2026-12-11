@@ -18,7 +18,7 @@ Requested by: <your name>, <date>. Change request: <change number>.
 
 **Why:** Bworld Secure runs SELECT queries on SCCM views to read devices, installed software and missing updates. It never writes to the database.
 
-**Views read:** `v_R_System`, `v_GS_PC_BIOS`, `v_CH_ClientSummary`, `v_GS_OPERATING_SYSTEM`, `v_GS_COMPUTER_SYSTEM`, `v_GS_ADD_REMOVE_PROGRAMS`, `v_GS_ADD_REMOVE_PROGRAMS_64`, `v_GS_INSTALLED_SOFTWARE`, `v_UpdateComplianceStatus`, `v_UpdateInfo`, `v_FullCollectionMembership`, `v_Collection`, `v_RA_System_SystemOUName`, `v_UsersPrimaryMachines`, `v_R_User`.
+**Views read:** `v_R_System`, `v_GS_PC_BIOS`, `v_CH_ClientSummary`, `v_GS_OPERATING_SYSTEM`, `v_GS_COMPUTER_SYSTEM`, `v_GS_ADD_REMOVE_PROGRAMS`, `v_GS_ADD_REMOVE_PROGRAMS_64`, `v_GS_INSTALLED_SOFTWARE`, `v_UpdateComplianceStatus`, `v_UpdateInfo`, `v_FullCollectionMembership`, `v_Collection`, `v_RA_System_SystemOUName`, `v_UsersPrimaryMachines`, `v_R_User`, `v_UpdateContents`, and the table `CI_ContentFiles` (the download links of update files, shown on the page as "Get the fix").
 
 **Network:** TCP 1433 (or the instance port) from <SCCM server> to <SQL server>. This is usually open already, because SCCM uses the same path.
 
@@ -44,7 +44,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'<DOMAIN\run 
 ALTER ROLE [db_datareader] ADD MEMBER [<DOMAIN\run account>];
 GO
 
--- 2b. Tighter option: instead of db_datareader, grant SELECT on the 15 views only.
+-- 2b. Tighter option: instead of db_datareader, grant SELECT on these 17 objects only.
 --     Use this block in place of the ALTER ROLE line above.
 -- GRANT SELECT ON dbo.v_R_System TO [<DOMAIN\run account>];
 -- GRANT SELECT ON dbo.v_GS_PC_BIOS TO [<DOMAIN\run account>];
@@ -61,6 +61,8 @@ GO
 -- GRANT SELECT ON dbo.v_RA_System_SystemOUName TO [<DOMAIN\run account>];
 -- GRANT SELECT ON dbo.v_UsersPrimaryMachines TO [<DOMAIN\run account>];
 -- GRANT SELECT ON dbo.v_R_User TO [<DOMAIN\run account>];
+-- GRANT SELECT ON dbo.v_UpdateContents TO [<DOMAIN\run account>];
+-- GRANT SELECT ON dbo.CI_ContentFiles TO [<DOMAIN\run account>];
 GO
 
 -- 3. Check

@@ -258,7 +258,11 @@ function Invoke-VdCorrelate {
                         foreach ($mo in $Msrc.OsMonthMax[$fk].Keys) { $mx = $Msrc.OsMonthMax[$fk][$mo]; if ($mx -gt $latest) { $latest = $mx }; if ($ubr -lt $mx) { $behind++ } }
                         $g.mb = $behind
                         $g.st = if ($behind -eq 0) { 'current' } elseif ($behind -eq 1) { 'behind1' } else { 'behind2' }
-                        if ($behind -gt 0) { $g.fix = "Install the latest cumulative update (build $key3.$latest or later)" }
+                        if ($behind -gt 0) {
+                            $okb = $Msrc.OsKb[$fk]
+                            if ($okb) { $g.kb = $okb.kb; $g.rs = $okb.restart; $g.fix = "Install KB$($okb.kb), the latest cumulative update (build $key3.$($okb.ubr) or later)" }
+                            else { $g.fix = "Install the latest cumulative update (build $key3.$latest or later)" }
+                        }
                         $cpeNames = @($Msrc.OsCpe[$fk].Keys)
                     } else {
                         $g.st = 'unsupported'
@@ -383,7 +387,7 @@ function Invoke-VdCorrelate {
                     if ($c.Count -eq 0) { continue }
                     $first = @($c.Keys)[0]
                     $prod = if ($Msrc.Vulns[$first]) { (@($Msrc.Vulns[$first].products.Keys) | Select-Object -First 1) } else { '' }
-                    $g = & $newGroup $gk @{ k = 'kb'; l = "KB$kb"; v = $prod; prod = ((Get-VdMsrcLabel (([string]$prod) -replace '\s*\([^)]*\)\s*$', '')) -replace '\s+(installed\s+)?on\s+Windows.*$', ''); c = $c; p = @{}; fix = "Deploy KB$kb (SCCM reports it as required)" }
+                    $g = & $newGroup $gk @{ k = 'kb'; l = "KB$kb"; v = $prod; prod = ((Get-VdMsrcLabel (([string]$prod) -replace '\s*\([^)]*\)\s*$', '')) -replace '\s+(installed\s+)?on\s+Windows.*$', ''); c = $c; p = @{}; kb = $kb; fix = "Deploy KB$kb (SCCM reports it as required)" }
                 }
                 $dev.groups[$g.id] = 1
             }

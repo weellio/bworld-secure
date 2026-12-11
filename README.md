@@ -53,6 +53,16 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the daily run. |
 
+Every device list also has a **Copy computer names** button. It copies the names in the list, filtered as shown, one per line, ready to paste into an SCCM collection import. Filter by **Source** first to copy only SCCM devices.
+
+Every fix has a **Get the fix** link. It opens download links and install steps:
+
+- **Windows and Microsoft updates:** the exact KB, its Microsoft Update Catalog link, the KB article, and the update file links from your own SCCM catalog when SCCM is a source. Steps cover a test install with DISM or wusa and deployment with an SCCM software update group.
+- **Common third-party apps** (Chrome, Firefox, Edge, 7-Zip, Notepad++, WinRAR, VLC, Adobe Reader, Zoom, PuTTY, WinSCP, Git, Wireshark, KeePass, FileZilla, Node.js, Python, Java, Microsoft 365 Apps): the official download page, the version needed and a silent-install command.
+- **Other apps:** the version needed and the NVD page, which lists the vendor's advisory.
+
+Bworld Secure installs nothing. It only shows links and steps.
+
 Every list has an **Export CSV** button and a **Columns** button. Use **Columns** to show or hide columns, including extra ones such as serial number, model, SCCM collections, CISA due date and Microsoft KBs. Your choice is saved in this browser. **Default** puts the columns back. The CSV export always has every column.
 
 ## Management report

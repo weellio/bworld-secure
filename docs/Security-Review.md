@@ -11,6 +11,7 @@
 
 - Bworld Secure only reads data. It cannot change SCCM, Intune, Defender or any device.
 - It opens no network port. Its page answers only on the server itself (`localhost`).
+- It installs nothing and deploys nothing. "Get the fix" shows download links and install steps; a person decides what to run.
 - It sends no data out. Outbound traffic is downloads of public vulnerability feeds and reads from our own Microsoft tenant.
 - Secrets are encrypted so that only the run account can read them.
 - The program folder is locked to SYSTEM, Administrators and the run account.
@@ -20,7 +21,7 @@
 
 | System | Access | Notes |
 |---|---|---|
-| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 15 views, see below) | SELECT queries only. Queries are fixed text with parameters. |
+| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 17 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
 | Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
@@ -71,7 +72,7 @@ The page is served by a small web server built into the script. It is protected 
 
 | Risk | Level | Option |
 |---|---|---|
-| `db_datareader` allows reading every table in the SCCM database, not just the 15 views used. | Low | Grant SELECT on the 15 views only. The T-SQL is in `Permission-Request.md`. |
+| `db_datareader` allows reading every table in the SCCM database, not just the 17 objects used. | Low | Grant SELECT on those 17 objects only. The T-SQL is in `Permission-Request.md`. |
 | Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
 | The scripts are not code-signed. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. The scripts can be signed with an internal code-signing certificate if policy requires it. |
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |

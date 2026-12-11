@@ -185,3 +185,44 @@ WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ui.ArticleID IN ($($ph 
     }
     return $out
 }
+
+# Download links for the update files SCCM already knows about, for the KBs on the page.
+# Read-only: SELECT on v_UpdateInfo, v_UpdateContents and CI_ContentFiles.
+# Returns @{ '<kb>' = @( @{ t = '<update title>'; f = @( @('<file name>', '<url>') ) } ) }
+function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
+    $out = @{}
+    $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
+    if (-not $list.Count) { return $out }
+    $byTitle = @{}
+    for ($i = 0; $i -lt $list.Count; $i += 500) {
+        $chunk = @($list[$i..([Math]::Min($i + 499, $list.Count - 1))])
+        $params = @{}; $names = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $names += "@k$j" }
+        $q = @"
+SELECT ui.ArticleID, ui.Title, cf.FileName, cf.SourceURL
+FROM v_UpdateInfo ui
+JOIN v_UpdateContents uc ON uc.CI_ID = ui.CI_ID
+JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID
+WHERE ui.ArticleID IN ($($names -join ',')) AND ISNULL(ui.IsExpired, 0) = 0
+"@
+        foreach ($r in (Invoke-VdSql $Cfg $q $params)) {
+            $kb = [string]$r[0]; $title = [string]$r[1]; $file = [string]$r[2]; $url = [string]$r[3]
+            if ($url -notmatch '^https?://') { continue }
+            $ext = [IO.Path]::GetExtension($file).ToLowerInvariant()
+            if ($ext -notin '.msu', '.msp', '.exe', '.cab', '.msi') { continue }
+            if ($file -match 'express') { continue }
+            $key = "$kb|$title"
+            if (-not $byTitle.ContainsKey($key)) { $byTitle[$key] = @{ kb = $kb; t = $title; f = New-Object System.Collections.ArrayList } }
+            $e = $byTitle[$key]
+            if ($e.f.Count -lt 6 -and -not ($e.f | Where-Object { $_[0] -eq $file })) { [void]$e.f.Add(@($file, $url)) }
+        }
+    }
+    foreach ($e in $byTitle.Values) {
+        # An .msu holds the whole update. When there is one, the .cab copies are not needed.
+        $files = @($e.f)
+        if ($files | Where-Object { $_[0] -like '*.msu' }) { $files = @($files | Where-Object { $_[0] -notlike '*.cab' }) }
+        if (-not $out.ContainsKey($e.kb)) { $out[$e.kb] = New-Object System.Collections.ArrayList }
+        if ($out[$e.kb].Count -lt 12) { [void]$out[$e.kb].Add(@{ t = $e.t; f = $files }) }
+    }
+    return $out
+}

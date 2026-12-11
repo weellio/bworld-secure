@@ -121,7 +121,17 @@ try {
         $gHasC[$g.id] = ($c.Count -gt 0); $gHasKev[$g.id] = $hk
         $o = @{ k = $g.k; l = $g.l; v = $g.v; prod = $g.prod; fix = $g.fix; c = $c; p = $p }
         if ($g.k -eq 'os') { $o.st = $g.st; $o.mb = $g.mb }
+        if ($g.kb) { $o.kb = [string]$g.kb; if ($g.rs) { $o.rs = $true } }
         [void]$gout.Add($o)
+    }
+
+    # Direct download links for the KBs on the page, from SCCM's own update catalog (read-only).
+    $kbFiles = @{}; $kbFilesError = $null
+    $pageKbs = @($res.groups | Where-Object { $_.kb } | ForEach-Object { [string]$_.kb } | Sort-Object -Unique)
+    if (-not $useDemo -and $cfg.Sccm.Enabled -and $pageKbs.Count) {
+        Step 'Reading update download links from SCCM'
+        try { $kbFiles = Get-VdSccmUpdateFiles $cfg $pageKbs; Write-VdLog "SCCM: download links for $($kbFiles.Count) of $($pageKbs.Count) KBs" }
+        catch { $kbFilesError = $_.Exception.Message; Write-VdLog "SCCM download links not read: $kbFilesError" 'WARN' }
     }
 
     $collIdx = @{}; $collNames = New-Object System.Collections.ArrayList
@@ -161,6 +171,7 @@ try {
             epss = @{ date = $epss.Date; error = $epss.Error }
         }
         sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()
+        kbFiles = $kbFiles; kbFilesError = $kbFilesError
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')

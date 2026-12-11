@@ -69,7 +69,7 @@ function Get-VdMsrc {
     if ($docs.Count -eq 0) { throw 'MSRC returned no security update documents for the chosen months.' }
 
     $r = @{
-        Vulns = @{}; OsFix = @{}; OsMonthMax = @{}; OsLabel = @{}; OsCpe = @{}; KbIndex = @{}; OsCves = @{}
+        Vulns = @{}; OsFix = @{}; OsMonthMax = @{}; OsLabel = @{}; OsCpe = @{}; KbIndex = @{}; OsCves = @{}; OsKb = @{}
         Docs = New-Object System.Collections.ArrayList; Errors = New-Object System.Collections.ArrayList
     }
     $sevRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Low' = 1; 'Unknown' = 0 }
@@ -141,6 +141,14 @@ function Get-VdMsrc {
                     $cpeParts = $p.cpe.Split(':')
                     if ($cpeParts.Count -gt 4) { $r.OsCpe[$k][$cpeParts[4].ToLowerInvariant()] = 1 }
                     $r.OsCves[$cve] = 1
+                    # The KB with the highest fixed build is the update to install. Hotpatch rows are skipped.
+                    if ($kb -match '^\d{6,8}$' -and [string]$rem['SubType'] -notmatch 'Hotpatch') {
+                        $okb = $r.OsKb[$k]
+                        if (-not $okb -or $ubr -gt $okb.ubr) {
+                            $rr = $false; if ($rem['RestartRequired'] -and [string]$rem['RestartRequired']['Value'] -eq 'Yes') { $rr = $true }
+                            $r.OsKb[$k] = @{ kb = $kb; ubr = $ubr; restart = $rr }
+                        }
+                    }
                 }
             }
         }

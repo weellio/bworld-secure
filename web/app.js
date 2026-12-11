@@ -50,7 +50,7 @@
       return Object.assign({ id, i, w, kevDue: v.kev && v.kev.d && v.kev.d < today }, v, { kb: list(v.kb), src: list(v.src) });
     });
     const groups = D.groups.map((g, i) => ({
-      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb,
+      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb, kb: g.kb || null, rs: g.rs,
       ci: Int32Array.from((g.c || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       pi: Int32Array.from((g.p || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       devs: [],
@@ -624,6 +624,135 @@
   ];
   const FOUND = { 1: 'Bworld Secure only', 2: 'Defender only', 3: 'Both' };
 
+  // ------------------------------------------------------------------ fix guides
+  // "Get the fix": where to download the exact fix and how to install it. Links only, nothing is installed from here.
+  const extLink = (url, text) => /^https?:\/\//i.test(String(url || '')) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : '';
+  const cmd = (s) => `<code class="cmd">${esc(s)}</code>`;
+  // Official download pages and silent-install commands for common third-party apps.
+  const APP_GUIDES = [
+    { re: /microsoft 365|office 365|365 apps/i, name: 'Microsoft 365 Apps', url: 'https://learn.microsoft.com/officeupdates/update-history-microsoft365-apps-by-date', linkText: 'Microsoft 365 Apps update history (latest builds per channel)',
+      steps: (ver) => [
+        `Microsoft 365 Apps updates itself from Microsoft. There is no file to download. The update history page lists the current build for each channel.`,
+        `To update one device now, in an administrator command prompt run ${cmd('"C:\\Program Files\\Common Files\\microsoft shared\\ClickToRun\\OfficeC2RClient.exe" /update user')}`,
+        'Check: in any Office app, <b>File &gt; Account &gt; About</b> shows the new build.',
+        'To deploy with SCCM: turn on Microsoft 365 Apps updates in the software update point, then deploy the "Microsoft 365 Apps Update" for your channel from <b>All Software Updates</b> to your collection.',
+      ] },
+    { re: /chrome(?!.*remote)/i, name: 'Google Chrome', url: 'https://chromeenterprise.google/download/', file: 'the Chrome Enterprise MSI (64-bit)', cmd: 'msiexec /i googlechromestandaloneenterprise64.msi /qn /norestart' },
+    { re: /firefox/i, name: 'Mozilla Firefox', url: 'https://www.mozilla.org/firefox/enterprise/', file: 'the Firefox MSI (ESR if you run ESR)', cmd: 'msiexec /i "Firefox Setup <version>.msi" /qn' },
+    { re: /microsoft edge|^edge$/i, name: 'Microsoft Edge', url: 'https://www.microsoft.com/edge/business/download', file: 'the Edge for Business MSI (x64)', cmd: 'msiexec /i MicrosoftEdgeEnterpriseX64.msi /qn /norestart' },
+    { re: /7-?zip/i, name: '7-Zip', url: 'https://www.7-zip.org/download.html', file: 'the 64-bit x64 .msi', cmd: 'msiexec /i 7z<version>-x64.msi /qn' },
+    { re: /notepad\+\+/i, name: 'Notepad++', url: 'https://notepad-plus-plus.org/downloads/', file: 'the 64-bit installer', cmd: 'npp.<version>.Installer.x64.exe /S' },
+    { re: /winrar/i, name: 'WinRAR', url: 'https://www.win-rar.com/download.html', file: 'the 64-bit installer', cmd: 'winrar-x64-<version>.exe /S' },
+    { re: /vlc/i, name: 'VLC media player', url: 'https://www.videolan.org/vlc/download-windows.html', file: 'the 64-bit .msi', cmd: 'msiexec /i vlc-<version>-win64.msi /qn' },
+    { re: /acrobat reader|adobe reader|reader dc/i, name: 'Adobe Acrobat Reader', url: 'https://get.adobe.com/reader/enterprise/', file: 'the enterprise installer for your language', cmd: 'AcroRdrDCx64<version>_en_US.exe /sAll /rs /msi EULA_ACCEPT=YES' },
+    { re: /zoom/i, name: 'Zoom Workplace', url: 'https://zoom.us/download?os=win', file: 'the IT admin MSI (64-bit)', cmd: 'msiexec /i ZoomInstallerFull.msi /qn /norestart' },
+    { re: /putty/i, name: 'PuTTY', url: 'https://www.chiark.greenend.org.uk/~sgtatham/putty/latest.html', file: 'the 64-bit x86 .msi', cmd: 'msiexec /i putty-64bit-<version>-installer.msi /qn' },
+    { re: /winscp/i, name: 'WinSCP', url: 'https://winscp.net/eng/download.php', file: 'the installation package', cmd: 'WinSCP-<version>-Setup.exe /VERYSILENT /ALLUSERS /NORESTART' },
+    { re: /^git\b|git for windows/i, name: 'Git for Windows', url: 'https://git-scm.com/download/win', file: 'the 64-bit standalone installer', cmd: 'Git-<version>-64-bit.exe /VERYSILENT /NORESTART' },
+    { re: /wireshark/i, name: 'Wireshark', url: 'https://www.wireshark.org/download.html', file: 'the Windows x64 installer', cmd: 'Wireshark-<version>-x64.exe /S' },
+    { re: /keepass/i, name: 'KeePass', url: 'https://keepass.info/download.html', file: 'the installer', cmd: 'KeePass-<version>-Setup.exe /VERYSILENT' },
+    { re: /filezilla/i, name: 'FileZilla Client', url: 'https://filezilla-project.org/download.php?type=client', file: 'the 64-bit Windows installer', cmd: 'FileZilla_<version>_win64-setup.exe /S' },
+    { re: /node\.?js/i, name: 'Node.js', url: 'https://nodejs.org/en/download', file: 'the Windows x64 .msi (LTS)', cmd: 'msiexec /i node-v<version>-x64.msi /qn' },
+    { re: /python/i, name: 'Python', url: 'https://www.python.org/downloads/windows/', file: 'the Windows installer (64-bit)', cmd: 'python-<version>-amd64.exe /quiet InstallAllUsers=1 PrependPath=1' },
+    { re: /java|jre|jdk/i, name: 'Java', url: 'https://www.oracle.com/java/technologies/downloads/', file: 'the Windows x64 installer', cmd: 'jre-<version>-windows-x64.exe /s', note: 'Oracle Java needs a paid licence for business use. Check this before you deploy it.' },
+  ];
+  const appGuide = (prod) => APP_GUIDES.find((a) => a.re.test(String(prod || '')));
+
+  function kbFileList(kb) {
+    const files = ((D.meta || {}).kbFiles || {})[kb];
+    if (!files || !files.length) return '';
+    return `<div class="sub">Files from your SCCM update catalog. Pick the line for your Windows version and processor (x64 or ARM64):</div><ul class="files">${files.map((t) =>
+      `<li><span class="muted">${esc(t.t)}</span><br>${(t.f || []).map((f) => extLink(f[1], f[0])).filter(Boolean).join('<br>')}</li>`).join('')}</ul>`;
+  }
+
+  function fixGuide(g, cveId) {
+    const nvd = cveId ? extLink(`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`, `NVD page for ${cveId}`) : '';
+    let links = [], steps = [];
+    const isWin = g.k === 'os' ? /windows/i.test(g.l) : /^windows/i.test(String(g.prod || ''));
+    if ((g.k === 'os' || g.k === 'kb') && g.kb) {
+      const kb = g.kb;
+      links.push(extLink(`https://www.catalog.update.microsoft.com/Search.aspx?q=KB${kb}`, `Microsoft Update Catalog: KB${kb}`));
+      links.push(extLink(`https://support.microsoft.com/help/${kb}`, `KB${kb} article and release notes`));
+      const files = kbFileList(kb);
+      if (isWin) {
+        steps = [
+          `Download KB${kb}. ${files ? 'Use a file link below, or open' : 'Open'} the Update Catalog link and select <b>Download</b> on the row for ${esc(g.k === 'os' ? g.l : g.prod)} and your processor (x64 or ARM64).`,
+          `If the catalog lists more than one .msu file for that row, save all of them in one folder, for example ${cmd('C:\\Patches')}.`,
+          `Test on one device first. In an administrator command prompt, run ${cmd(`DISM /Online /Add-Package /PackagePath:C:\\Patches\\<file name>.msu`)}`,
+          g.rs === false ? 'No restart is needed.' : 'Restart the device.',
+          `Check: run ${cmd('winver')} and confirm the build is the one in the fix line above, or later.`,
+          `To deploy with SCCM: in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>, add it to a software update group and deploy it to your collection.`,
+        ];
+      } else {
+        steps = [
+          `Download KB${kb} from the Update Catalog link${files ? ' or a file link below' : ''}. Pick the row for ${esc(g.prod)} and your processor.`,
+          `Install it the way the KB article says. Common silent commands: .msu ${cmd('wusa.exe <file>.msu /quiet /norestart')}, .msp ${cmd('msiexec /p <file>.msp /qn /norestart')}, .exe ${cmd('<file>.exe /quiet /norestart')}.`,
+          'Test on one device first, then restart it if the KB article says a restart is needed.',
+          `To deploy with SCCM: in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>, add it to a software update group and deploy it to your collection.`,
+        ];
+      }
+      return guideHtml(links, steps, files + ((D.meta || {}).kbFilesError ? `<div class="sub">Direct file links could not be read from SCCM: ${esc(D.meta.kbFilesError)}</div>` : ''));
+    }
+    if (g.k === 'os' && isWin) {
+      links.push(extLink('https://learn.microsoft.com/windows/release-health/', 'Windows release health: supported versions'));
+      steps = [g.st === 'unsupported' ? 'This Windows version no longer gets security updates. Upgrade it with a feature update or an in-place upgrade task sequence in SCCM.' : 'Install the latest monthly cumulative update for this Windows version from Windows Update or SCCM.'];
+      return guideHtml(links, steps, '');
+    }
+    if (g.k === 'os') {
+      links.push(extLink('https://support.apple.com/100100', 'Apple security releases'));
+      steps = [`Update ${esc(g.l)} in <b>Settings &gt; General &gt; Software Update</b>, or push an update policy from Intune.`];
+      return guideHtml(links, steps, '');
+    }
+    if (g.k === 'dfd' && /^windows/i.test(String(g.prod || ''))) {
+      links.push(extLink('https://security.microsoft.com/security-recommendations', 'Defender security recommendations'));
+      steps = ['Install the latest monthly cumulative update for this Windows version. The device panel lists the exact KB when SCCM or Intune reports the build.'];
+      return guideHtml(links, steps, '');
+    }
+    const a = appGuide(g.prod);
+    const ver = (String(g.fix || '').match(/to ([\w.\-]+) or later/) || [])[1];
+    if (a && a.steps) {
+      links.push(extLink(a.url, a.linkText || `${a.name} page`));
+      steps = a.steps(ver);
+    } else if (a) {
+      links.push(extLink(a.url, `Official ${a.name} download page`));
+      steps = [
+        `Download ${esc(a.file)}${ver ? `, version <b>${esc(ver)}</b> or later` : ', latest version'}.`,
+        `Test on one device. In an administrator command prompt, run ${cmd(a.cmd)}${a.cmd.includes('<version>') ? ' (put the real file name in place of the &lt;version&gt; part)' : ''}.`,
+        `Check: <b>Settings &gt; Apps &gt; Installed apps</b> shows ${esc(a.name)} ${ver ? esc(ver) + ' or later' : 'at the new version'}.`,
+        'To deploy with SCCM: create an application with this file and command, then deploy it to your collection.',
+      ];
+      if (a.note) steps.push(esc(a.note));
+    } else {
+      steps = [
+        `Get ${ver ? `version <b>${esc(ver)}</b> or later` : 'the latest version'} of ${esc(g.prod)} from the vendor's website.${nvd ? ' The NVD page lists the vendor advisory and download links.' : ''}`,
+        'Test on one device, then deploy it with SCCM as an application to your collection.',
+      ];
+      if (nvd) links.push(nvd);
+    }
+    if (g.k === 'dfd') links.push(extLink('https://security.microsoft.com/security-recommendations', 'Defender security recommendations'));
+    return guideHtml(links, steps, '');
+  }
+
+  function guideHtml(links, steps, extra) {
+    links = links.filter(Boolean);
+    return `<details class="howto"><summary>Get the fix</summary>
+      ${links.length ? `<div class="links">${links.join(' · ')}</div>` : ''}${extra || ''}
+      <ol class="steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol></details>`;
+  }
+
+  // "Copy computer names": the names in the list, one per line, ready to import into an SCCM collection.
+  async function copyNames(names, msgEl) {
+    const list = [...new Set(names.filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b));
+    const text = list.join('\r\n');
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e2) { ok = false; } ta.remove();
+    }
+    if (msgEl) msgEl.textContent = ok ? `Copied ${fmt(list.length)} computer ${list.length === 1 ? 'name' : 'names'}.` : 'Could not copy. Use Export CSV instead.';
+  }
+  const copyBtn = (id) => `<button class="ghost" id="${id}" type="button" title="Copies the device names in this list, one per line. Filter by Source first to copy only SCCM devices.">Copy computer names</button><span class="muted copymsg" id="${id}Msg" aria-live="polite"></span>`;
+
   function renderCve(view, id) {
     if (!AGG) aggregate();
     const vi = M.vIdx.get(id);
@@ -646,7 +775,7 @@
       e.n.add(r.d.i); fixes.set(key, e);
     }
     const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
-      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div></div>`).join('');
+      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${fixGuide(e.g, v.id)}</div>`).join('');
 
     const cards = MEASURES.map((m) => {
       const counts = new Map();
@@ -695,7 +824,7 @@
       <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} affected devices</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
         ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
         ${moreHtml('cvedev', shown.length, rows.length)}
       </div>`;
@@ -707,6 +836,7 @@
     $$('.bars [data-m]', view).forEach((el) => { el.addEventListener('click', () => pick(el)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(el); }); });
     $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
+    $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn])));
@@ -730,12 +860,13 @@
       { k: 'risk', h: 'Priority', num: true, title: 'Sum of the weights of its CVEs', td: (d) => `<td class="num">${fmt(S[d.i].risk)}</td>` },
     ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
-      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, OS, site, department"></label> ${colsBtn('devices')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
     const rr = () => renderDevices(view);
     wireSort(view, 'devices', rr); wireMore(view, rr);
     rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
+    $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections'],
       rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; ')]; })));
@@ -764,7 +895,9 @@
       const whats = [...new Set(main.map((g) => g.fix || 'Update the affected software'))];
       const g0 = main[0];
       let kev = 0; for (const c of fx.set) if (M.vulns[c].kev) kev++;
-      return { whats, g: g0, n: fx.set.size, kev, f: fx.f };
+      const seen = new Set(); const guides = main.filter((g) => { const k = `${g.k}|${g.kb || g.fix}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
+      const cve0 = fx.set.size ? M.vulns[fx.set.values().next().value].id : '';
+      return { whats, g: g0, n: fx.set.size, kev, f: fx.f, guides, cve0 };
     });
     fixes.sort((a, b) => b.kev - a.kev || b.n - a.n);
     const list = Array.from(cves.entries()).map(([c, e]) => ({ v: M.vulns[c], f: e.f })).sort((a, b) => b.v.w - a.v.w);
@@ -778,7 +911,7 @@
         ${d.cmp ? `<dt>Intune compliance</dt><dd>${esc(d.cmp)}</dd>` : ''}${d.dx ? `<dt>Defender exposure</dt><dd>${esc(d.dx)}</dd>` : ''}
       </dl>
       <h3 class="section">What to fix (${fixes.length})</h3>
-      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div></div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
+      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
       <h3 class="section">Vulnerabilities (${fmt(list.length)}, highest weight first)</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>CVE</th><th>Vulnerability</th><th>Severity</th><th>Exploitation</th><th>Found by</th></tr></thead><tbody>
       ${list.slice(0, 300).map((x) => `<tr data-cve="${esc(x.v.id)}" tabindex="0"><td class="mono nowrap">${esc(x.v.id)}</td><td>${esc(x.v.t)}</td><td>${sevHtml(x.v.sev)}</td><td>${exploitHtml(x.v)}</td><td class="nowrap">${FOUND[x.f]}</td></tr>`).join('')}
@@ -864,13 +997,14 @@
         ${segBar(parts, AGG.maskN, 'Devices by managing source')}
       </div>
       <div class="tiles" style="margin:16px 0">${Object.keys(lists).map((k) => `<div class="tile link" data-list="${k}" tabindex="0" role="button" ${k === cur ? 'style="border-color:var(--accent)"' : ''}><div class="label">${esc(lists[k].label)}</div><div class="value">${fmt(counts[k])}</div><div class="delta">${esc(lists[k].help)}</div></div>`).join('')}</div>
-      <div class="card"><div class="card-head"><h2>${esc(L.label)}</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('coverage')} <button class="ghost" id="covExport" type="button">Export CSV</button></div>
+      <div class="card"><div class="card-head"><h2>${esc(L.label)}</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('coverage')} ${copyBtn('covCopy')} <button class="ghost" id="covExport" type="button">Export CSV</button></div>
         ${tableHtml('coverage', cols, shown, (d) => `data-dev="${d.i}"`, 'None.')}${moreHtml('coverage', shown.length, rows.length)}</div>`;
     fitSegLabels(view); wireTips(view);
     const rr = () => renderCoverage(view);
     wireSort(view, 'coverage', rr); wireMore(view, rr);
     $$('[data-list]', view).forEach((t) => { const go = () => { state.coverageList = t.dataset.list; state.limit.coverage = 200; rr(); }; t.addEventListener('click', go); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); }); });
     rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
+    $('#covCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#covCopyMsg', view)));
     $('#covExport', view).addEventListener('click', () => csvDownload(`coverage-${cur}-${today}.csv`, ['Device', 'Source', 'OS', 'Build or version', 'Last seen', 'Primary user', 'Site', 'Serial'], rows.map((d) => [d.n, srcLabel(d), d.osLabel, d.b, d.ls, d.u, d.site, d.sn])));
   }
 
