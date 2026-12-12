@@ -34,6 +34,7 @@ Full details and the grant steps are in `Permission-Request.md`.
 |---|---|---|
 | Inbound | None | The web listener is bound to `localhost` and `127.0.0.1` only. The code also rejects any request that does not come from this computer. No firewall rule is added. |
 | Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
+| Outbound HTTPS 443, only on request | `api.github.com` and `codeload.github.com`, when the update source is GitHub | Only when an administrator presses **Check for update** or **Update now**. Not used when updates come from a file share. |
 | Outbound SQL | <SCCM server> to <SQL server>, TCP 1433 | Windows sign-in (Kerberos). The connection is encrypted by default, and the SQL server certificate is checked. |
 
 ## The local web page
@@ -51,12 +52,13 @@ The page is served by a small web server built into the script. It is protected 
 | Reading other files on the server | The server serves only a fixed list of files. There is no file browsing and no path from the URL to the disk. |
 | Formulas hidden in names in CSV exports | Values that start with `=`, `+`, `-` or `@` are prefixed so Excel shows them as text. |
 | Bad settings | Every setting is checked for type, range or allowed values. Request bodies are limited to 1 MB. |
+| A damaged or broken update | Updates run only from the Settings button, never on a schedule. Every script in the update is parsed first; one error stops the update with no change. The old files are copied to `data\update\` first, and **Go back** restores them. A run in progress blocks the update. `config.json` and `data\` are never touched. |
 
 ## Secrets
 
 | Item | How it is kept |
 |---|---|
-| Entra client secret, SQL password (if used), NVD API key | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
+| Entra client secret, SQL password (if used), NVD API key, GitHub token (if used) | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
 | `config.json` | Access limited to SYSTEM, Administrators and the run account. |
 | Certificate sign-in | Preferred over a client secret. The private key stays in the run account's certificate store. |
 | Windows password for the daily run | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
@@ -76,6 +78,7 @@ The page is served by a small web server built into the script. It is protected 
 | Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
 | The scripts are not code-signed. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. The scripts can be signed with an internal code-signing certificate if policy requires it. |
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
+| Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
 | Not yet tested against our live SCCM, Intune and Defender. | n/a | Run the first-run checklist under change control before relying on the numbers. |
 
@@ -90,3 +93,8 @@ The page is served by a small web server built into the script. It is protected 
   - `../` paths and `config.json` are not served.
   - Security headers are present on every response.
 - Browser check: every page and export works with the protections on, with no console errors.
+- Update checks (25):
+  - An update with a script error is refused, with no change.
+  - Updates from a folder and from a zip keep `config.json` and restart on the new version.
+  - **Go back** restores the previous version.
+  - GET and header-less POST to the update endpoints are refused.

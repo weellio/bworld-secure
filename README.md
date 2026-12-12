@@ -85,7 +85,8 @@ Set the organization name, your name and the targets in **Settings > Management 
 ## Security
 
 - **Network:** nothing listens on the network. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
-- **Actions:** saving settings, tests, runs and the daily run need a POST from the page itself.
+- **Actions:** saving settings, tests, runs, updates and the daily run need a POST from the page itself.
+- **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
 - **Secrets:** encrypted for the Windows account that saved them. Sign in as the run account to enter them. Another account must enter them again.
 - **Folder:** on start, Bworld Secure locks its folder to SYSTEM, Administrators and your account.
 - **SQL:** the connection is encrypted and the SQL server certificate is checked. Tick **Trust the SQL server certificate** only for a self-signed certificate.
@@ -103,6 +104,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\Tools\BworldSecure\Collec
 powershell -NoProfile -ExecutionPolicy Bypass -File D:\Tools\BworldSecure\Collect.ps1 -Demo -DemoSize 5000
 ```
 
+## Update
+
+Open **Settings > Updates** and select **Check for update**. When a newer version is ready, select **Update to (version)**.
+
+Bworld Secure then does this:
+
+1. Gets the new files and checks every script for errors. If one has an error, nothing changes.
+2. Saves a copy of the current files in `data\update\`. It keeps the last 3 copies.
+3. Copies the new files. It never changes `config.json` or `data\`.
+4. Restarts the page in the same window. The page reloads by itself.
+
+Select **Go back to (version)** to undo an update. The button goes back one version each time.
+
+Pick where updates come from in **Get updates from**:
+
+| Source | Example | What it needs |
+|---|---|---|
+| GitHub | `weellio/bworld-secure` | A GitHub token for a private repository. Make a fine-grained token for this one repository with read-only access to Contents. |
+| A folder of program files | `\\fileserver\tools\BworldSecure` | Read access for the run account |
+| A .zip file, or a folder of them | `\\fileserver\tools\BworldSecure-zips` | Read access. In a folder, the newest zip is used. |
+
+Updates run only when you press the button. A run in progress blocks the update.
+
 ## Files
 
 | Path | What |
@@ -117,6 +141,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\Tools\BworldSecure\Collec
 | `data\history.json` | Daily totals for the trend line |
 | `data\cache\` | Last good copy of each feed |
 | `data\logs\` | Run logs, last 30 kept |
+| `data\update\` | Backup copies from the last 3 updates |
 | `docs\` | Change request, permission request, security review, notice and first-run checklist |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |
 

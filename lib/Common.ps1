@@ -14,7 +14,10 @@ $script:VdLogs    = Join-Path $script:VdData 'logs'
 $script:VdConfigPath = Join-Path $script:VdRoot 'config.json'
 foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force $d | Out-Null } }
 
-$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret')
+$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken')
+
+# Shown in Settings so you can tell which version is running. Raise it with each release.
+$script:VdVersion = '1.2.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -95,6 +98,7 @@ function Get-VdDefaultConfig {
         Defender = @{ Enabled = $false }
         Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30 }
         Web      = @{ Port = 5525 }
+        Update   = @{ Source = 'weellio/bworld-secure'; Branch = 'main'; GitHubToken = '' }
     }
 }
 
@@ -169,8 +173,28 @@ function Unprotect-VdSecret([string]$Stored) {
     $enc = [Convert]::FromBase64String($Stored.Substring(6))
     try {
         $bytes = [Security.Cryptography.ProtectedData]::Unprotect($enc, [Text.Encoding]::UTF8.GetBytes('Bworld Secure'), 'CurrentUser')
-    } catch { throw 'A saved secret could not be read. It was saved by another Windows account or on another server. Sign in as the account that runs Bworld Secure and enter it again in Settings.' }
+    } catch {
+        throw 'A saved secret could not be read. It was saved by another Windows account or on another server. Sign in as the account that runs Bworld Secure and enter it again in Settings.' }
     return [Text.Encoding]::UTF8.GetString($bytes)
+}
+# Re-encrypts secrets saved by versions before 1.1 (machine scope) for this account only. Runs at start.
+function Update-VdSecretScope {
+    if (-not (Test-Path $script:VdConfigPath)) { return }
+    try {
+        $cfg = Get-VdConfig; $changed = 0
+        foreach ($name in $script:VdSecretKeys) {
+            $sec, $key = $name.Split('.')
+            $stored = [string]$cfg[$sec][$key]
+            if (-not $stored.StartsWith('dpapi:')) { continue }
+            $enc = [Convert]::FromBase64String($stored.Substring(6))
+            # Windows decrypts a machine-scope secret whatever scope is asked for, so read the scope flag
+            # stored in the encrypted data: bytes 40-43, CRYPTPROTECT_LOCAL_MACHINE = 0x4.
+            if ($enc.Length -lt 44 -or -not ([BitConverter]::ToUInt32($enc, 40) -band 0x4)) { continue }
+            try { $plain = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect($enc, [Text.Encoding]::UTF8.GetBytes('Bworld Secure'), 'LocalMachine')) } catch { continue }
+            $cfg[$sec][$key] = Protect-VdSecret $plain; $plain = $null; $changed++
+        }
+        if ($changed) { Save-VdConfig $cfg; Write-VdLog "Re-encrypted $changed saved secret(s) for this account only." }
+    } catch { Write-VdLog "Could not convert saved secrets: $($_.Exception.Message)" 'WARN' }
 }
 function Get-VdSecret($Cfg, [string]$Section, [string]$Key) { return Unprotect-VdSecret ([string]$Cfg[$Section][$Key]) }
 

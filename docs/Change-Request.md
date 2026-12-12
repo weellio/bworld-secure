@@ -76,6 +76,7 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 | Sensitive data at rest | Low | Medium | Device names, user names, installed software and findings stay in the tool's `data` folder on the SCCM server. On start, Bworld Secure locks its folder to SYSTEM, Administrators and the run account. |
 | App credential expiry | Medium | Low | Record the certificate or secret expiry date. Renew before expiry. The tool reports a sign-in error if it expires. |
 | Third-party feed outage | Low | Low | The tool keeps the last good copy of each feed and uses it if a download fails. |
+| A tool update breaks the page | Low | Low | Updates run only from the Settings button. Scripts are checked before any change, the old files are backed up, and **Go back** restores them in one step. |
 
 Overall risk: **Low**.
 

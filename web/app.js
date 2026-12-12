@@ -1334,6 +1334,11 @@ body.rpt-doc{margin:28px;background:#fff}
     { sec: 'Web', title: 'This page', fields: [
       { k: 'Port', label: 'Port', type: 'number', help: 'The page only answers on this server (localhost).' },
     ], tests: [] },
+    { sec: 'Update', title: 'Updates', update: true, fields: [
+      { k: 'Source', label: 'Get updates from', type: 'text', help: 'A GitHub repository (owner/name), a folder such as \\\\server\\share\\BworldSecure, or a .zip file. In a folder of zip files, the newest zip is used.' },
+      { k: 'Branch', label: 'GitHub branch', type: 'text', help: 'Only for GitHub. Usually main.' },
+      { k: 'GitHubToken', label: 'GitHub token', type: 'secret', help: 'Only for a private GitHub repository. Make a fine-grained token for this one repository with read-only access to Contents.' },
+    ], tests: [] },
   ];
 
   let CFG = null;
@@ -1384,14 +1389,18 @@ body.rpt-doc{margin:28px;background:#fff}
       } else input = `<input type="${f.type === 'number' ? 'number' : 'text'}" id="${id}" value="${esc(v)}" spellcheck="false">`;
       return `<label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}`;
     };
+    const U = CFG.update || {};
+    const lastUpd = U.last ? `Last change: ${esc(U.last.from)} to ${esc(U.last.to)} on ${esc(new Date(U.last.at).toLocaleString())}.` : '';
+    const updActions = `<div class="actions"><button class="ghost" id="updCheck" type="button">Check for update</button><button class="primary" id="updInstall" type="button" hidden>Update now</button>${U.canUndo ? `<button class="ghost" id="updUndo" type="button">Go back to ${esc(U.undoTo || 'the previous version')}</button>` : ''}</div>
+      <div class="help">Updating keeps your settings and data. It checks the new scripts, saves a backup copy, then restarts this page.</div><div class="result" id="res-Update">${lastUpd}</div>`;
     const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
-      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}</div>`).join('');
+      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}</div>`).join('');
     view.innerHTML = `
       <div class="settings">
         <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
         ${sections}
       </div>
-      <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span></div></div>`;
+      <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span><span class="spacer"></span><span class="muted">Bworld Secure ${esc(CFG.version || '')} · ${esc(CFG.path || '')}</span></div></div>`;
     $$('[data-test]', view).forEach((b) => b.addEventListener('click', async () => {
       const sec = SCHEMA.find((s) => s.tests.some((t) => t[0] === b.dataset.test)).sec;
       const out = $(`#res-${sec}`); out.className = 'result'; out.textContent = 'Testing...'; b.disabled = true;
@@ -1407,7 +1416,39 @@ body.rpt-doc{margin:28px;background:#fff}
       if (r.reload) setTimeout(() => { location.href = `http://localhost:${r.port}/#/settings`; }, 2500);
       else setTimeout(() => renderSettings(view), 800);
     });
+    wireUpdate(view);
     renderRunCard();
+  }
+
+  function wireUpdate(view) {
+    const out = $('#res-Update');
+    const show = (ok, text) => { out.className = 'result ' + (ok ? 'ok' : 'bad'); out.textContent = text; };
+    const busy = (on) => ['#updCheck', '#updInstall', '#updUndo'].forEach((id) => { const b = $(id); if (b) b.disabled = on; });
+    $('#updCheck').addEventListener('click', async () => {
+      out.className = 'result'; out.textContent = 'Checking...'; busy(true);
+      const r = await api('api/update/check', { config: formValues() });
+      busy(false);
+      show(r.ok, r.ok ? r.message : `Could not check: ${r.error}`);
+      const inst = $('#updInstall');
+      inst.hidden = !(r.ok && r.newer);
+      if (r.ok && r.newer) inst.textContent = `Update to ${r.latest}`;
+    });
+    const change = async (what, question) => {
+      if (!confirm(question)) return;
+      out.className = 'result'; out.textContent = what === 'undo' ? 'Going back...' : 'Downloading and checking the update...'; busy(true);
+      const r = await api(`api/update/${what}`, { config: formValues() });
+      if (!r.ok) { busy(false); show(false, `Nothing was changed. ${r.error}`); return; }
+      show(true, r.message);
+      const until = Date.now() + 90000;
+      const wait = async () => {
+        try { const c = await (await fetch('api/settings', { cache: 'no-store' })).json(); if (c.version === r.to) { location.reload(); return; } } catch (e) { /* restarting */ }
+        if (Date.now() > until) { show(false, `Bworld Secure did not come back. Check the Bworld Secure window, then reload this page.`); return; }
+        setTimeout(wait, 1500);
+      };
+      setTimeout(wait, 1500);
+    };
+    $('#updInstall').addEventListener('click', () => change('install', `Update Bworld Secure now? Your settings and data stay. The page restarts.`));
+    if ($('#updUndo')) $('#updUndo').addEventListener('click', () => change('undo', `Go back to version ${(CFG.update || {}).undoTo || 'the previous version'}? Your settings and data stay. The page restarts.`));
   }
 
   async function renderRunCard() {

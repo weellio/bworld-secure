@@ -12,13 +12,17 @@ param([switch]$Open)
 . (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
+. (Join-Path $PSScriptRoot 'lib\Update.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
 $script:Rebind = $false
+$script:Restart = $false
 $script:TaskName = 'Bworld Secure - Collect'
 Start-VdLog 'web' | Out-Null
 Protect-VdFolder
+Update-VdSecretScope
+Write-VdLog "Bworld Secure version $($script:VdVersion)"
 
 $script:Mime = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'application/javascript; charset=utf-8'; '.css' = 'text/css; charset=utf-8'
     '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.ico' = 'image/x-icon'; '.json' = 'application/json; charset=utf-8' }
@@ -73,7 +77,7 @@ function Get-VdPublicConfig($Cfg) {
             else { $out[$sec][$k] = $Cfg[$sec][$k] }
         }
     }
-    return @{ ok = $true; config = $out; secretsSet = $set; path = $script:VdRoot }
+    return @{ ok = $true; config = $out; secretsSet = $set; path = $script:VdRoot; version = $script:VdVersion; update = (Get-VdUpdateState) }
 }
 
 # Applies posted values onto a copy of the saved config. Blank secrets keep the saved value.
@@ -109,6 +113,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
                 if ($parts | Where-Object { $_ -notin 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW' }) { [void]$errors.Add('Recent NVD severities must be CRITICAL, HIGH, MEDIUM or LOW.'); continue }
                 $s = $parts -join ','
             }
+            if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
             if ($name -eq 'Azure.CertThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
             $cfg[$sec][$k] = $s
         }
@@ -239,8 +244,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -286,6 +291,22 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
+        '^/api/update/(check|install|undo)$' {
+            $what = $Matches[1]
+            $b = Read-VdBody $Ctx
+            $m = Merge-VdPostedConfig $Cfg $b['config']
+            if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
+            if ($what -ne 'check' -and (Get-VdRunState)['running']) { Send-VdJson $Ctx 409 @{ ok = $false; error = 'A data collection is running. Update when it has finished.' }; return }
+            try {
+                $r = switch ($what) { 'check' { Get-VdUpdateInfo $m.cfg } 'install' { Install-VdUpdate $m.cfg } 'undo' { Undo-VdUpdate } }
+                Send-VdJson $Ctx 200 $r
+                if ($what -ne 'check') { $script:Restart = $true }
+            } catch {
+                Write-VdLog "Update $what failed: $($_.Exception.Message)" 'WARN'
+                Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message }
+            }
+            return
+        }
         default { Send-VdError $Ctx 404 'Not found' }
     }
 }
@@ -307,7 +328,7 @@ while ($true) {
     Write-VdLog "Bworld Secure is open at http://localhost:$port/ . Keep this window open. Close it to stop Bworld Secure."
     if ($Open -and -not $opened) { Start-Process "http://localhost:$port/"; $opened = $true }
     $script:Rebind = $false
-    while ($listener.IsListening -and -not $script:Rebind) {
+    while ($listener.IsListening -and -not $script:Rebind -and -not $script:Restart) {
         $task = $listener.GetContextAsync()
         while (-not $task.AsyncWaitHandle.WaitOne(500)) { }
         try { $ctx = $task.GetAwaiter().GetResult() } catch { continue }
@@ -320,4 +341,9 @@ while ($true) {
     }
     Start-Sleep -Milliseconds 300
     $listener.Stop(); $listener.Close()
+    if ($script:Restart) { break }
 }
+
+# After an update, run the new Serve.ps1 in this same window. It loads the new scripts.
+Write-VdLog "Restarting Bworld Secure..."
+& $PSCommandPath
