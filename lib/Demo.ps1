@@ -266,3 +266,35 @@ function Get-VdDemoRequiredKbs($Src, [string[]]$Kbs) {
     foreach ($r in $Src.kbs) { if ($set.ContainsKey($r[1])) { [void]$out.Add($r) } }
     return $out
 }
+
+# Made-up SCCM deployment status for the demo, so the page shows what a real run shows.
+function New-VdDemoDeployStatus($Res, [string[]]$Kbs) {
+    $want = @{}; foreach ($k in $Kbs) { $want[$k] = 1 }
+    $gkb = @{}; foreach ($g in $Res.groups) { if ($g.kb -and $want.ContainsKey([string]$g.kb)) { $gkb[$g.id] = [string]$g.kb } }
+    $names = @{}
+    foreach ($d in $Res.devices) {
+        foreach ($gid in $d.groups.Keys) {
+            $kb = $gkb[$gid]
+            if (-not $kb) { continue }
+            if (-not $names.ContainsKey($kb)) { $names[$kb] = New-Object System.Collections.ArrayList }
+            [void]$names[$kb].Add([string]$d.name)
+        }
+    }
+    $out = @{}
+    foreach ($kb in $names.Keys) {
+        $h = [Math]::Abs($kb.GetHashCode()) % 10
+        $e = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList) }
+        if ($h -lt 8) { [void]$e.d.Add(@('Patch Tuesday - Workstations', 'All Windows Workstations')) }
+        if ($h -lt 4) { [void]$e.d.Add(@('Patch Tuesday - Servers', 'All Windows Servers')) }
+        foreach ($n in $names[$kb]) {
+            $e.n++
+            $r = [Math]::Abs(($n + $kb).GetHashCode()) % 100
+            $bucket = if (-not $e.d.Count) { 'none' } elseif ($r -lt 9) { 'failed' } elseif ($r -lt 17) { 'restart' } elseif ($r -lt 30) { 'progress' } else { 'none' }
+            $e.b[$bucket]++
+            if ($bucket -eq 'failed' -and $e.fail.Count -lt 1000) { [void]$e.fail.Add($n) }
+            if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($n) }
+        }
+        $out[$kb] = $e
+    }
+    return $out
+}

@@ -40,6 +40,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
 - **Defender:** Defender findings are added as their own source. Each CVE shows who found it: Bworld Secure, Defender, or both.
 - **One device, many sources:** the same machine in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.
+- **App name fixes:** when an app is not matched because its installed name differs from the NVD product name, add a line in **Settings > General > App name fixes**: `Acme PDF Studio => acme:pdf_studio`. The left part is any part of the installed name. The right part is the NVD vendor and product.
 
 ## Pages
 
@@ -62,6 +63,42 @@ Every fix has a **Get the fix** link. It opens download links and install steps:
 - **Other apps:** the version needed and the NVD page, which lists the vendor's advisory.
 
 Bworld Secure installs nothing. It only shows links and steps.
+
+## Deployment status
+
+For Windows and Microsoft updates, each fix box also shows the SCCM deployment status of that KB:
+
+- Which deployments include it, and to which collections. "Not deployed in SCCM" means no deployment has it yet.
+- How many devices still need it: failed, waiting for a restart, installing or waiting, or no install state yet.
+- **Copy failed** and **Copy restart needed** copy those computer names, one per line.
+
+In a device panel, the fix box also says when the install failed on that device or it waits for a restart. This is read from SCCM views. Bworld Secure does not create or change deployments.
+
+## Due dates and accepted risks
+
+Each vulnerability gets an **Open since** date: the first run that found it on a device. Its **Due** date is open since plus your fix-time target for its severity. A CISA due date that is sooner wins. Set the targets in **Settings > Management report**. The defaults are Critical 15 days, High 30, Medium 60 and Low 90.
+
+- The tile **Past your fix-time target** and the filter **Past due only** list what is late.
+- The report shows the count past due and the average time to fix over the last 90 days.
+- On the first run, open since is the CVE's publish date, because there is no earlier run to go by.
+
+Some risks you cannot fix yet, for example a business exception. Open the CVE page or the device panel and select **Accept the risk**. Enter a reason and an end date, up to one year ahead. Until that date, the CVE or device is left out of counts, lists and the report. Tick **Include accepted risks** at the top of the page to see them. The report lists every accepted risk. Remove one in **Settings > Accepted risks**.
+
+## Email summary
+
+Bworld Secure can send an email after each run. Fill in **Settings > Email summary** and select **Send a test email**.
+
+The email lists new known exploited CVEs, new CVEs, fixed CVEs and items past due, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
+
+## Data checks
+
+After each run, Bworld Secure checks its own data. A yellow box at the top of the page warns when:
+
+- a source returned no devices
+- SCCM or Intune returned no installed software
+- many Windows devices report no patch level
+- more than half the devices were not seen lately
+- apps were read but none matched
 
 ## Check a computer
 
@@ -111,7 +148,7 @@ Export options:
 - **Download data (CSV):** the numbers, targets and actions for Excel.
 - **Copy summary:** plain text for an email or a chat message.
 
-Set the organization name, your name and the targets in **Settings > Management report**. The trend chart appears once there are two or more daily runs.
+Set the organization name, your name, the targets and the fix-time targets in **Settings > Management report**. The trend chart appears once there are two or more daily runs.
 
 ## Security
 
@@ -156,7 +193,11 @@ Pick where updates come from in **Get updates from**:
 | A folder of program files | `\\fileserver\tools\BworldSecure` | Read access for the run account |
 | A .zip file, or a folder of them | `\\fileserver\tools\BworldSecure-zips` | Read access. In a folder, the newest zip is used. |
 
-Updates run only when you press the button. A run in progress blocks the update.
+Updates run only when you press the button. A run in progress blocks the update. **Check for update** also shows what is new in each version, from `CHANGELOG.md`.
+
+### Signed scripts
+
+If your servers only run signed scripts, fill in **Code-signing certificate thumbprint** in **Settings > Updates**. The certificate must be in your personal or the computer certificate store, with its private key. Select **Sign scripts now** to sign every script. After each update or go back, Bworld Secure signs the scripts again by itself.
 
 ## Files
 
@@ -170,9 +211,13 @@ Updates run only when you press the button. A run in progress blocks the update.
 | `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
 | `data\latest.js` | Results of the last run |
 | `data\history.json` | Daily totals for the trend line |
+| `data\age.json` | When each CVE was first found and fixed, for due dates and time to fix |
+| `data\accepted.json` | Accepted risks |
+| `data\digest.json` | Totals from the last email summary, to show what changed |
 | `data\cache\` | Last good copy of each feed |
 | `data\logs\` | Run logs, last 30 kept |
 | `data\update\` | Backup copies from the last 3 updates |
+| `CHANGELOG.md` | What changed in each version |
 | `docs\` | Change request, permission request, security review, notice and first-run checklist |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |
 

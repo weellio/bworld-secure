@@ -14,10 +14,10 @@ $script:VdLogs    = Join-Path $script:VdData 'logs'
 $script:VdConfigPath = Join-Path $script:VdRoot 'config.json'
 foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force $d | Out-Null } }
 
-$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken')
+$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.3.0'
+$script:VdVersion = '1.4.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -91,14 +91,15 @@ function Write-VdJsonFile([string]$Path, $Object) { Write-VdTextFile $Path (Conv
 # ---------------------------------------------------------------- config
 function Get-VdDefaultConfig {
     return @{
-        General = @{ ScheduleTime = '05:30'; StaleDays = 30; MsrcMonths = 3; NvdRecentDays = 30; NvdSeverities = 'CRITICAL,HIGH'; NvdApiKey = ''; ProxyUrl = ''; HistoryDays = 365; DemoMode = $false }
+        General = @{ ScheduleTime = '05:30'; StaleDays = 30; MsrcMonths = 3; NvdRecentDays = 30; NvdSeverities = 'CRITICAL,HIGH'; NvdApiKey = ''; ProxyUrl = ''; HistoryDays = 365; DemoMode = $false; AppMappings = '' }
         Sccm     = @{ Enabled = $false; SqlServer = ''; Database = ''; SqlAuth = 'Windows'; SqlUser = ''; SqlPassword = ''; SoftwareSource = 'ARP'; UseUpdateCompliance = $true; Encrypt = $true; TrustServerCertificate = $false; CollectionFilter = ''; UsePrimaryUser = $true }
         Azure    = @{ Cloud = 'Global'; TenantId = ''; ClientId = ''; AuthMode = 'Certificate'; ClientSecret = ''; CertThumbprint = '' }
         Intune   = @{ Enabled = $false; IncludeApps = $true; IncludeUserDetails = $true }
         Defender = @{ Enabled = $false }
-        Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30 }
+        Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30; SlaCritical = 15; SlaHigh = 30; SlaMedium = 60; SlaLow = 90 }
+        Email    = @{ Enabled = $false; SmtpServer = ''; Port = 25; UseSsl = $true; SmtpUser = ''; SmtpPassword = ''; From = ''; To = ''; SendWhen = 'Always' }
         Web      = @{ Port = 5525 }
-        Update   = @{ Source = 'weellio/bworld-secure'; Branch = 'main'; GitHubToken = '' }
+        Update   = @{ Source = 'weellio/bworld-secure'; Branch = 'main'; GitHubToken = ''; SigningThumbprint = '' }
     }
 }
 

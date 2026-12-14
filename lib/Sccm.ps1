@@ -226,3 +226,73 @@ WHERE ui.ArticleID IN ($($names -join ',')) AND ISNULL(ui.IsExpired, 0) = 0
     }
     return $out
 }
+
+# Deployment status for each KB on the page (read-only): the SCCM deployments that contain it, and the
+# enforcement state on devices that still need it. Returns kb -> @{ d; n; b; fail; rst }.
+#   d    = deployments: @(name, collection)
+#   n    = devices that still need the update
+#   b    = counts by bucket: failed, restart, progress, none
+#   fail = names of devices where the install failed (first 1000)
+#   rst  = names of devices waiting for a restart (first 1000)
+function Get-VdSccmDeployStatus($Cfg, [string[]]$Kbs) {
+    $out = @{}
+    $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
+    if (-not $list.Count) { return $out }
+    foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList) } }
+    for ($i = 0; $i -lt $list.Count; $i += 500) {
+        $chunk = @($list[$i..([Math]::Min($i + 499, $list.Count - 1))])
+        $params = @{}; $names = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $names += "@k$j" }
+        $in = $names -join ','
+        $q1 = @"
+SELECT DISTINCT ui.ArticleID, a.AssignmentName, c.Name
+FROM v_UpdateInfo ui
+JOIN v_CIAssignmentToCI atc ON atc.CI_ID = ui.CI_ID
+JOIN v_CIAssignment a ON a.AssignmentID = atc.AssignmentID
+LEFT JOIN v_Collection c ON c.CollectionID = a.CollectionID
+WHERE ui.ArticleID IN ($in) AND ISNULL(ui.IsExpired, 0) = 0
+"@
+        foreach ($r in (Invoke-VdSql $Cfg $q1 $params)) {
+            $e = $out[[string]$r[0]]
+            if ($e -and $e.d.Count -lt 20) { [void]$e.d.Add(@([string]$r[1], [string]$r[2])) }
+        }
+        $q2 = @"
+SELECT ui.ArticleID, s.Name0, sn.StateName
+FROM v_UpdateComplianceStatus ucs
+JOIN v_UpdateInfo ui ON ui.CI_ID = ucs.CI_ID
+JOIN v_R_System s ON s.ResourceID = ucs.ResourceID
+LEFT JOIN v_StateNames sn ON sn.TopicType = 402 AND sn.StateID = ucs.LastEnforcementMessageID
+WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ISNULL(s.Obsolete0, 0) = 0 AND ui.ArticleID IN ($in)
+"@
+        # One device can need several update entries for one KB (one per Windows edition). Count it once.
+        $seen = @{}
+        foreach ($r in (Invoke-VdSql $Cfg $q2 $params)) {
+            $kb = [string]$r[0]; $name = [string]$r[1]; $state = [string]$r[2]
+            $e = $out[$kb]
+            if (-not $e) { continue }
+            $bucket = Get-VdDeployBucket $state
+            $k = "$kb|$name"
+            if ($seen.ContainsKey($k)) {
+                # Keep the worst state: failed, then restart, then progress.
+                $rank = @{ failed = 3; restart = 2; progress = 1; none = 0 }
+                if ($rank[$bucket] -le $rank[$seen[$k]]) { continue }
+                $e.b[$seen[$k]]--
+                if ($seen[$k] -eq 'restart') { $e.rst.Remove($name) }
+            } else { $e.n++ }
+            $seen[$k] = $bucket
+            $e.b[$bucket]++
+            if ($bucket -eq 'failed' -and $e.fail.Count -lt 1000) { [void]$e.fail.Add($name) }
+            if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($name) }
+        }
+    }
+    return $out
+}
+
+# SCCM enforcement state names (topic type 402), sorted into four buckets.
+function Get-VdDeployBucket([string]$State) {
+    if (-not $State -or $State -match 'unknown') { return 'none' }
+    if ($State -match 'fail') { return 'failed' }
+    if ($State -match 'restart|reboot') { return 'restart' }
+    if ($State -match 'success') { return 'none' }
+    return 'progress'
+}

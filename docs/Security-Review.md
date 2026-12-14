@@ -21,7 +21,7 @@
 
 | System | Access | Notes |
 |---|---|---|
-| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 17 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
+| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 20 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
 | Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
@@ -35,6 +35,7 @@ Full details and the grant steps are in `Permission-Request.md`.
 | Inbound | None | The web listener is bound to `localhost` and `127.0.0.1` only. The code also rejects any request that does not come from this computer. No firewall rule is added. |
 | Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
 | Outbound HTTPS 443, only on request | `api.github.com` and `codeload.github.com`, when the update source is GitHub | Only when an administrator presses **Check for update** or **Update now**. Not used when updates come from a file share. |
+| Outbound SMTP, only if turned on | <SCCM server> to the mail server set in **Settings > Email summary** (usually an internal relay, port 25 or 587) | Off by default. TLS on by default. The email holds CVE IDs, titles and counts, no device or user names. |
 | Outbound SQL | <SCCM server> to <SQL server>, TCP 1433 | Windows sign-in (Kerberos). The connection is encrypted by default, and the SQL server certificate is checked. |
 
 ## The local web page
@@ -58,7 +59,7 @@ The page is served by a small web server built into the script. It is protected 
 
 | Item | How it is kept |
 |---|---|
-| Entra client secret, SQL password (if used), NVD API key, GitHub token (if used) | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
+| Entra client secret, SQL password (if used), NVD API key, GitHub token (if used), mail password (if used) | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
 | `config.json` | Access limited to SYSTEM, Administrators and the run account. |
 | Certificate sign-in | Preferred over a client secret. The private key stays in the run account's certificate store. |
 | Windows password for the daily run | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
@@ -68,6 +69,7 @@ The page is served by a small web server built into the script. It is protected 
 - Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server.
 - On start, Bworld Secure locks its whole folder to SYSTEM, Administrators and the run account. This keeps other users from reading results or editing the scripts that the daily run executes.
 - Logs keep 30 runs and contain no secrets.
+- Accepted risks (`data\accepted.json`) record who accepted each one, the reason and the end date. Only administrators of this page can add or remove them, and each change is written to the log.
 - Exports (CSV, HTML report, PDF) contain the same data and should be handled as internal data.
 
 ## Detection scripts
@@ -83,9 +85,10 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 
 | Risk | Level | Option |
 |---|---|---|
-| `db_datareader` allows reading every table in the SCCM database, not just the 17 objects used. | Low | Grant SELECT on those 17 objects only. The T-SQL is in `Permission-Request.md`. |
+| `db_datareader` allows reading every table in the SCCM database, not just the 20 objects used. | Low | Grant SELECT on those 20 objects only. The T-SQL is in `Permission-Request.md`. |
 | Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
-| The scripts are not code-signed. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. The scripts can be signed with an internal code-signing certificate if policy requires it. |
+| The scripts are not code-signed by default. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. To meet a signed-scripts policy, enter an internal code-signing certificate in **Settings > Updates**. Bworld Secure signs every script, and signs again after each update. |
+| An accepted risk hides a real exposure from counts and the report. | Low | Each one needs a reason and ends within one year. The report lists every accepted risk with who accepted it. |
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
 | Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |

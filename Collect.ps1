@@ -18,6 +18,7 @@ param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
 . (Join-Path $PSScriptRoot 'lib\Correlate.ps1')
 . (Join-Path $PSScriptRoot 'lib\Demo.ps1')
+. (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 
 $script:VdPreferCache = [bool]$UseCache
 $lock = Join-Path $script:VdData 'collect.lock'
@@ -191,7 +192,19 @@ try {
         catch { $kbFilesError = $_.Exception.Message; Write-VdLog "SCCM download links not read: $kbFilesError" 'WARN' }
     }
 
+    # SCCM deployments of those KBs, and why devices still miss them (read-only).
+    $deploy = @{}; $deployError = $null
+    if ($pageKbs.Count) {
+        if ($useDemo) { $deploy = New-VdDemoDeployStatus $res $pageKbs }
+        elseif ($cfg.Sccm.Enabled) {
+            Step 'Reading update deployment status from SCCM'
+            try { $deploy = Get-VdSccmDeployStatus $cfg $pageKbs; Write-VdLog "SCCM: deployment status for $($deploy.Count) KBs" }
+            catch { $deployError = $_.Exception.Message; Write-VdLog "SCCM deployment status not read: $deployError" 'WARN' }
+        }
+    }
+
     $collIdx = @{}; $collNames = New-Object System.Collections.ArrayList
+    $gDevs = @{}
     $stale = (Get-Date).ToUniversalTime().AddDays(- [int]$cfg.General.StaleDays).ToString('yyyy-MM-ddTHH:mm:ss')
     $dout = New-Object System.Collections.ArrayList
     $sum = @{ devices = 0; exposed = 0; kevDevices = 0; current = 0; windows = 0 }
@@ -209,6 +222,7 @@ try {
         if ($null -ne $d.osGroup) { $o.og = $d.osGroup }
         [void]$dout.Add($o)
         if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
+        foreach ($gid in $gids) { if (-not $gDevs.ContainsKey($gid)) { $gDevs[$gid] = New-Object System.Collections.ArrayList }; [void]$gDevs[$gid].Add($dout.Count - 1) }
         $sum.devices++
         $anyC = $false; $anyK = $false
         foreach ($gid in $gids) { if ($gHasC[$gid]) { $anyC = $true }; if ($gHasKev[$gid]) { $anyK = $true } }
@@ -218,6 +232,23 @@ try {
     $fleetCves = @{}; $fleetKev = @{}
     foreach ($g in $res.groups) { foreach ($x in $g.c.Keys) { $fleetCves[$x] = 1; if ($kev.Map.ContainsKey($x)) { $fleetKev[$x] = 1 } } }
     $sum.cves = $fleetCves.Count; $sum.kevCves = $fleetKev.Count
+
+    # How long each CVE has been open, and when it is due (your fix-time targets, or the CISA date if sooner).
+    $pub = @{}; foreach ($cve in $vout.Keys) { $pub[$cve] = $vout[$cve].pub }
+    $age = Update-VdAge $fleetCves $pub $useDemo
+    $sla = @{ Critical = [int]$cfg.Report.SlaCritical; High = [int]$cfg.Report.SlaHigh; Medium = [int]$cfg.Report.SlaMedium; Low = [int]$cfg.Report.SlaLow; Unknown = [int]$cfg.Report.SlaLow }
+    $todayS = (Get-Date).ToString('yyyy-MM-dd'); $overdue = 0
+    $accCve = @{}; foreach ($a in @(Get-VdAccepted)) { if ($a['kind'] -eq 'cve' -and [string]$a['until'] -ge $todayS) { $accCve[([string]$a['key']).ToUpperInvariant()] = 1 } }
+    foreach ($cve in $fleetCves.Keys) {
+        $fs = [string]$age.open[$cve]
+        if (-not $fs -or -not $vout.ContainsKey($cve)) { continue }
+        $v = $vout[$cve]; $v.fs = $fs
+        $due = ([datetime]::ParseExact($fs, 'yyyy-MM-dd', $null)).AddDays($sla[[string]$v.sev]).ToString('yyyy-MM-dd')
+        if ($v.kev -and $v.kev.d -and [string]$v.kev.d -lt $due) { $due = [string]$v.kev.d }
+        if ($due -lt $todayS -and -not $accCve.ContainsKey($cve.ToUpperInvariant())) { $overdue++ }
+    }
+    $checks = Get-VdDataChecks $sources $res $cfg
+    foreach ($c in $checks) { Write-VdLog "Check: $c" 'WARN' }
 
     $meta = @{
         generated = (Get-VdIsoNow); demo = $useDemo; staleDays = [int]$cfg.General.StaleDays; seconds = [int]((Get-Date) - $t0).TotalSeconds
@@ -230,6 +261,9 @@ try {
         sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()
         kbFiles = $kbFiles; kbFilesError = $kbFilesError
         osLabels = $msrc.OsLabel; osKb = $osKb
+        deploy = $deploy; deployError = $deployError
+        age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90 }
+        sla = $sla; checks = $checks; accepted = @(Get-VdAccepted)
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')
@@ -244,6 +278,23 @@ try {
     [void]$keep.Add(@{ date = $today; demo = $useDemo; devices = $sum.devices; exposed = $sum.exposed; kevDevices = $sum.kevDevices; cves = $sum.cves; kevCves = $sum.kevCves; current = $sum.current; windows = $sum.windows })
     Write-VdJsonFile $histPath $keep.ToArray()
     Write-VdTextFile (Join-Path $script:VdData 'history.js') ('window.VULNDASH_HISTORY = ' + (ConvertTo-VdJson $keep.ToArray()) + ';')
+
+    # Daily email: what changed since the last run.
+    if ($cfg.Email.Enabled) {
+        Step 'Sending the email summary'
+        try {
+            $cveGroups = @{}
+            foreach ($g in $res.groups) { foreach ($x in $g.c.Keys) { if (-not $cveGroups.ContainsKey($x)) { $cveGroups[$x] = New-Object System.Collections.ArrayList }; [void]$cveGroups[$x].Add($g.id) } }
+            $countFn = { param($cve) $u = @{}; foreach ($gid in $cveGroups[$cve]) { foreach ($di in $gDevs[$gid]) { $u[$di] = 1 } }; $u.Count }
+            $dg = Get-VdDigest $vout $sum $fleetCves $countFn $useDemo
+            if ($dg.first) { Write-VdLog 'Email: first run with email on. The summary starts with the next run.' }
+            elseif ($cfg.Email.SendWhen -eq 'Changes' -and -not $dg.newKev.Count -and -not $dg.newCve.Count) { Write-VdLog 'Email: no new vulnerabilities, so no email (Settings: only when something is new).' }
+            else {
+                $mail = New-VdDigestMail $dg $sum $age $overdue $cfg $useDemo
+                Write-VdLog ('Email: ' + (Send-VdMail $cfg $mail.subject $mail.html))
+            }
+        } catch { Write-VdLog "Email not sent: $($_.Exception.Message)" 'WARN' }
+    }
 
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $msg = "Done in $secs s. $($sum.devices) active devices, $($sum.exposed) with at least one CVE, $($sum.kevDevices) with a known exploited CVE."

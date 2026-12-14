@@ -316,11 +316,24 @@ function Invoke-VdCorrelate {
     }
     $nameHits = @{}
     $appGroups = @{}
+    # Settings > General > App name mappings: "name contains => vendor:product", one per line.
+    $maps = @()
+    foreach ($line in ([string]$Cfg.General.AppMappings) -split '\r?\n') {
+        if ($line -match '^\s*(.+?)\s*=>\s*([^:\s]+:[^:\s]+)\s*$') { $maps += , @($Matches[1].ToLowerInvariant(), $Matches[2].ToLowerInvariant()) }
+    }
     foreach ($k in $distinct.Keys) {
         $a = $distinct[$k]
         $nk = "$($a.n)|$($a.p)"
         $prods = $nameHits[$nk]
-        if ($null -eq $prods) { $prods = Find-VdProducts $idx $a.n $a.p; $nameHits[$nk] = $prods }
+        if ($null -eq $prods) {
+            $prods = Find-VdProducts $idx $a.n $a.p
+            if ($maps.Count) {
+                $nl = ([string]$a.n).ToLowerInvariant(); $extra = @()
+                foreach ($mp in $maps) { if ($nl.Contains($mp[0]) -and $idx.prods.ContainsKey($mp[1]) -and -not ($prods | Where-Object { $_.key -eq $mp[1] })) { $extra += $idx.prods[$mp[1]] } }
+                if ($extra.Count) { $prods = @($prods) + $extra }
+            }
+            $nameHits[$nk] = $prods
+        }
         if ($prods.Count -eq 0) { continue }
         $c = @{}; $p = @{}; $fixes = @{}
         foreach ($pr in $prods) {

@@ -47,7 +47,8 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 | System | How Bworld Secure uses it | Access |
 |---|---|---|
 | <SCCM server> | Runs the tool from a folder | Local admin (existing) |
-| <SQL server>, database <CM_XXX> | SELECT queries on SCCM views | db_datareader |
+| <SQL server>, database <CM_XXX> | SELECT queries on SCCM views, including update deployment status | db_datareader |
+| Mail server (optional) | Sends the email summary after each run, if turned on | SMTP relay or a mail account |
 | Microsoft Intune (Graph API) | Reads managed devices and installed apps | Read-only app permissions |
 | Microsoft Defender for Endpoint API | Reads devices, vulnerabilities and software | Read-only app permissions |
 | Microsoft Entra ID | Hosts the app registration used to sign in | New app registration |
@@ -76,6 +77,8 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 | Sensitive data at rest | Low | Medium | Device names, user names, installed software and findings stay in the tool's `data` folder on the SCCM server. On start, Bworld Secure locks its folder to SYSTEM, Administrators and the run account. |
 | App credential expiry | Medium | Low | Record the certificate or secret expiry date. Renew before expiry. The tool reports a sign-in error if it expires. |
 | Third-party feed outage | Low | Low | The tool keeps the last good copy of each feed and uses it if a download fails. |
+| Email summary sent to the wrong people | Low | Low | Off by default. The email holds CVE IDs, titles and counts only, no device or user names. Recipients are set in Settings and tested with **Send a test email**. |
+| An accepted risk hides a real exposure | Low | Medium | Each one needs a reason and an end date within one year. The report lists every accepted risk and who accepted it. |
 | A tool update breaks the page | Low | Low | Updates run only from the Settings button. Scripts are checked before any change, the old files are backed up, and **Go back** restores them in one step. |
 
 Overall risk: **Low**.

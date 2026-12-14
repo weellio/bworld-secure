@@ -13,6 +13,7 @@ param([switch]$Open)
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
+. (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -65,8 +66,10 @@ function Read-VdBody($Ctx) {
 $script:Choices = @{
     'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
     'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
+    'Email.SendWhen' = @('Always', 'Changes')
 }
-$script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365) }
+$script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
+    'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535) }
 
 function Get-VdPublicConfig($Cfg) {
     $out = @{}; $set = @{}
@@ -114,7 +117,12 @@ function Merge-VdPostedConfig($Saved, $Posted) {
                 $s = $parts -join ','
             }
             if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
-            if ($name -eq 'Azure.CertThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
+            if ($name -eq 'Azure.CertThumbprint' -or $name -eq 'Update.SigningThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
+            if ($name -eq 'General.AppMappings') {
+                $badLines = @(($s -split '\r?\n') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*(.+?)\s*=>\s*([^:\s]+:[^:\s]+)\s*$' })
+                if ($badLines.Count) { [void]$errors.Add("App name mappings: each line must look like 'Name contains => vendor:product'. Check: $($badLines[0].Trim())"); continue }
+            }
+            if ($name -in 'Email.From', 'Email.To' -and $s -and $s -notmatch '^[^@\s,;]+@[^@\s,;]+(\s*[,;]\s*[^@\s,;]+@[^@\s,;]+)*$') { [void]$errors.Add("$name must be an email address$(if ($name -eq 'Email.To') { ', or several separated by commas' })."); continue }
             $cfg[$sec][$k] = $s
         }
     }
@@ -189,6 +197,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'sccm'     { return Test-VdSccm $Cfg }
         'intune'   { return Test-VdIntune $Cfg }
         'defender' { return Test-VdDefender $Cfg }
+        'email'    { return Send-VdMail $Cfg 'Bworld Secure test email' '<p style="font-family:Segoe UI,Arial,sans-serif">This is a test from Bworld Secure. The daily summary will look like this message: same sender, same people.</p>' }
         'nvd' {
             $h = @{}; $key = Get-VdSecret $Cfg 'General' 'NvdApiKey'
             if ($key) { $h['apiKey'] = $key }
@@ -244,8 +253,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|sign|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|sign|accepted|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -291,6 +300,23 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
+        '^/api/accepted$' {
+            if ($method -eq 'GET') { Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }; return }
+            $b = Read-VdBody $Ctx
+            try {
+                if ($b['action'] -eq 'remove') { Remove-VdAccepted ([string]$b['id']) }
+                else { [void](Add-VdAccepted ([string]$b['kind']) ([string]$b['key']) ([string]$b['reason']) ([string]$b['until'])) }
+                Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/sign$' {
+            $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)['config']
+            if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
+            try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Invoke-VdSignScripts $m.cfg) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
         '^/api/update/(check|install|undo)$' {
             $what = $Matches[1]
             $b = Read-VdBody $Ctx
@@ -298,7 +324,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
             if ($what -ne 'check' -and (Get-VdRunState)['running']) { Send-VdJson $Ctx 409 @{ ok = $false; error = 'A data collection is running. Update when it has finished.' }; return }
             try {
-                $r = switch ($what) { 'check' { Get-VdUpdateInfo $m.cfg } 'install' { Install-VdUpdate $m.cfg } 'undo' { Undo-VdUpdate } }
+                $r = switch ($what) { 'check' { Get-VdUpdateInfo $m.cfg } 'install' { Install-VdUpdate $m.cfg } 'undo' { Undo-VdUpdate $m.cfg } }
                 Send-VdJson $Ctx 200 $r
                 if ($what -ne 'check') { $script:Restart = $true }
             } catch {

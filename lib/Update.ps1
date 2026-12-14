@@ -71,6 +71,31 @@ function Read-VdZipCommon([string]$ZipPath) {
     } finally { $z.Dispose() }
 }
 
+# Release notes: the "## 1.4.0" sections of CHANGELOG.md that are newer than this version.
+function Get-VdReleaseNotes([string]$Text) {
+    $out = New-Object System.Collections.ArrayList
+    if (-not $Text) { return , $out.ToArray() }
+    $cur = $null
+    foreach ($line in ($Text -split '\r?\n')) {
+        if ($line -match '^##\s+v?(\d+(\.\d+)+)') {
+            $cur = $null
+            if ((Compare-VdVersion $Matches[1] $script:VdVersion) -gt 0) { $cur = @{ v = $Matches[1]; items = (New-Object System.Collections.ArrayList) }; [void]$out.Add($cur) }
+        } elseif ($cur -and $line -match '^\s*[-*]\s+(.+)$') { [void]$cur.items.Add($Matches[1].Trim()) }
+    }
+    return , $out.ToArray()
+}
+
+function Read-VdZipText([string]$ZipPath, [string]$Rel) {
+    $z = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $pat = '^([^/]+/)?' + [regex]::Escape($Rel) + '$'
+        $hit = $z.Entries | Where-Object { $_.FullName -replace '\\', '/' -match $pat } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+        if (-not $hit) { return '' }
+        $sr = New-Object IO.StreamReader($hit.Open(), [Text.Encoding]::UTF8)
+        try { return $sr.ReadToEnd() } finally { $sr.Close() }
+    } finally { $z.Dispose() }
+}
+
 function Get-VdUpdateInfo($Cfg) {
     Initialize-VdProxy $Cfg
     $s = Get-VdUpdateSource $Cfg
@@ -84,8 +109,19 @@ function Get-VdUpdateInfo($Cfg) {
     }
     $latest = Get-VdVersionFromText $text
     $newer = (Compare-VdVersion $latest $script:VdVersion) -gt 0
+    $notes = @()
+    if ($newer) {
+        try {
+            $log = switch ($s.kind) {
+                'github' { (Invoke-VdGitHub $Cfg $s "https://api.github.com/repos/$($s.owner)/$($s.repo)/contents/CHANGELOG.md?ref=$([Uri]::EscapeDataString($s.branch))" 'application/vnd.github.raw').Content }
+                'folder' { $f = Join-Path $s.path 'CHANGELOG.md'; if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) } else { '' } }
+                'zip' { Read-VdZipText $s.path 'CHANGELOG.md' }
+            }
+            $notes = Get-VdReleaseNotes $log
+        } catch { $notes = @() }
+    }
     $msg = if ($newer) { "Version $latest is ready to install. This server runs $($script:VdVersion)." } else { "You have the latest version ($($script:VdVersion))." }
-    return @{ ok = $true; current = $script:VdVersion; latest = $latest; newer = $newer; source = $s.label; message = "$msg Source: $($s.label)" }
+    return @{ ok = $true; current = $script:VdVersion; latest = $latest; newer = $newer; source = $s.label; message = "$msg Source: $($s.label)"; notes = $notes }
 }
 
 # Copies every file from $From to $To, except the names in VdUpdSkip at the top level.
@@ -168,17 +204,19 @@ function Install-VdUpdate($Cfg) {
             [void](Copy-VdAppFiles $backup $script:VdRoot)
             throw "The update stopped part way, so the old version was put back. Reason: $why"
         }
+        $signNote = ''
+        if ($Cfg.Update.SigningThumbprint) { try { $signNote = ' ' + (Invoke-VdSignScripts $Cfg) } catch { $signNote = " The scripts were not signed: $($_.Exception.Message)" } }
         Get-VdUpdateBackups | Select-Object -Skip 3 | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
         Write-VdJsonFile (Join-Path $script:VdUpdDir 'last.json') @{ from = $old; to = $pkg.version; at = (Get-VdIsoNow); source = $s.label; files = $n }
         Write-VdLog "Updated Bworld Secure from $old to $($pkg.version) ($n files) from $($s.label). Backup: $backup"
-        return @{ ok = $true; from = $old; to = $pkg.version; message = "Updated from $old to $($pkg.version). Restarting..." }
+        return @{ ok = $true; from = $old; to = $pkg.version; message = "Updated from $old to $($pkg.version).$signNote Restarting..." }
     } finally {
         if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
 # Puts back the newest backup, then removes it. Pressing it again goes one more version back.
-function Undo-VdUpdate {
+function Undo-VdUpdate($Cfg) {
     $b = Get-VdUpdateBackups
     if (-not $b.Count) { throw 'There is no backup to go back to.' }
     $pkg = Test-VdUpdatePackage $b[0].FullName
@@ -187,5 +225,37 @@ function Undo-VdUpdate {
     Remove-Item -LiteralPath $b[0].FullName -Recurse -Force -ErrorAction SilentlyContinue
     Write-VdJsonFile (Join-Path $script:VdUpdDir 'last.json') @{ from = $old; to = $pkg.version; at = (Get-VdIsoNow); source = 'Undo last update'; files = 0 }
     Write-VdLog "Went back from $old to $($pkg.version) using $($b[0].Name)."
+    if ($Cfg -and $Cfg.Update.SigningThumbprint) { try { [void](Invoke-VdSignScripts $Cfg) } catch { Write-VdLog "Scripts not signed after going back: $($_.Exception.Message)" 'WARN' } }
     return @{ ok = $true; from = $old; to = $pkg.version; message = "Went back to $($pkg.version). Restarting..." }
+}
+
+# ---------------------------------------------------------------- code signing
+# Signs every script with a code-signing certificate from your personal or the computer store.
+# Runs after each update when Settings > Updates has a thumbprint, so signed policies keep working.
+function Get-VdSigningCert([string]$Thumb) {
+    $t = ($Thumb -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+    if (-not $t) { throw 'Fill in the code-signing certificate thumbprint first.' }
+    foreach ($store in 'Cert:\CurrentUser\My', 'Cert:\LocalMachine\My') {
+        $c = Get-ChildItem $store -CodeSigningCert -ErrorAction SilentlyContinue | Where-Object { $_.Thumbprint -eq $t } | Select-Object -First 1
+        if ($c) { return $c }
+    }
+    throw "No code-signing certificate with thumbprint $t and its private key was found in your personal store or the computer store."
+}
+function Invoke-VdSignScripts($Cfg) {
+    $cert = Get-VdSigningCert ([string]$Cfg.Update.SigningThumbprint)
+    $root = $script:VdRoot.TrimEnd('\')
+    $n = 0; $bad = @(); $untrusted = $false
+    foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.ps1') {
+        $rel = $f.FullName.Substring($root.Length + 1)
+        if ($script:VdUpdSkip -contains $rel.Split('\')[0]) { continue }
+        $r = Set-AuthenticodeSignature -FilePath $f.FullName -Certificate $cert -HashAlgorithm SHA256
+        if ($r.Status -eq 'Valid') { $n++ }
+        elseif ($r.SignerCertificate) { $n++; $untrusted = $true }
+        else { $bad += "$rel ($($r.StatusMessage))" }
+    }
+    Write-VdLog "Signed $n scripts with certificate $($cert.Thumbprint)."
+    if ($bad.Count) { throw "Signed $n scripts. These were not signed: $($bad -join '; ')" }
+    $msg = "Signed $n scripts with $($cert.Subject)."
+    if ($untrusted) { $msg += ' This server does not trust the root of that certificate, so a signed-scripts policy still blocks them. Add its root to Trusted Root Certification Authorities and the certificate to Trusted Publishers.' }
+    return $msg
 }
