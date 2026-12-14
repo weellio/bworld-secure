@@ -48,6 +48,7 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 |---|---|---|
 | <SCCM server> | Runs the tool from a folder | Local admin (existing) |
 | <SQL server>, database <CM_XXX> | SELECT queries on SCCM views, including update deployment status | db_datareader |
+| <SQL server>, CM_SysSupport database (optional) | SELECT queries on two views: device owner and user details | db_datareader |
 | Mail server (optional) | Sends the email summary after each run, if turned on | SMTP relay or a mail account |
 | Microsoft Intune (Graph API) | Reads managed devices and installed apps | Read-only app permissions |
 | Microsoft Defender for Endpoint API | Reads devices, vulnerabilities and software | Read-only app permissions |
@@ -74,7 +75,7 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 | Exposure of the page to the network | Low | Medium | The page listens on localhost only and refuses requests from other computers. No firewall port is opened. |
 | Other websites reading or triggering the page | Low | Medium | Requests from other sites and foreign host names are refused. Actions need POST with the app's own header. See `Security-Review.md`. |
 | Exposure of stored secrets | Low | Medium | Secrets are encrypted with Windows DPAPI in user scope, so only the run account can read them. `config.json` is limited to Administrators, SYSTEM and the run account. Certificate sign-in is preferred over a client secret. |
-| Sensitive data at rest | Low | Medium | Device names, user names, installed software and findings stay in the tool's `data` folder on the SCCM server. On start, Bworld Secure locks its folder to SYSTEM, Administrators and the run account. |
+| Sensitive data at rest | Low | Medium | Device names, user names, owner names, job titles, managers, installed software and findings stay in the tool's `data` folder on the SCCM server. On start, Bworld Secure locks its folder to SYSTEM, Administrators and the run account. |
 | App credential expiry | Medium | Low | Record the certificate or secret expiry date. Renew before expiry. The tool reports a sign-in error if it expires. |
 | Third-party feed outage | Low | Low | The tool keeps the last good copy of each feed and uses it if a download fails. |
 | Email summary sent to the wrong people | Low | Low | Off by default. The email holds CVE IDs, titles and counts only, no device or user names. Recipients are set in Settings and tested with **Send a test email**. |

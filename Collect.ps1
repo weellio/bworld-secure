@@ -220,6 +220,9 @@ try {
             u = $d.user; ls = $d.lastSeen; sn = $d.serial; m = $d.model; cmp = $d.compliance; mg = $d.mgmt; site = $d.site; dept = $d.dept; coll = $ci; g = $gids
             dh = $d.dfHealth; dx = $d.dfExposure }
         if ($null -ne $d.osGroup) { $o.og = $d.osGroup }
+        # Owner details: only written when known, to keep the data file small.
+        if ($d.owner) { $o.own = $d.owner }; if ($d.title) { $o.ttl = $d.title }; if ($d.office) { $o.ofc = $d.office }
+        if ($d.mgr) { $o.mgr = $d.mgr }; if ($d.ou -and $d.ou -ne $d.dept) { $o.ou = $d.ou }
         [void]$dout.Add($o)
         if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
         foreach ($gid in $gids) { if (-not $gDevs.ContainsKey($gid)) { $gDevs[$gid] = New-Object System.Collections.ArrayList }; [void]$gDevs[$gid].Add($dout.Count - 1) }

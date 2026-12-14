@@ -116,6 +116,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
                 if ($parts | Where-Object { $_ -notin 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW' }) { [void]$errors.Add('Recent NVD severities must be CRITICAL, HIGH, MEDIUM or LOW.'); continue }
                 $s = $parts -join ','
             }
+            if ($name -eq 'Sccm.ToolsDatabase' -and $s -and $s -notmatch '^[A-Za-z0-9_-]{1,128}$') { [void]$errors.Add('The CM_SysSupport database name can only use letters, numbers, - and _ (for example TOOLS).'); continue }
             if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
             if ($name -eq 'Azure.CertThumbprint' -or $name -eq 'Update.SigningThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
             if ($name -eq 'General.AppMappings') {

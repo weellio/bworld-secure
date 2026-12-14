@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.4.0'
+$script:VdVersion = '1.5.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -92,7 +92,7 @@ function Write-VdJsonFile([string]$Path, $Object) { Write-VdTextFile $Path (Conv
 function Get-VdDefaultConfig {
     return @{
         General = @{ ScheduleTime = '05:30'; StaleDays = 30; MsrcMonths = 3; NvdRecentDays = 30; NvdSeverities = 'CRITICAL,HIGH'; NvdApiKey = ''; ProxyUrl = ''; HistoryDays = 365; DemoMode = $false; AppMappings = '' }
-        Sccm     = @{ Enabled = $false; SqlServer = ''; Database = ''; SqlAuth = 'Windows'; SqlUser = ''; SqlPassword = ''; SoftwareSource = 'ARP'; UseUpdateCompliance = $true; Encrypt = $true; TrustServerCertificate = $false; CollectionFilter = ''; UsePrimaryUser = $true }
+        Sccm     = @{ Enabled = $false; SqlServer = ''; Database = ''; SqlAuth = 'Windows'; SqlUser = ''; SqlPassword = ''; SoftwareSource = 'ARP'; UseUpdateCompliance = $true; Encrypt = $true; TrustServerCertificate = $false; CollectionFilter = ''; UsePrimaryUser = $true; ToolsDatabase = '' }
         Azure    = @{ Cloud = 'Global'; TenantId = ''; ClientId = ''; AuthMode = 'Certificate'; ClientSecret = ''; CertThumbprint = '' }
         Intune   = @{ Enabled = $false; IncludeApps = $true; IncludeUserDetails = $true }
         Defender = @{ Enabled = $false }

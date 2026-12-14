@@ -27,6 +27,7 @@ The full first-run steps are in [docs/First-Run-Checklist.md](docs/First-Run-Che
 | NIST NVD | Known exploited CVEs and recent critical and high CVEs, with affected product versions | Public API, optional free key |
 | FIRST EPSS | Exploit likelihood per CVE | Public daily file |
 | SCCM | Devices, OS build, model, serial, primary user, OU, site, collections, installed software, missing updates | SQL SELECT on site database views |
+| CM_SysSupport views (optional) | Owner, department, office, job title and manager of each SCCM device, and the Lenovo model name | SQL SELECT on two views in the TOOLS database |
 | Intune | Managed devices, installed apps, user department and office | Microsoft Graph, app-only sign-in |
 | Defender | Onboarded machines and their vulnerability findings | Defender for Endpoint API, app-only sign-in |
 
@@ -63,6 +64,27 @@ Every fix has a **Get the fix** link. It opens download links and install steps:
 - **Other apps:** the version needed and the NVD page, which lists the vendor's advisory.
 
 Bworld Secure installs nothing. It only shows links and steps.
+
+## Owner details
+
+If your SQL server has the CM_SysSupport database (often called TOOLS), Bworld Secure can read the owner of each SCCM device from it.
+
+1. Open **Settings > SCCM**.
+2. Fill in **CM_SysSupport database**, for example `TOOLS`.
+3. Select **Test SCCM connection**. It says how many computers have owner data.
+4. Select **Run now**.
+
+What you get:
+
+| Field | From |
+|---|---|
+| Owner | `v_SCCM_ComputerUserOwner`: the SCCM primary user, or the most frequent console user. **Use primary user** picks which comes first. |
+| Model | `v_SCCM_ComputerUserOwner`: Lenovo devices show the model name, not the machine type code. |
+| Department, Office, Job title, Manager | `v_SCCM_Users`, matched on the owner's user name. |
+
+- The department replaces the OU in the Department column and the report. The OU stays in its own column.
+- If `v_SCCM_Users` fails, Bworld Secure reads the same fields from `v_R_User` in the site database. This view fails as a whole when one user's manager is not in an OU.
+- The run account needs read access to the TOOLS database. db_datareader is enough.
 
 ## Deployment status
 

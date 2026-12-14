@@ -26,6 +26,8 @@ Requested by: <your name>, <date>. Change request: <change number>.
 
 **Load:** a few read queries per run, about 5,000 devices, once a day outside business hours.
 
+**Optional, CM_SysSupport views:** if **CM_SysSupport database** is filled in, Bworld Secure also reads `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` in that database (often TOOLS) on the same SQL server. It needs db_datareader on that database, or SELECT on those two views. They add the owner, department, office, job title and manager of each device.
+
 ### T-SQL
 
 Replace `<DOMAIN\run account>` and `<CM_XXX>` before running.
@@ -117,7 +119,7 @@ GO
 |---|---|---|
 | Microsoft Graph | DeviceManagementManagedDevices.Read.All | Read Intune managed devices (name, OS version, last sync, compliance) |
 | Microsoft Graph | DeviceManagementApps.Read.All | Read installed (detected) apps from the Intune app inventory report |
-| Microsoft Graph | User.Read.All | Optional. Read the department and office of each device's primary user |
+| Microsoft Graph | User.Read.All | Optional. Read the name, job title, department and office of each device's primary user |
 | WindowsDefenderATP | Machine.Read.All | Read Defender device list |
 | WindowsDefenderATP | Vulnerability.Read.All | Read Defender vulnerability findings per device |
 | WindowsDefenderATP | Software.Read.All | Read Defender software inventory |

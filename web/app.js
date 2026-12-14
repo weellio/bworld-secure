@@ -95,9 +95,10 @@
       return {
         i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
         stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
+        own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '',
         coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], og,
         status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
-        nl: (d.n || '').toLowerCase(), ul: (d.u || '').toLowerCase(),
+        nl: (d.n || '').toLowerCase(), ul: ((d.u || '') + ' ' + (d.own || '')).toLowerCase(),
       };
     });
     for (const d of devices) for (const gid of d.g) if (groups[gid]) groups[gid].devs.push(d.i);
@@ -107,7 +108,7 @@
       for (const c of g.ci) cveGroups[c].push(g.i);
       for (const c of g.pi) cvePoss[c].push(g.i);
     }
-    M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length };
+    M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length, hasOwn: devices.some((d) => d.own) };
     applyAges();
     applyAccepted(ACC.length ? ACC : D.meta.accepted);
   }
@@ -340,11 +341,17 @@
       u: { h: 'Primary user', td: t('', (d) => esc(d.u)) },
       site: { h: 'Site', td: t('', (d) => esc(d.site)) },
       dept: { h: 'Department', td: t('', (d) => esc(d.dept)) },
+      own: { h: 'Owner', td: t('', (d) => esc(d.own)) },
+      ttl: { h: 'Job title', td: t('', (d) => esc(d.ttl)) },
+      ofc: { h: 'Office', td: t('', (d) => esc(d.ofc)) },
+      mgr: { h: 'Manager', td: t('', (d) => esc(d.mgr)) },
+      ou: { h: 'OU', td: t('', (d) => esc(d.ou)) },
       coll: { h: 'SCCM collections', td: t('', (d) => esc(d.coll.join(', '))) },
       cmp: { h: 'Intune compliance', td: t('', (d) => esc(d.cmp)) },
       dx: { h: 'Defender exposure', td: t('', (d) => esc(d.dx)) },
     };
     for (const e of extras) lib[e.k] = e;
+    if (M.hasOwn && order.includes('u') && !order.includes('own')) { order = order.slice(); order.splice(order.indexOf('u') + 1, 0, 'own'); }
     const keys = order.concat(Object.keys(lib).filter((k) => !order.includes(k)));
     return keys.map((k) => Object.assign({}, lib[k], { k, off: !order.includes(k) }));
   }
@@ -353,6 +360,7 @@
       n: (r) => dv(r).nl, src: (r) => srcLabel(dv(r)), pl: (r) => dv(r).pl, os: (r) => dv(r).osLabel, b: (r) => dv(r).b,
       patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
       seen: (r) => (dv(r).age == null ? 1e9 : dv(r).age), u: (r) => dv(r).u, site: (r) => dv(r).site, dept: (r) => dv(r).dept,
+      own: (r) => dv(r).own, ttl: (r) => dv(r).ttl, ofc: (r) => dv(r).ofc, mgr: (r) => dv(r).mgr, ou: (r) => dv(r).ou,
       coll: (r) => dv(r).coll.join(', '), cmp: (r) => dv(r).cmp || '', dx: (r) => dv(r).dx || '',
     };
   }
@@ -996,8 +1004,8 @@
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial'],
-      rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn])));
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
+      rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
   }
 
   // ------------------------------------------------------------------ view: devices
@@ -1005,7 +1013,7 @@
     if (!AGG) aggregate();
     if (!DSTATS) deviceStats();
     const q = state.dq.toLowerCase();
-    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q)));
+    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q) || d.ofc.toLowerCase().includes(q)));
     const S = DSTATS;
     const get = Object.assign(devGets((d) => d), {
       cves: (d) => S[d.i].n, kev: (d) => S[d.i].kev * 1e6 + S[d.i].risk, crit: (d) => S[d.i].crit, risk: (d) => S[d.i].risk });
@@ -1018,7 +1026,7 @@
       { k: 'risk', h: 'Priority', num: true, title: 'Sum of the weights of its CVEs', td: (d) => `<td class="num">${fmt(S[d.i].risk)}</td>` },
     ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
-      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
     const rr = () => renderDevices(view);
     wireSort(view, 'devices', rr); wireMore(view, rr);
@@ -1026,8 +1034,8 @@
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections'],
-      rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; ')]; })));
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
+      rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; '), d.own, d.ttl, d.ofc, d.mgr, d.ou]; })));
   }
 
   function openDevice(di) {
@@ -1065,7 +1073,9 @@
       <dl class="kv">
         <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>Patch status</dt><dd>${statusHtml(d.status)}</dd>
         <dt>Model</dt><dd>${esc(d.m) || '-'}</dd><dt>Serial</dt><dd>${esc(d.sn) || '-'}</dd><dt>Primary user</dt><dd>${esc(d.u) || '-'}</dd>
+        ${d.own ? `<dt>Owner</dt><dd>${esc(d.own)}${d.ttl ? `<span class="muted">, ${esc(d.ttl)}</span>` : ''}</dd>` : ''}
         <dt>Site</dt><dd>${esc(d.site) || '-'}</dd><dt>Department</dt><dd>${esc(d.dept) || '-'}</dd>
+        ${d.ofc ? `<dt>Office</dt><dd>${esc(d.ofc)}</dd>` : ''}${d.mgr ? `<dt>Manager</dt><dd>${esc(d.mgr)}</dd>` : ''}${d.ou ? `<dt>OU</dt><dd>${esc(d.ou)}</dd>` : ''}
         <dt>SCCM collections</dt><dd>${esc(d.coll.join(', ')) || '-'}</dd><dt>Last seen</dt><dd>${esc(seenText(d))}</dd>
         ${d.cmp ? `<dt>Intune compliance</dt><dd>${esc(d.cmp)}</dd>` : ''}${d.dx ? `<dt>Defender exposure</dt><dd>${esc(d.dx)}</dd>` : ''}
       </dl>
@@ -1483,6 +1493,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'UseUpdateCompliance', label: 'Use SCCM missing-update data', type: 'bool', help: 'Finds Office, .NET, SQL and Exchange fixes that SCCM reports as required.' },
       { k: 'UsePrimaryUser', label: 'Use primary user', type: 'bool', help: 'Uses the SCCM primary user. Off uses the last logged-on user.' },
       { k: 'CollectionFilter', label: 'Collections to show', type: 'text', help: 'Comma list of words. Only collections whose name contains one of them are shown. Blank shows all custom collections.' },
+      { k: 'ToolsDatabase', label: 'CM_SysSupport database', type: 'text', help: 'Name of the database that holds the CM_SysSupport views, for example TOOLS. It must be on the same SQL server. Adds the owner, department, office, job title, manager and the Lenovo model name to each SCCM device. Leave blank to skip. The test button checks it.' },
     ], tests: [['sccm', 'Test SCCM connection']] },
     { sec: 'Azure', title: 'Azure app (used by Intune and Defender)', fields: [
       { k: 'Cloud', label: 'Cloud', type: 'select', options: [['Global', 'Commercial'], ['USGovGCC', 'US Government GCC'], ['USGov', 'US Government GCC High'], ['USGovDoD', 'US Government DoD']] },

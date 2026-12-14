@@ -105,12 +105,12 @@ function Get-VdIntuneInventory($Cfg) {
         try {
             Write-VdLog 'Intune: reading user department and office'
             $users = @{}
-            foreach ($u in (Invoke-VdGraphPaged $auth "/v1.0/users?`$select=userPrincipalName,department,officeLocation&`$top=999")) {
+            foreach ($u in (Invoke-VdGraphPaged $auth "/v1.0/users?`$select=userPrincipalName,displayName,jobTitle,department,officeLocation&`$top=999")) {
                 $users[([string]$u['userPrincipalName']).ToLowerInvariant()] = $u
             }
             foreach ($d in $src.devices) {
                 $u = if ($d.user) { $users[$d.user.ToLowerInvariant()] } else { $null }
-                if ($u) { $d.dept = [string]$u['department']; $d.site = [string]$u['officeLocation'] }
+                if ($u) { $d.dept = [string]$u['department']; $d.site = [string]$u['officeLocation']; $d.owner = [string]$u['displayName']; $d.title = [string]$u['jobTitle'] }
             }
         } catch { [void]$src.warnings.Add("Could not read user department and office (needs User.Read.All): $($_.Exception.Message)") }
     }

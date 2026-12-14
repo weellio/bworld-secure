@@ -54,7 +54,103 @@ function Invoke-VdSql {
 
 function Test-VdSccm($Cfg) {
     $rows = Invoke-VdSql $Cfg 'SELECT COUNT(*) FROM v_R_System WHERE Client0 = 1 AND ISNULL(Obsolete0,0) = 0'
-    return "Connected. $($rows[0][0]) active SCCM clients found."
+    $msg = "Connected. $($rows[0][0]) active SCCM clients found."
+    $db = Get-VdToolsDb $Cfg
+    if ($db) {
+        try {
+            $n = (Invoke-VdSql $Cfg "SELECT COUNT(DISTINCT Computer_ResourceID) FROM $db.dbo.v_SCCM_ComputerUserOwner")[0][0]
+            $msg += " CM_SysSupport views: owner data for $n computers."
+        } catch { throw "Connected to SCCM, but the CM_SysSupport views in $db could not be read: $($_.Exception.Message)" }
+    }
+    return $msg
+}
+
+# ---- CM_SysSupport views (optional) ------------------------------------------
+# A separate database on the same SQL server (often TOOLS) holds views that add the
+# owner's full name, department, office, title and manager, and the friendly Lenovo model.
+
+function Get-VdToolsDb($Cfg) {
+    $db = ([string]$Cfg.Sccm.ToolsDatabase).Trim()
+    if (-not $db) { return $null }
+    if ($db -notmatch '^[A-Za-z0-9_\-]{1,128}$') { throw "The CM_SysSupport database name '$db' is not valid. Use letters, digits, - and _ only." }
+    return "[$db]"
+}
+
+function ConvertFrom-VdToolsText([string]$s) {
+    # The views write 'Unknown', 'N/A' or '-1' for blanks, and '|' for a comma inside a name.
+    if (-not $s) { return '' }
+    $s = ($s -replace '\s*\|\s*', ', ').Trim()
+    if ($s -eq 'Unknown' -or $s -eq 'N/A' -or $s -eq '-1') { return '' }
+    return $s
+}
+
+function ConvertFrom-VdManagerDn([string]$dn) {
+    # CN=Smith\, John,OU=Users,DC=contoso,DC=com -> Smith, John
+    if ($dn -match '^CN=((?:\\,|[^,])+)') { return ($Matches[1] -replace '\\,', ',').Trim() }
+    return ''
+}
+
+function Add-VdSccmToolsDetails($Cfg, [hashtable]$Devices, $Warnings) {
+    try { $db = Get-VdToolsDb $Cfg } catch { [void]$Warnings.Add($_.Exception.Message); return }
+    if (-not $db) { return }
+    Write-VdLog "SCCM: reading owners from the CM_SysSupport views in $db"
+    try {
+        $q = "SELECT Computer_ResourceID, Model, PrimaryUser_FullName, PrimaryUser_UserID, AssignedUser_FullName, AssignedUser_UserID FROM $db.dbo.v_SCCM_ComputerUserOwner"
+        foreach ($r in (Invoke-VdSql $Cfg $q)) {
+            $d = $Devices[[string]$r[0]]
+            if (-not $d) { continue }
+            $m = ConvertFrom-VdToolsText ([string]$r[1])
+            if ($m) { $d.model = $m }
+            if ($d.ownerId) { continue }
+            # Assigned user = the SCCM primary user. Top user = the most frequent console user.
+            $top = @((ConvertFrom-VdToolsText ([string]$r[2])), (ConvertFrom-VdToolsText ([string]$r[3])))
+            $asg = @((ConvertFrom-VdToolsText ([string]$r[4])), (ConvertFrom-VdToolsText ([string]$r[5])))
+            $order = if ($Cfg.Sccm.UsePrimaryUser) { @(, $asg) + @(, $top) } else { @(, $top) + @(, $asg) }
+            foreach ($p in $order) {
+                if ($p[1]) { $d.owner = if ($p[0]) { $p[0] } else { $p[1] }; $d.ownerId = $p[1].ToLowerInvariant(); break }
+            }
+        }
+    } catch {
+        [void]$Warnings.Add("Could not read the CM_SysSupport owner view in ${db}: $($_.Exception.Message)")
+        Write-VdLog "SCCM: could not read v_SCCM_ComputerUserOwner: $($_.Exception.Message)" 'WARN'
+        return
+    }
+
+    # User details. The TOOLS view first; if it fails (for example a manager name it cannot
+    # parse), read the same AD attributes from v_R_User in the site database.
+    $users = @{}
+    $add = {
+        param($id, $name, $dept, $title, $office, $mgr)
+        $k = ([string]$id).ToLowerInvariant()
+        if (-not $k -or $users.ContainsKey($k)) { return }
+        $users[$k] = @{ name = $name; dept = $dept; title = $title; office = $office; mgr = $mgr }
+    }
+    try {
+        foreach ($r in (Invoke-VdSql $Cfg "SELECT User_name0, [Full Name], Department, Title, User_Physical_Office, Manager FROM $db.dbo.v_SCCM_Users")) {
+            & $add $r[0] (ConvertFrom-VdToolsText ([string]$r[1])) (ConvertFrom-VdToolsText ([string]$r[2])) (ConvertFrom-VdToolsText ([string]$r[3])) (ConvertFrom-VdToolsText ([string]$r[4])) (ConvertFrom-VdToolsText ([string]$r[5]))
+        }
+    } catch {
+        Write-VdLog "SCCM: v_SCCM_Users failed, reading v_R_User instead: $($_.Exception.Message)" 'WARN'
+        try {
+            foreach ($r in (Invoke-VdSql $Cfg 'SELECT User_Name0, Full_User_Name0, department0, title0, physicalDeliveryOfficeNam, manager FROM v_R_User')) {
+                & $add $r[0] ([string]$r[1]).Trim() ([string]$r[2]).Trim() ([string]$r[3]).Trim() ([string]$r[4]).Trim() (ConvertFrom-VdManagerDn ([string]$r[5]))
+            }
+        } catch {
+            [void]$Warnings.Add("Could not read user department, office, title and manager: $($_.Exception.Message)")
+            Write-VdLog "SCCM: could not read user details: $($_.Exception.Message)" 'WARN'
+        }
+    }
+    $n = 0
+    foreach ($d in $Devices.Values) {
+        if (-not $d.ownerId) { continue }
+        $n++
+        $u = $users[$d.ownerId]
+        if (-not $u) { continue }
+        if ($u.name -and $d.owner -eq $d.ownerId) { $d.owner = $u.name }
+        if ($u.dept) { $d.dept = $u.dept }
+        $d.title = $u.title; $d.office = $u.office; $d.mgr = $u.mgr
+    }
+    Write-VdLog "SCCM: owner found for $n devices, $($users.Count) users with details"
 }
 
 function Get-VdSccmInventory($Cfg) {
@@ -98,7 +194,7 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
                 elseif ($x.f -eq 'ou') {
                     # Keep the deepest OU, without the domain part: CONTOSO.COM/WORKSTATIONS/FINANCE -> WORKSTATIONS/FINANCE
                     $ou = [string]$r[1]
-                    if (-not $d.dept -or $ou.Length -gt $d.ouFull.Length) { $d.ouFull = $ou; $i = $ou.IndexOf('/'); $d.dept = if ($i -ge 0) { $ou.Substring($i + 1) } else { $ou } }
+                    if (-not $d.dept -or $ou.Length -gt $d.ouFull.Length) { $d.ouFull = $ou; $i = $ou.IndexOf('/'); $d.dept = if ($i -ge 0) { $ou.Substring($i + 1) } else { $ou }; $d.ou = $d.dept }
                 }
                 elseif ($x.f -eq 'primary') { if ($Cfg.Sccm.UsePrimaryUser -and $r[1]) { $d.user = [string]$r[1] } }
                 else { $d[$x.f] = [string]$r[1] }
@@ -106,6 +202,7 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
         } catch { [void]$warnings.Add("Could not read $($x.name): $($_.Exception.Message)"); Write-VdLog "SCCM: could not read $($x.name): $($_.Exception.Message)" 'WARN' }
     }
     foreach ($d in $devices.Values) { if ($d.caption) { $d.osName = $d.caption } }
+    Add-VdSccmToolsDetails $Cfg $devices $warnings
 
     # Collection membership. Built-in collections (IDs starting SMS) are skipped.
     try {

@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.5.0
+- Reads the CM_SysSupport views, if you have them. Fill in **CM_SysSupport database** in Settings > SCCM (for example TOOLS).
+- Each SCCM device then shows its owner, department, office, job title and manager. Lenovo devices show the model name instead of the machine type code.
+- Department is now the owner's real department. The OU has its own column.
+- Intune devices show the owner's name and job title too, when user details are on.
+- New columns Owner, Job title, Office, Manager and OU. The Owner column is on by default when owners are known. CSV exports have them at the end.
+- Search devices by owner name or office.
+
 ## 1.4.0
 - Fix boxes show the SCCM deployment status of each update: where it is deployed, and how many devices failed, wait for a restart or are still installing.
 - Copy failed and Copy restart needed buttons copy those computer names, ready for a collection.

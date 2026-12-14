@@ -109,6 +109,18 @@ Assert-True  'same source never joins twice'       ($m.idMap['s4'].idx -ne $m.id
 Assert-True  'different platform does not join'    ($m.idMap['i2'].idx -ne $m.idMap['d3'].idx)
 Assert-Equal 'unique device count'                  8 $m.list.Count
 
+# ---------------------------------------------------------------- CM_SysSupport views
+Write-Host 'CM_SysSupport views'
+Assert-Equal 'pipe becomes a comma'      'Smith, John' (ConvertFrom-VdToolsText 'Smith| John')
+Assert-Equal 'Unknown becomes blank'     ''            (ConvertFrom-VdToolsText 'Unknown')
+Assert-Equal 'N/A becomes blank'         ''            (ConvertFrom-VdToolsText 'N/A')
+Assert-Equal 'manager name from DN'      'Chen, David' (ConvertFrom-VdManagerDn 'CN=Chen\, David,OU=Users,DC=contoso,DC=com')
+Assert-Equal 'manager DN without OU'     'Svc Owner'   (ConvertFrom-VdManagerDn 'CN=Svc Owner,CN=Users,DC=contoso,DC=com')
+Assert-Equal 'database name is bracketed' '[TOOLS]'    (Get-VdToolsDb @{ Sccm = @{ ToolsDatabase = ' TOOLS ' } })
+Assert-Equal 'blank database name is off' ''           "$(Get-VdToolsDb @{ Sccm = @{ ToolsDatabase = '' } })"
+$bad = try { Get-VdToolsDb @{ Sccm = @{ ToolsDatabase = 'x];DROP' } }; 'accepted' } catch { 'refused' }
+Assert-Equal 'unsafe database name is refused' 'refused' $bad
+
 # ---------------------------------------------------------------- JSON and secrets
 Write-Host 'JSON and secrets'
 $json = ConvertTo-VdJson @{ a = 1; b = @('x', 'y "quoted"'); c = $null; d = @{ e = $true } }

@@ -22,6 +22,7 @@
 | System | Access | Notes |
 |---|---|---|
 | SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 20 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
+| CM_SysSupport database (optional, often TOOLS) | `db_datareader`, or SELECT on `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` | Off unless the database name is set. SELECT only. The name must be letters, digits, - and _, and is quoted in the query. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
 | Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
@@ -66,7 +67,7 @@ The page is served by a small web server built into the script. It is protected 
 
 ## Data at rest
 
-- Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server.
+- Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server. With the CM_SysSupport views or Intune user details turned on, they also hold each owner's name, department, office, job title and manager.
 - On start, Bworld Secure locks its whole folder to SYSTEM, Administrators and the run account. This keeps other users from reading results or editing the scripts that the daily run executes.
 - Logs keep 30 runs and contain no secrets.
 - Accepted risks (`data\accepted.json`) record who accepted each one, the reason and the end date. Only administrators of this page can add or remove them, and each change is written to the log.

@@ -84,6 +84,12 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
     $sites = @('HQ-Dallas', 'HQ-Dallas', 'HQ-Dallas', 'Plant-Houston', 'Plant-Houston', 'Branch-Austin', 'Branch-Denver', 'Remote')
     $depts = @('Finance', 'Engineering', 'Engineering', 'Sales', 'Operations', 'Operations', 'HR', 'IT')
     $models = @('Latitude 7440', 'Latitude 5540', 'EliteBook 840 G9', 'ThinkPad T14 Gen 4', 'OptiPlex 7010', 'Precision 3660')
+    # Owner details are built from $i, not $rnd, so the rest of the demo stays the same.
+    $firsts = @('Ana', 'Ben', 'Chloe', 'Dev', 'Ella', 'Finn', 'Grace', 'Hugo', 'Iris', 'Jon', 'Kara', 'Liam')
+    $lasts = @('Garcia', 'Nguyen', 'Patel', 'Smith', 'Okafor', 'Brown', 'Khan', 'Lopez', 'Meyer', 'Rossi', 'Tanaka', 'Wilson')
+    $titles = @{ Finance = 'Accountant'; Engineering = 'Engineer'; Sales = 'Account Manager'; Operations = 'Plant Technician'; HR = 'HR Partner'; IT = 'Systems Analyst' }
+    $mgrs = @{ Finance = 'Rivera, Maria'; Engineering = 'Chen, David'; Sales = 'Walsh, Erin'; Operations = 'Haddad, Omar'; HR = 'Price, Nora'; IT = 'Fischer, Paul' }
+    $ownerOf = { param($i) "$($firsts[$i % 12]) $($lasts[[math]::Floor($i / 12) % 12])" }
 
     # CVE lists Defender reports for software our own matching does not cover.
     $officeCves = @()
@@ -174,7 +180,11 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
         [void]$sccmDev.Add(@{ id = $id; name = $name; osName = $mix.os; build = $build; platform = 'Windows'; isServer = $isServer
                 user = $(if ($isServer) { '' } else { 'CONTOSO\user{0:D4}' -f $i }); serial = ('DMO{0:D7}' -f ($i * 7919 % 10000000)); lastSeen = $seenIso
                 model = $(if ($isServer) { 'VMware Virtual Platform' } else { & $pick $models }); site = (& $pick $sites)
-                dept = $(if ($isServer) { & $pick @('Servers/Infrastructure', 'Servers/Applications') } else { "Workstations/$dept" }); coll = $coll })
+                dept = $(if ($isServer) { & $pick @('Servers/Infrastructure', 'Servers/Applications') } else { $dept }); coll = $coll })
+        if (-not $isServer) {
+            $dv = $sccmDev[$sccmDev.Count - 1]
+            $dv.ou = "Workstations/$dept"; $dv.owner = & $ownerOf $i; $dv.title = $titles[$dept]; $dv.mgr = $mgrs[$dept]; $dv.office = $dv.site
+        }
         $sw = New-Object System.Collections.ArrayList
         [void]$sw.Add(@{ vendor = 'microsoft'; name = $mix.df; version = $build; cves = (& $osCvesFor $mix.fk $build); fix = 'Install the latest cumulative update' })
         foreach ($a in $(if ($isServer) { $serverApps } else { $catalog })) {
@@ -201,6 +211,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
                 user = ('remote{0:D4}@contoso.example' -f $i); serial = ('CLD{0:D6}' -f ($i * 31)); lastSeen = $seenIso
                 compliance = $(if ($rnd.NextDouble() -lt 0.85) { 'compliant' } else { 'noncompliant' }); mgmt = 'mdm'; model = (& $pick @('Surface Laptop 6', 'Surface Pro 10', 'Latitude 7440'))
                 aadId = $aad; site = (& $pick $sites); dept = (& $pick $depts) })
+        $dv = $intuneDev[$intuneDev.Count - 1]; $dv.owner = & $ownerOf ($i + 3000); $dv.title = $titles[$dv.dept]
         $sw = New-Object System.Collections.ArrayList
         [void]$sw.Add(@{ vendor = 'microsoft'; name = $mix.df; version = $build; cves = (& $osCvesFor $mix.fk $build); fix = 'Install the latest cumulative update' })
         foreach ($a in $catalog) {
