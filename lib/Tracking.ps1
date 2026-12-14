@@ -97,7 +97,7 @@ function Get-VdDataChecks($Sources, $Res, $Cfg) {
         $win++
         if (([string]$d.build).Split('.').Count -lt 4) { $noUbr++ }
     }
-    if ($win -ge 20 -and $noUbr / $win -gt 0.3) { [void]$out.Add("$noUbr of $win Windows devices report no patch level (the last part of the build number), so their patch status is unknown. In SCCM, check that hardware inventory collects the UBR.") }
+    if ($win -ge 20 -and $noUbr / $win -gt 0.3) { [void]$out.Add("$noUbr of $win Windows devices report no patch level (the last part of the build number), so their patch status is unknown. SCCM reports it in the OS Build column (v_R_System.BuildExt), which heartbeat discovery fills in. Check that heartbeat discovery is on and that these devices ran it recently.") }
     $all = @($Res.devices).Count
     if ($all -ge 20 -and $staleN / $all -gt 0.5) { [void]$out.Add("$staleN of $all devices were not seen in $($Cfg.General.StaleDays) days. Old records may need cleanup, or the stale setting may be too short.") }
     $apps = 0; foreach ($g in $Res.groups) { if ($g.k -eq 'app') { $apps++ } }

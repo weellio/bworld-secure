@@ -2,6 +2,9 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.5.1
+- Fixed: SCCM devices showed no patch level. Bworld Secure now reads the full build with the patch level (UBR) from the OS Build column in SCCM.
+
 ## 1.5.0
 - Reads the CM_SysSupport views, if you have them. Fill in **CM_SysSupport database** in Settings > SCCM (for example TOOLS).
 - Each SCCM device then shows its owner, department, office, job title and manager. Lenovo devices show the model name instead of the machine type code.

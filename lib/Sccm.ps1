@@ -173,6 +173,8 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
 
     # Optional detail. Each query runs alone so one missing view does not stop the run.
     $extras = @(
+        # Build01 is 10.0.19045 with no patch level. BuildExt (heartbeat discovery) adds the UBR: 10.0.19045.6456.
+        @{ name = 'patch level (BuildExt)'; q = "SELECT ResourceID, BuildExt FROM v_R_System WHERE BuildExt LIKE '%.%.%.%'"; f = 'buildExt' },
         @{ name = 'serial numbers'; q = 'SELECT ResourceID, MAX(SerialNumber0) FROM v_GS_PC_BIOS GROUP BY ResourceID'; f = 'serial' },
         @{ name = 'last active time'; q = 'SELECT ResourceID, LastActiveTime FROM v_CH_ClientSummary'; f = 'lastSeen' },
         @{ name = 'OS caption'; q = 'SELECT ResourceID, MAX(Caption0), MAX(BuildNumber0) FROM v_GS_OPERATING_SYSTEM GROUP BY ResourceID'; f = 'caption' },
@@ -186,7 +188,8 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
             foreach ($r in (Invoke-VdSql $Cfg $x.q)) {
                 $d = $devices[[string]$r[0]]
                 if (-not $d) { continue }
-                if ($x.f -eq 'lastSeen') { $d.lastSeen = ConvertTo-VdIso $r[1] }
+                if ($x.f -eq 'buildExt') { $d.build = ([string]$r[1]).Trim() }
+                elseif ($x.f -eq 'lastSeen') { $d.lastSeen = ConvertTo-VdIso $r[1] }
                 elseif ($x.f -eq 'caption') {
                     $d.caption = [string]$r[1]
                     if (-not $d.build -and $r[2]) { $d.build = "10.0.$($r[2])" }
