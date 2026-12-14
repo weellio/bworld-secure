@@ -63,6 +63,37 @@ Every fix has a **Get the fix** link. It opens download links and install steps:
 
 Bworld Secure installs nothing. It only shows links and steps.
 
+## Check a computer
+
+Each CVE page has a **Download detection script** button. The script checks named computers for that one CVE. It only reads.
+
+1. Download the script, for example `Detect-CVE-2026-21001.ps1`.
+2. Unblock it: `Unblock-File .\Detect-CVE-2026-21001.ps1`
+3. Check one computer: `.\Detect-CVE-2026-21001.ps1 PC001`
+4. Check a list: `Get-Content computers.txt | .\Detect-CVE-2026-21001.ps1 | Export-Csv results.csv -NoTypeInformation`
+
+Run it from your own computer as an administrator of the computers you check. Add `-Credential (Get-Credential)` to use another account.
+
+The script connects with PowerShell remoting (WinRM). If WinRM is off, it uses WMI instead. It reads:
+
+| What | Used for |
+|---|---|
+| Windows build and patch level (UBR) | Windows CVEs. It compares the build with the first build that has the fix (Microsoft), or with NVD's affected builds for older CVEs. |
+| Installed programs | App CVEs. It compares the version with NVD's affected version ranges, and with the versions Defender flagged. |
+| Installed updates | Office, .NET, SQL and other Microsoft CVEs. It looks for the KBs that fix the CVE. |
+
+Each computer gets one line with a status:
+
+| Status | Meaning |
+|---|---|
+| Vulnerable | The computer has a vulnerable version. Details says which one and what to install. |
+| Not vulnerable | The affected software is there, and it has the fix. |
+| Not affected | None of the affected software is on the computer. |
+| Check | The script cannot decide, for example when NVD gives no version range. Details says why. |
+| No connection | WinRM and WMI both failed. Details has the errors. |
+
+The rules inside the script come from the data of the last run. Download it again after a new run to get new fixes.
+
 Every list has an **Export CSV** button and a **Columns** button. Use **Columns** to show or hide columns, including extra ones such as serial number, model, SCCM collections, CISA due date and Microsoft KBs. Your choice is saved in this browser. **Default** puts the columns back. The CSV export always has every column.
 
 ## Management report

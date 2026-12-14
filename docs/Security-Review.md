@@ -70,6 +70,15 @@ The page is served by a small web server built into the script. It is protected 
 - Logs keep 30 runs and contain no secrets.
 - Exports (CSV, HTML report, PDF) contain the same data and should be handled as internal data.
 
+## Detection scripts
+
+Each CVE page offers a PowerShell script that checks named computers for that CVE.
+
+- The script runs on the administrator's own computer, as that administrator. Bworld Secure itself connects to no endpoint.
+- It only reads: the Windows build, the installed programs list and the installed updates. It changes nothing on the target.
+- It connects with PowerShell remoting (WinRM), or WMI when WinRM is off. Both need administrator rights on the target, which the SCCM admin team already has.
+- The script is plain text. It can be read before it runs, and the rules sit in one block of data at the top.
+
 ## Remaining risks and options
 
 | Risk | Level | Option |

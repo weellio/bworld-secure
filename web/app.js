@@ -751,6 +751,43 @@
     }
     if (msgEl) msgEl.textContent = ok ? `Copied ${fmt(list.length)} computer ${list.length === 1 ? 'name' : 'names'}.` : 'Could not copy. Use Export CSV instead.';
   }
+  // "Detection script": a PowerShell file that checks named computers for one CVE. It only reads.
+  function detectRules(v) {
+    const osKb = (D.meta || {}).osKb || {};
+    const of = v.of && Object.keys(v.of).length ? v.of : null;
+    const ok = {};
+    if (of) for (const fk of Object.keys(of)) if (osKb[fk]) ok[fk] = osKb[fk];
+    const ar = (v.ar || []).filter((a) => a && (a.n || []).length).map((a) => ({ k: a.k, n: a.n, r: a.r || [] }));
+    const df = (v.df || []).filter((d) => d && d.p).map((d) => ({ p: d.p, v: d.v || [] }));
+    const on = v.on && Object.keys(v.on).length ? v.on : null;
+    if (on) for (const fk of Object.keys(on)) if (osKb[fk]) ok[fk] = osKb[fk];
+    const kb = of || on ? [] : (v.kb || []).map(String);
+    if (!of && !on && !ar.length && !df.length && !kb.length) return null;
+    return { of, on, ok, ar, df, kb, pr: v.prod || 'the affected product' };
+  }
+  const detectName = (v) => `Detect-${String(v.id).replace(/[^A-Za-z0-9-]/g, '_')}.ps1`;
+  function detectDownload(v, rules) {
+    const clean = (s) => String(s == null ? '' : s).replace(/<#|#>/g, '').replace(/\s+/g, ' ').trim();
+    const made = D.meta && D.meta.generated ? new Date(D.meta.generated).toLocaleString() : 'an unknown date';
+    const id = String(v.id).replace(/[^A-Za-z0-9-]/g, '_');
+    const text = window.BWS_DETECT.replace(/__RULES__/g, () => JSON.stringify(rules)).replace(/__CVE__/g, () => id)
+      .replace(/__TITLE__/g, () => clean(v.t) || id).replace(/__MADE__/g, () => made).replace(/\r?\n/g, '\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/plain' })); a.download = detectName(v);
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function detectHtml(v) {
+    const rules = window.BWS_DETECT ? detectRules(v) : null;
+    if (!rules) return '<h3 class="detect-h">Check a computer</h3><div class="muted">No detection script for this CVE. The script checks Windows computers, and this CVE has no Windows, app or update rule.</div>';
+    const f = detectName(v);
+    const what = [rules.of || rules.on ? 'the Windows patch level' : '', rules.ar.length ? 'installed app versions' : '', rules.df.length ? 'versions Defender flagged' : '', rules.kb.length ? 'installed updates' : ''].filter(Boolean);
+    return `<h3 class="detect-h">Check a computer</h3>
+      <div class="help">A PowerShell script that checks ${esc(what.join(', '))} on the computers you name. It only reads. It uses WinRM, or WMI if WinRM is off. Run it as an administrator of those computers.</div>
+      <div class="actions"><button class="ghost" id="cDetect" type="button">Download detection script</button></div>
+      <ol class="steps"><li>Unblock the download: ${cmd(`Unblock-File .\\${f}`)}</li><li>Check one computer: ${cmd(`.\\${f} PC001`)}</li><li>Check a list: ${cmd(`Get-Content computers.txt | .\\${f} | Format-Table`)}</li></ol>`;
+  }
+
   const copyBtn = (id) => `<button class="ghost" id="${id}" type="button" title="Copies the device names in this list, one per line. Filter by Source first to copy only SCCM devices.">Copy computer names</button><span class="muted copymsg" id="${id}Msg" aria-live="polite"></span>`;
 
   function renderCve(view, id) {
@@ -818,7 +855,7 @@
             ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
             <dt>More</dt><dd>${links.join(' · ')}</dd>
           </dl>
-          <div><h3>How to fix</h3>${fixHtml || '<div class="muted">No fix data</div>'}</div>
+          <div><h3>How to fix</h3>${fixHtml || '<div class="muted">No fix data</div>'}${detectHtml(v)}</div>
         </div>
       </div>
       <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} affected devices</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
@@ -837,6 +874,7 @@
     $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
+    if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn])));

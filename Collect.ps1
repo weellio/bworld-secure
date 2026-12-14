@@ -87,6 +87,31 @@ try {
     $dfMeta = @{}
     foreach ($s in $sources) { if ($s.cveMeta) { foreach ($k in $s.cveMeta.Keys) { $dfMeta[$k] = $s.cveMeta[$k] } } }
     $sevRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Low' = 1; 'Unknown' = 0 }
+
+    # Rules for the detection script on each CVE page: which app names, version ranges and
+    # Defender versions make a computer vulnerable. Windows builds come from the MSRC tables.
+    $appRule = @{}; $dfRule = @{}
+    foreach ($g in $res.groups) {
+        if ($g.k -eq 'app') {
+            $keys = @(([string]$g.cpe).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            foreach ($cve in @($g.c.Keys) + @($g.p.Keys)) {
+                if (-not $appRule.ContainsKey($cve)) { $appRule[$cve] = @{} }
+                foreach ($k in $keys) { if (-not $appRule[$cve].ContainsKey($k)) { $appRule[$cve][$k] = @{} }; $appRule[$cve][$k][[string]$g.l] = 1 }
+            }
+        } elseif ($g.k -eq 'dfd' -and [string]$g.prod -notmatch '^Windows') {
+            foreach ($cve in $g.c.Keys) {
+                if (-not $dfRule.ContainsKey($cve)) { $dfRule[$cve] = @{} }
+                if (-not $dfRule[$cve].ContainsKey($g.prod)) { $dfRule[$cve][$g.prod] = @{} }
+                if ($g.v) { $dfRule[$cve][$g.prod][[string]$g.v] = 1 }
+            }
+        }
+    }
+    $osKb = @{}; foreach ($fk in $msrc.OsKb.Keys) { $osKb[$fk] = [string]$msrc.OsKb[$fk].kb }
+    # NVD names Windows versions by CPE product (windows_10_22h2). Map each name to our version keys (client|10.0.19045).
+    $cpeFk = @{}
+    foreach ($fk in $msrc.OsCpe.Keys) { foreach ($cn in $msrc.OsCpe[$fk].Keys) { if (-not $cpeFk.ContainsKey($cn)) { $cpeFk[$cn] = @{} }; $cpeFk[$cn][$fk] = 1 } }
+    foreach ($fk in $script:VdWinBuilds.Keys) { $cn = $script:VdWinBuilds[$fk][1]; if (-not $cpeFk.ContainsKey($cn)) { $cpeFk[$cn] = @{} }; $cpeFk[$cn][$fk] = 1 }
+
     $vout = @{}
     foreach ($cve in $wanted.Keys) {
         $ms = $msrc.Vulns[$cve]; $nv = $nvd.Map[$cve]; $kv = $kev.Map[$cve]; $ep = $epss.Map[$cve]; $dm = $dfMeta[$cve]
@@ -109,6 +134,38 @@ try {
             pub = $(if ($ms -and $ms.published) { $ms.published } elseif ($nv) { [string]$nv['published'] } else { $null })
             kb = $kbList; desc = $(if ($kv -and $kv.desc) { $kv.desc } elseif ($nv) { [string]$nv['desc'] } else { '' }) }
         if ($ep) { $v.epss = $ep[0]; $v.pct = $ep[1] }
+        # Detection rules. of: first fixed UBR per Windows version. ar: app names and affected version ranges. df: Defender versions.
+        $of = @{}; foreach ($fk in $msrc.OsFix.Keys) { $u = $msrc.OsFix[$fk][$cve]; if ($null -ne $u) { $of[$fk] = [int]$u } }
+        if ($of.Count) { $v.of = $of }
+        # on: affected full-build ranges from NVD, per Windows version. Covers CVEs older than the MSRC months read.
+        if ($nv) {
+            $on = @{}
+            foreach ($e in $nv['cpes']) {
+                if ([string]$e['part'] -ne 'o' -or [string]$e['vendor'] -ne 'microsoft') { continue }
+                $fks = $cpeFk[[string]$e['product']]
+                if (-not $fks) { continue }
+                $r = @([string]$e['vsi'], [string]$e['vse'], [string]$e['vei'], [string]$e['vee'], '')
+                if (-not ($r[0] -or $r[1] -or $r[2] -or $r[3])) { continue }
+                foreach ($fk in $fks.Keys) { if (-not $on.ContainsKey($fk)) { $on[$fk] = New-Object System.Collections.ArrayList }; [void]$on[$fk].Add($r) }
+            }
+            if ($on.Count) { $v.on = $on }
+        }
+        if ($appRule.ContainsKey($cve)) {
+            $ar = New-Object System.Collections.ArrayList
+            foreach ($k in $appRule[$cve].Keys) {
+                $ranges = New-Object System.Collections.ArrayList
+                if ($nv) {
+                    foreach ($e in $nv['cpes']) {
+                        if ([string]$e['part'] -ne 'a' -or "$($e['vendor']):$($e['product'])" -ne $k) { continue }
+                        $r = @([string]$e['vsi'], [string]$e['vse'], [string]$e['vei'], [string]$e['vee'], [string]$e['ver'])
+                        if ($r[0] -or $r[1] -or $r[2] -or $r[3] -or ($r[4] -and $r[4] -ne '*' -and $r[4] -ne '-')) { [void]$ranges.Add($r) }
+                    }
+                }
+                [void]$ar.Add(@{ k = $k; n = @($appRule[$cve][$k].Keys); r = $ranges.ToArray() })
+            }
+            $v.ar = $ar.ToArray()
+        }
+        if ($dfRule.ContainsKey($cve)) { $v.df = @($dfRule[$cve].Keys | ForEach-Object { @{ p = $_; v = @($dfRule[$cve][$_].Keys) } }) }
         if ($kv) { $v.kev = @{ a = $kv.added; d = $kv.due; r = $kv.ransom; act = $kv.action } }
         $vout[$cve] = $v
     }
@@ -172,6 +229,7 @@ try {
         }
         sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()
         kbFiles = $kbFiles; kbFilesError = $kbFilesError
+        osLabels = $msrc.OsLabel; osKb = $osKb
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')
