@@ -2,6 +2,9 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.1
+- Settings: the cards now fall into the shortest column, so short cards leave no empty space under them. A card stays in its column when it grows, for example when a test result shows.
+
 ## 1.9.0
 - **Read-only copy for other people:** Settings > Read-only copy writes the page and the newest results to a shared folder after each run. Other people open `Bworld Secure.html` there. The copy has no Settings and no buttons that change anything. It is off until you switch it on.
 - **Updates install published releases:** Settings > Updates now installs the newest published release, not the newest code on the branch. Each release has passed the automatic checks. Choose **The newest code on the branch** to keep the old way.

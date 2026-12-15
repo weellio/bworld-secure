@@ -1751,6 +1751,39 @@ body.rpt-doc{margin:28px;background:#fff}
     return out;
   }
 
+  // Settings cards fall into the shortest column, like bricks. A card stays in its column when it grows later
+  // (a test result, the run log), so nothing jumps while you work.
+  const SET_MIN = 440, SET_GAP = 16;
+  function layoutSettings(force) {
+    const box = $('.settings'); if (!box) return;
+    if (!box._cards) box._cards = Array.from(box.children);
+    const n = Math.max(1, Math.min(4, Math.floor((box.clientWidth + SET_GAP) / (SET_MIN + SET_GAP))));
+    if (!force && n === box._n) return;
+    if (box._n && box.contains(document.activeElement) && document.activeElement !== document.body && n === box._n) return;
+    const y = window.scrollY;
+    box._n = n;
+    box.classList.add('cols');
+    const cols = [];
+    for (let i = 0; i < n; i++) { const c = document.createElement('div'); c.className = 'settings-col'; cols.push(c); }
+    box.replaceChildren(...cols);
+    for (const card of box._cards) {
+      let best = cols[0];
+      for (const c of cols) if (c.offsetHeight < best.offsetHeight) best = c;
+      best.appendChild(card);
+    }
+    window.scrollTo(0, y);
+  }
+  // Some cards load their content a moment after the page. Sort again while they settle, then leave the cards alone.
+  function settleSettings() {
+    layoutSettings(true);
+    const box = $('.settings'); if (!box || !window.ResizeObserver) return;
+    let timer = 0;
+    const ro = new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => { if ($('.settings') === box) layoutSettings(true); }, 60); });
+    box._cards.forEach((c) => ro.observe(c));
+    setTimeout(() => ro.disconnect(), 4000);
+  }
+  window.addEventListener('resize', () => layoutSettings(false));
+
   async function renderSettings(view) {
     if (!SERVER) {
       view.innerHTML = `<div class="card welcome"><h1>Settings need the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder. That opens the page with Settings, Run now and the Test buttons.</p></div>`;
@@ -1792,6 +1825,7 @@ body.rpt-doc{margin:28px;background:#fff}
         </div>
       </div>
       <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span><span class="spacer"></span><span class="muted">Bworld Secure ${esc(CFG.version || '')} · ${esc(CFG.path || '')}</span></div></div>`;
+    settleSettings();
     // Run log for support: the server cleans the log, this page only shows it.
     const logName = (n) => { const m = /^collect-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.log$/.exec(n); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : n; };
     let logFile = '';
