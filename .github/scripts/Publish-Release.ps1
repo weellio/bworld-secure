@@ -26,8 +26,10 @@ if (-not $text) { throw "CHANGELOG.md has no notes for version $ver." }
 $file = Join-Path $env:RUNNER_TEMP 'release-notes.md'
 [IO.File]::WriteAllText($file, $text + "`n", (New-Object Text.UTF8Encoding($false)))
 
-& gh release view $tag 2>$null | Out-Null
+# gh writes "release not found" to the error stream. Windows PowerShell 5.1 would stop on that, so cmd runs it.
+$ErrorActionPreference = 'Continue'
+cmd /c "gh release view $tag >nul 2>nul"
 if ($LASTEXITCODE -eq 0) { Write-Host "Release $tag is already published."; exit 0 }
-& gh release create $tag --title "Bworld Secure $ver" --notes-file $file --verify-tag
-if ($LASTEXITCODE -ne 0) { throw "gh could not make release $tag." }
+cmd /c "gh release create $tag --title `"Bworld Secure $ver`" --notes-file `"$file`" --verify-tag 2>&1"
+if ($LASTEXITCODE -ne 0) { Write-Host "gh could not make release $tag."; exit 1 }
 Write-Host "Published release $tag."
