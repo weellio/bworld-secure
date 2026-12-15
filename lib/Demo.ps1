@@ -256,7 +256,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
     $mk = {
         param($kind, $name, $devs, $apps, $kbs)
         $distinct = @{}
-        foreach ($r in $apps) { $key = "$($r[1])|$($r[2])"; if (-not $distinct.ContainsKey($key)) { $distinct[$key] = @{ n = $r[1]; v = $r[2]; p = $r[3] } } }
+        foreach ($r in $apps) { $key = "$($r[1])|$($r[2])"; if (-not $distinct.ContainsKey($key)) { $distinct[$key] = @{ n = $r[1]; v = $r[2]; p = $r[3]; c = 0 } }; $distinct[$key].c++ }
         return @{ kind = 'demo'; demoOf = $kind; name = $name; devices = $devs.ToArray(); distinctApps = @($distinct.Values); installs = $apps; kbs = $kbs; warnings = (New-Object System.Collections.ArrayList) }
     }
     $s1 = & $mk 'sccm' 'SCCM (demo)' $sccmDev $sccmApps $sccmKbs

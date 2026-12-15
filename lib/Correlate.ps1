@@ -213,6 +213,12 @@ function Get-VdAppProduct([string]$Name) {
     if (-not $s) { return $Name }
     return $s
 }
+# The most installed apps that match no NVD product name. Windows updates and language packs are left out.
+function Select-VdUnmatchedApps([hashtable]$Unmatched, [int]$Top) {
+    $rows = @($Unmatched.Values | Where-Object { $_.n -and $_.n -notmatch '\(KB\d{6,}\)|^(Security Update|Update|Hotfix|Service Pack) for |Language Pack|^Microsoft \.NET .*(Targeting|Language) Pack' })
+    return @($rows | Sort-Object @{ Expression = { $_.c }; Descending = $true }, @{ Expression = { $_.v }; Descending = $true }, @{ Expression = { $_.n } } | Select-Object -First $Top)
+}
+
 function Invoke-VdCorrelate {
     param($Sources, $Msrc, $Nvd, $Cfg)
     $groups = New-Object System.Collections.ArrayList
@@ -312,10 +318,12 @@ function Invoke-VdCorrelate {
         foreach ($a in $src.distinctApps) {
             $k = "$($a.n)|$($a.v)"
             if (-not $distinct.ContainsKey($k)) { $distinct[$k] = $a }
+            elseif ([int]$a.c -gt [int]$distinct[$k].c) { $distinct[$k].c = [int]$a.c }
         }
     }
     $nameHits = @{}
     $appGroups = @{}
+    $unmatched = @{}
     # Settings > General > App name mappings: "name contains => vendor:product", one per line.
     $maps = @()
     foreach ($line in ([string]$Cfg.General.AppMappings) -split '\r?\n') {
@@ -334,7 +342,13 @@ function Invoke-VdCorrelate {
             }
             $nameHits[$nk] = $prods
         }
-        if ($prods.Count -eq 0) { continue }
+        if ($prods.Count -eq 0) {
+            # No NVD product has this name. Kept for the "apps with no match" list on the Products tab.
+            $un = $unmatched[$nk]
+            if ($null -eq $un) { $un = @{ n = [string]$a.n; p = [string]$a.p; c = 0; v = 0 }; $unmatched[$nk] = $un }
+            $un.c += [int]$a.c; $un.v++
+            continue
+        }
         $c = @{}; $p = @{}; $fixes = @{}
         foreach ($pr in $prods) {
             foreach ($en in $pr.entries) {
@@ -399,7 +413,7 @@ function Invoke-VdCorrelate {
                     foreach ($cve in $Msrc.KbIndex[$kb].Keys) { if (-not $Msrc.OsCves.ContainsKey($cve)) { $c[$cve] = 1 } }
                     if ($c.Count -eq 0) { continue }
                     $first = @($c.Keys)[0]
-                    $prod = if ($Msrc.Vulns[$first]) { (@($Msrc.Vulns[$first].products.Keys) | Select-Object -First 1) } else { '' }
+                    $prod = if ($Msrc.Vulns[$first]) { (@($Msrc.Vulns[$first].products.Keys) | Sort-Object | Select-Object -First 1) } else { '' }
                     $g = & $newGroup $gk @{ k = 'kb'; l = "KB$kb"; v = $prod; prod = ((Get-VdMsrcLabel (([string]$prod) -replace '\s*\([^)]*\)\s*$', '')) -replace '\s+(installed\s+)?on\s+Windows.*$', ''); c = $c; p = @{}; kb = $kb; fix = "Deploy KB$kb (SCCM reports it as required)" }
                 }
                 $dev.groups[$g.id] = 1
@@ -430,5 +444,5 @@ function Invoke-VdCorrelate {
         }
     }
 
-    return @{ devices = $m.list; groups = $groups }
+    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count }
 }

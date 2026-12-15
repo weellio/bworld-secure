@@ -166,6 +166,31 @@ Assert-Equal 'log timing total' 52 $tm.total
 Assert-Equal 'log timing steps of 2 s or more' 2 $tm.rows.Count
 Assert-Equal 'log timing slowest step' 41 $tm.rows[1].seconds
 
+# ---- fast JSON writer and the saved Microsoft result
+$odd = @{ text = ('q<b>&''"\' + [char]0x2028 + [char]9 + 'end'); num = 1.5; big = [long]5000000000; no = $null; yes = $true; list = @(1, 'two', @{ k = 'v' }); empty = @(); obj = [pscustomobject]@{ x = 1; y = 'z' }; when = [datetime]'2026-01-02T03:04:05Z'; dec = [decimal]9.0 }
+$slowJson = ConvertTo-VdJson $odd
+if (Initialize-VdFastJson) {
+    Assert-Equal 'fast JSON writer gives the same text' $slowJson (ConvertTo-VdJson $odd)
+    $script:VdFastJson = $false
+} else { Write-Host '  skipped: this computer does not allow the fast JSON writer' }
+$plain = ConvertTo-VdPlain (ConvertFrom-VdJson '{"a":{"cvss":9.0,"n":3,"kbs":{"5001":1},"t":"x"},"l":[{"id":"d1"}]}')
+Assert-Equal 'saved result: hashtable'      'Hashtable' $plain.GetType().Name
+Assert-Equal 'saved result: nested table'   'Hashtable' $plain['a']['kbs'].GetType().Name
+Assert-Equal 'saved result: number type'    'Double' $plain['a']['cvss'].GetType().Name
+Assert-Equal 'saved result: list item'      'd1' $plain['l'][0]['id']
+Assert-True  'saved result: keys ignore case' ($plain.ContainsKey('A'))
+
+# ---- apps with no match
+$un = @{
+    'a' = @{ n = 'Acme PDF Studio'; p = 'Acme'; c = 40; v = 2 }
+    'b' = @{ n = 'Security Update for Microsoft Office (KB5002222)'; p = 'Microsoft'; c = 900; v = 1 }
+    'c' = @{ n = 'Contoso Notes'; p = 'Contoso'; c = 75; v = 1 }
+    'd' = @{ n = 'Fabrikam Language Pack - de'; p = 'Fabrikam'; c = 500; v = 1 }
+}
+$top = @(Select-VdUnmatchedApps $un 10)
+Assert-Equal 'apps with no match: updates and language packs left out' 2 $top.Count
+Assert-Equal 'apps with no match: most installed first' 'Contoso Notes' $top[0].n
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

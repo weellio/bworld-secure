@@ -74,16 +74,17 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
 - **Defender:** Defender findings are added as their own source. Each CVE shows who found it: Bworld Secure, Defender, or both.
 - **One device, many sources:** the same machine in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.
-- **App name fixes:** when an app is not matched because its installed name differs from the NVD product name, add a line in **Settings > General > App name fixes**: `Acme PDF Studio => acme:pdf_studio`. The left part is any part of the installed name. The right part is the NVD vendor and product.
+- **App name fixes:** when an app is not matched because its installed name differs from the NVD product name, add a line in **Settings > General > App name fixes**: `Acme PDF Studio => acme:pdf_studio`. The left part is any part of the installed name. The right part is the NVD vendor and product. The **Apps with no match** list on the Products tab shows which names to look at.
 
 ## Pages
 
 | Page | What it shows |
 |---|---|
-| Vulnerabilities | Headline counts, Windows patch status, and every CVE on your devices. Filter by product, severity, known exploited and who found it. Click a device count for the CVE page. |
+| Vulnerabilities | Headline counts, Windows patch status, what changed, workstations against servers, and every CVE on your devices. Filter by product, severity, known exploited and who found it. Click a device count for the CVE page. |
 | CVE page | Details, how to fix it, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
 | Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
-| Products | Every product with vulnerabilities and the devices affected. |
+| Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
+| Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the daily run. |
@@ -122,6 +123,27 @@ What you get:
 - The department replaces the OU in the Department column and the report. The OU stays in its own column.
 - If `v_SCCM_Users` fails, Bworld Secure reads the same fields from `v_R_User` in the site database. This view fails as a whole when one user's manager is not in an OU.
 - The run account needs read access to the TOOLS database. db_datareader is enough.
+
+## What changed
+
+The first page has a **What changed** box. Pick **Since yesterday**, **Last 7 days** or **Last 30 days**.
+
+| Tile | Meaning |
+|---|---|
+| New vulnerabilities | CVEs first found on a device in that time. Click to list them. |
+| Fixed on every device | CVEs that were on a device and are now on none. |
+| Newly past due | CVEs whose due date passed in that time. Click to list them. |
+
+Counting starts with the second run. The first run has nothing to compare with.
+
+## Groups
+
+The **Groups** tab answers "who has the most to fix". Pick what to group by: workstations and servers, department, manager, office, site, OU or operating system.
+
+- Each row shows the devices, how many have a known exploited CVE, and the Windows patch level of the group.
+- Click a row to list its devices on the Devices tab.
+- **Copy names** copies the computer names of one group, one per line.
+- Department, manager and office need owner details. See the next section.
 
 ## Deployment status
 

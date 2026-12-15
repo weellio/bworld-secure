@@ -40,6 +40,11 @@ A source that fails does not stop the run. The run goes on with the other source
 
 A feed that fails uses its last good copy from `data\cache`.
 
+Two things keep a run short:
+
+- The Microsoft update data is read again only when Microsoft changed it. Otherwise the result of the last run is used (`data\cache\msrc-parsed.json`).
+- The results file is written by a small compiled helper. PowerShell compiles it in memory at the start of a run. If the server does not allow that, a slower writer is used and the run log says so.
+
 ## How a device is matched
 
 | Kind | Rule |

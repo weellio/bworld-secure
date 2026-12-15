@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.7.0
+- Faster runs. Writing the results took about 40 seconds for 5,000 devices and now takes about 5. Reading the Microsoft update data is skipped when Microsoft has not changed it since the last run.
+- New **Groups** tab: devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row to list its devices. **Copy names** copies the computer names of one group.
+- New **Workstations and servers** box on the first page and in the report. Click a row to show only those devices.
+- New **What changed** box on the first page: new vulnerabilities, vulnerabilities fixed on every device, and items newly past due, for the last day, 7 days or 30 days.
+- New **Apps with no match** list on the Products tab: the most installed apps that match no product in the vulnerability data. Use it to find app name fixes to add.
+- Devices have a new optional **Type** column.
+
 ## 1.6.0
 - New: **Run log for support** in Settings. It shows a run log with server names, database names, accounts, IDs and addresses replaced by labels, and the time each step took. Copy or download it to ask for help. Nothing is sent.
 

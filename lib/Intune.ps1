@@ -124,7 +124,7 @@ function Get-VdIntuneInventory($Cfg) {
         if ($src.csv) {
             $seen = @{}
             $list = New-Object System.Collections.ArrayList
-            Read-VdAppCsv $src.csv { param($dev, $n, $v, $p) $k = "$n|$v"; if (-not $seen.ContainsKey($k)) { $seen[$k] = 1; [void]$list.Add(@{ n = $n; v = $v; p = $p }) } }
+            Read-VdAppCsv $src.csv { param($dev, $n, $v, $p) $k = "$n|$v"; $e = $seen[$k]; if ($null -eq $e) { $e = @{ n = $n; v = $v; p = $p; c = 0 }; $seen[$k] = $e; [void]$list.Add($e) }; $e.c++ }
             $src.distinctApps = $list
             Write-VdLog "Intune: $($list.Count) distinct name and version pairs"
         }

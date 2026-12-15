@@ -54,7 +54,8 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 
 | What you see | What to do |
 |---|---|
-| An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
+| An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Find it under **Apps with no match** on the Products tab. Then add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
+| The run log says "slow writer" | The server does not allow PowerShell to compile the fast writer. The run still works. It takes longer. |
 | Too few app matches | Tick **Include possible matches** at the top of the page. These are products for which NVD gives no version range. |
 | Too many old devices | Devices not seen for 30 days are hidden by default. Change the number in **Settings > General**. |
 | The same computer shows twice | The sources report different names and serial numbers for it. Check the device in each source. |

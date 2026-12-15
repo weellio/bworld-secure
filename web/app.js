@@ -58,10 +58,10 @@
 
   const state = {
     f: { src: 'all', plat: 'all', stale: false, possible: false, accepted: false },
-    v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false },
-    dq: '',
-    sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1] },
-    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200 },
+    v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false, since: '' },
+    dq: '', dgrp: null, gk: 'type', gq: '', chg: 7,
+    sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1] },
+    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200 },
     cveFilters: {},
     coverageList: 'notDefender',
   };
@@ -183,6 +183,7 @@
     if (f.kev && !v.kev) return false;
     if (f.exploited && !v.x) return false;
     if (f.due && !v.od) return false;
+    if (f.since && !(v.fs && v.fs >= f.since && v.fs > ((D.meta.age || {}).start || ''))) return false;
     if (f.found === 'vd' && !AGG.vd[v.i]) return false;
     if (f.found === 'df' && !AGG.df[v.i]) return false;
     if (f.found === 'both' && !AGG.both[v.i]) return false;
@@ -332,6 +333,7 @@
       n: { h: 'Device', td: t('nowrap', (d) => `<b>${esc(d.n)}</b>`) },
       src: { h: 'Source', td: t('nowrap', (d) => esc(srcLabel(d))) },
       pl: { h: 'Platform', td: t('', (d) => esc(d.pl)) },
+      type: { h: 'Type', td: t('nowrap', (d) => esc(typeOf(d))) },
       os: { h: 'OS', td: t('', (d) => esc(d.osLabel)) },
       b: { h: 'Build or version', td: t('mono nowrap', (d) => esc(d.b)) },
       patch: { h: 'Patch status', td: t('', (d) => statusHtml(d.status)) },
@@ -357,7 +359,7 @@
   }
   function devGets(dv) {
     return {
-      n: (r) => dv(r).nl, src: (r) => srcLabel(dv(r)), pl: (r) => dv(r).pl, os: (r) => dv(r).osLabel, b: (r) => dv(r).b,
+      n: (r) => dv(r).nl, src: (r) => srcLabel(dv(r)), pl: (r) => dv(r).pl, type: (r) => typeOf(dv(r)), os: (r) => dv(r).osLabel, b: (r) => dv(r).b,
       patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
       seen: (r) => (dv(r).age == null ? 1e9 : dv(r).age), u: (r) => dv(r).u, site: (r) => dv(r).site, dept: (r) => dv(r).dept,
       own: (r) => dv(r).own, ttl: (r) => dv(r).ttl, ofc: (r) => dv(r).ofc, mgr: (r) => dv(r).mgr, ou: (r) => dv(r).ou,
@@ -460,7 +462,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']];
+  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']];
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -615,8 +617,8 @@
       { k: 'due', h: 'Due', title: 'Open since plus your fix-time target for its severity, or the CISA due date if that is sooner', td: (v) => `<td class="nowrap${v.od ? ' late' : ''}">${esc(v.due || '')}${v.od ? ' · past due' : ''}</td>` },
     ];
     const sevBox = SEV_ORDER.map((s) => `<label><input type="checkbox" data-sev="${s}" ${f.sev.has(s) ? 'checked' : ''}> ${s}</label>`).join('');
-    view.innerHTML = summaryHtml() + `
-      <div class="card">
+    view.innerHTML = summaryHtml() + `<div class="two-col">${changesHtml()}${typeStripHtml()}</div>` + `
+      <div class="card" id="vulnList">
         <div class="card-head"><h2>Vulnerabilities on your devices</h2><span class="sub">${fmt(rows.length)} shown. Click a device count for the affected devices.</span><span class="spacer"></span>
           ${colsBtn('vulns')} <button class="ghost" id="vExport" type="button">Export CSV</button></div>
         <div class="filters inner">
@@ -627,6 +629,7 @@
           <label><input type="checkbox" id="vKev" ${f.kev ? 'checked' : ''}> Known exploited only</label>
           <label><input type="checkbox" id="vX" ${f.exploited ? 'checked' : ''}> Any exploitation</label>
           <label><input type="checkbox" id="vDue" ${f.due ? 'checked' : ''}> Past due only</label>
+          ${f.since ? `<label><input type="checkbox" id="vSince" checked> New since ${esc(f.since)}</label>` : ''}
           <label>Found by <select id="vFound">${[['all', 'Anyone'], ['vd', 'Bworld Secure only'], ['df', 'Defender only'], ['both', 'Both']].map(([k, l]) => `<option value="${k}" ${f.found === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         ${tableHtml('vulns', cols, shown, (v) => `data-cve="${esc(v.id)}"`, 'No vulnerabilities match these filters.')}
@@ -643,6 +646,16 @@
     $('#vKev', view).addEventListener('change', (e) => { f.kev = e.target.checked; rr(); });
     $('#vX', view).addEventListener('change', (e) => { f.exploited = e.target.checked; rr(); });
     $('#vDue', view).addEventListener('change', (e) => { f.due = e.target.checked; rr(); });
+    if ($('#vSince', view)) $('#vSince', view).addEventListener('change', () => { f.since = ''; rr(); });
+    $('#chgDays', view).addEventListener('change', (e) => { state.chg = +e.target.value; if (f.since) f.since = isoDaysAgo(state.chg); rr(); });
+    $$('[data-chg]', view).forEach((t) => {
+      const go = () => { if (t.dataset.chg === 'new') { f.since = isoDaysAgo(state.chg); f.due = false; } else { f.due = true; f.since = ''; } rr(); $('#vulnList', view).scrollIntoView(); };
+      t.addEventListener('click', go); t.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    });
+    $$('#typeCard tr[data-plat]', view).forEach((tr) => {
+      const go = () => { state.f.plat = tr.dataset.plat; AGG = null; DSTATS = null; render(); };
+      tr.addEventListener('click', go); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+    });
     $('#vFound', view).addEventListener('change', (e) => { f.found = e.target.value; rr(); });
     $$('[data-action]', view).forEach((t) => {
       const go = () => { const a = t.dataset.action; if (a === 'kev') { f.kev = true; } else if (a === 'due') { f.due = true; } else { f.sev = new Set(['Critical']); } rr(); $('.card-head h2', view).scrollIntoView(); };
@@ -1013,7 +1026,8 @@
     if (!AGG) aggregate();
     if (!DSTATS) deviceStats();
     const q = state.dq.toLowerCase();
-    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q) || d.ofc.toLowerCase().includes(q)));
+    const grp = state.dgrp;
+    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!grp || groupVal(d, grp.k) === grp.v) && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q) || d.ofc.toLowerCase().includes(q)));
     const S = DSTATS;
     const get = Object.assign(devGets((d) => d), {
       cves: (d) => S[d.i].n, kev: (d) => S[d.i].kev * 1e6 + S[d.i].risk, crit: (d) => S[d.i].crit, risk: (d) => S[d.i].risk });
@@ -1027,10 +1041,12 @@
     ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
       <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      ${grp ? `<div class="chipbar"><span class="chip">${esc(groupKeyLabel(grp.k))}: <b>${esc(groupName(grp.v))}</b></span> <button class="ghost small" id="dGrpClear" type="button">Show all devices</button></div>` : ''}
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
     const rr = () => renderDevices(view);
     wireSort(view, 'devices', rr); wireMore(view, rr);
     rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
+    if (grp) $('#dGrpClear', view).addEventListener('click', () => { state.dgrp = null; rr(); });
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
@@ -1132,11 +1148,122 @@
     const shown = rows.slice(0, state.limit.products);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Products with vulnerabilities</h2><span class="sub">Click a product to list its vulnerabilities.</span><span class="spacer"></span>${colsBtn('products')} <button class="ghost" id="pExport" type="button">Export CSV</button></div>
       ${tableHtml('products', cols, shown, (r) => `data-prod="${esc(r.name)}"`, 'No products match.')}
-      ${moreHtml('products', shown.length, rows.length)}</div>`;
+      ${moreHtml('products', shown.length, rows.length)}</div>${unmatchedHtml()}`;
+    if ($('#unmExport', view)) $('#unmExport', view).addEventListener('click', () => csvDownload(`apps-with-no-match-${today}.csv`, ['Installed name', 'Publisher', 'Installs', 'Versions'], (D.meta.unmatched || []).map((a) => [a.n, a.p, a.c, a.v])));
     const rr = () => renderProducts(view);
     wireSort(view, 'products', rr); wireMore(view, rr);
     rowActivate(view, 'tr[data-prod]', (tr) => { state.v.prod = tr.dataset.prod; AGG = null; DSTATS = null; location.hash = '#/vulns'; });
     $('#pExport', view).addEventListener('click', () => csvDownload(`products-${today}.csv`, ['Product', 'Devices affected', 'CVEs', 'Known exploited', 'Critical', 'Found by'], rows.map((r) => [r.name, r.devices, r.cves, r.kev, r.crit, r.by])));
+  }
+
+  // ------------------------------------------------------------------ groups: workstations and servers, departments, managers
+  const GROUP_KEYS = [['type', 'Workstations and servers'], ['dept', 'Department'], ['mgr', 'Manager'], ['ofc', 'Office'], ['site', 'Site'], ['ou', 'OU'], ['os', 'Operating system']];
+  const typeOf = (d) => (d.pl === 'Windows' ? (d.srv ? 'Windows servers' : 'Windows workstations') : (d.pl || 'Other'));
+  const groupVal = (d, k) => (k === 'type' ? typeOf(d) : k === 'os' ? d.osLabel : (d[k] || ''));
+  const groupName = (v) => v || '(not set)';
+  const groupKeyLabel = (k) => (GROUP_KEYS.find((g) => g[0] === k) || ['', k])[1];
+  function groupKeysInUse() { return GROUP_KEYS.filter(([k]) => k === 'type' || k === 'os' || M.devices.some((d) => d[k])); }
+  // One row per group value, for the devices in view.
+  function groupStats(k) {
+    if (!AGG) aggregate();
+    const ds = DSTATS || deviceStats();
+    const G = new Map();
+    for (const d of M.devices) {
+      if (!AGG.mask[d.i]) continue;
+      const v = groupVal(d, k);
+      let e = G.get(v);
+      if (!e) { e = { v, name: groupName(v), n: 0, kev: 0, any: 0, crit: 0, win: 0, cur: 0 }; G.set(v, e); }
+      const s = ds[d.i];
+      e.n++; if (s.kev) e.kev++; if (s.n) e.any++; if (s.crit) e.crit++;
+      if (d.pl === 'Windows') { e.win++; if (d.status === 'current') e.cur++; }
+    }
+    return Array.from(G.values());
+  }
+  function renderGroups(view) {
+    if (!AGG) aggregate();
+    if (!DSTATS) deviceStats();
+    const keys = groupKeysInUse();
+    if (!keys.some((g) => g[0] === state.gk)) state.gk = 'type';
+    const k = state.gk;
+    const q = state.gq.toLowerCase();
+    const rows = groupStats(k).filter((r) => !q || r.name.toLowerCase().includes(q));
+    const get = { name: (r) => r.name.toLowerCase(), n: (r) => r.n, kev: (r) => r.kev, kevp: (r) => (r.n ? r.kev / r.n : 0), any: (r) => r.any, crit: (r) => r.crit, cur: (r) => (r.win ? r.cur / r.win : -1) };
+    const [sk, sd] = state.sort.groups; sortRows(rows, sk, sd, get);
+    const shown = rows.slice(0, state.limit.groups);
+    const cols = [
+      { k: 'name', h: groupKeyLabel(k), td: (r) => `<td><b>${esc(r.name)}</b></td>` },
+      { k: 'n', h: 'Devices', num: true, td: (r) => `<td class="num">${fmt(r.n)}</td>` },
+      { k: 'kev', h: 'With a known exploited CVE', num: true, td: (r) => `<td class="num">${r.kev ? `<b>${fmt(r.kev)}</b>` : '0'}</td>` },
+      { k: 'kevp', h: 'Share', num: true, title: 'Devices with a known exploited CVE, as a share of the group', td: (r) => `<td class="num">${pct(r.kev, r.n)}%</td>` },
+      { k: 'any', h: 'With any CVE', num: true, td: (r) => `<td class="num">${fmt(r.any)}</td>` },
+      { k: 'crit', h: 'With a critical CVE', num: true, td: (r) => `<td class="num">${fmt(r.crit)}</td>` },
+      { k: 'cur', h: 'Windows up to date', num: true, td: (r) => `<td class="num">${r.win ? `${pct(r.cur, r.win)}% <span class="muted">(${fmt(r.cur)} of ${fmt(r.win)})</span>` : '-'}</td>` },
+      { k: 'act', h: '', td: (r) => `<td class="nowrap"><button class="ghost small" type="button" data-gcopy="${esc(r.v)}" title="Copies the computer names in this group, one per line">Copy names</button></td>` },
+    ];
+    view.innerHTML = `<div class="card"><div class="card-head"><h2>Groups</h2><span class="sub">${fmt(rows.length)} ${rows.length === 1 ? 'group' : 'groups'}. Click a row to list its devices.</span><span class="spacer"></span>
+      <label class="muted">Group by <select id="gKey">${keys.map(([kk, l]) => `<option value="${kk}" ${kk === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="muted">Search <input type="search" id="gQ" value="${esc(state.gq)}" placeholder="${esc(groupKeyLabel(k))}"></label>
+      <span id="gMsg" class="muted" role="status"></span> <button class="ghost" id="gExport" type="button">Export CSV</button></div>
+      ${tableHtml('groups', cols, shown, (r) => `data-grp="${esc(r.v)}"`, 'No groups match.')}${moreHtml('groups', shown.length, rows.length)}</div>`;
+    const rr = () => renderGroups(view);
+    wireSort(view, 'groups', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-grp]', (tr) => { state.dgrp = { k, v: tr.dataset.grp }; location.hash = '#/devices'; });
+    $$('[data-gcopy]', view).forEach((b) => b.addEventListener('click', () => copyNames(M.devices.filter((d) => AGG.mask[d.i] && groupVal(d, k) === b.dataset.gcopy).map((d) => d.n), $('#gMsg', view))));
+    $('#gKey', view).addEventListener('change', (e) => { state.gk = e.target.value; state.gq = ''; rr(); });
+    let qt; $('#gQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.gq = e.target.value.trim(); keepFocus('#gQ', rr); }, 250); });
+    $('#gExport', view).addEventListener('click', () => csvDownload(`groups-${k}-${today}.csv`,
+      [groupKeyLabel(k), 'Devices', 'With a known exploited CVE', 'Share %', 'With any CVE', 'With a critical CVE', 'Windows devices', 'Windows up to date', 'Windows up to date %'],
+      rows.map((r) => [r.name, r.n, r.kev, pct(r.kev, r.n), r.any, r.crit, r.win, r.cur, r.win ? pct(r.cur, r.win) : ''])));
+  }
+
+  // ------------------------------------------------------------------ first page: device types and what changed
+  function typeStripHtml() {
+    const rows = groupStats('type').sort((a, b) => b.n - a.n);
+    if (rows.length < 2) return '';
+    const plat = { 'Windows workstations': 'wc', 'Windows servers': 'ws', macOS: 'mac', iOS: 'ios', iPadOS: 'ios', Android: 'android' };
+    return `<div class="card" id="typeCard"><div class="card-head"><h2>Workstations and servers</h2><span class="sub">Click a row to show only those devices.</span></div>
+      <table class="data"><thead><tr><th>Type</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th class="num">With any CVE</th><th class="num">Windows up to date</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr class="rowlink" tabindex="0" data-plat="${plat[r.v] || 'other'}"><td><b>${esc(r.name)}</b></td><td class="num">${fmt(r.n)}</td><td class="num">${fmt(r.kev)} <span class="muted">(${pct(r.kev, r.n)}%)</span></td><td class="num">${fmt(r.any)}</td><td class="num">${r.win ? `${pct(r.cur, r.win)}%` : '-'}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }
+  const isoDaysAgo = (n) => new Date(Date.now() - n * day).toISOString().slice(0, 10);
+  function changesModel() {
+    const age = D.meta.age || {};
+    const from = isoDaysAgo(state.chg);
+    // The first run has no earlier run to compare with, so nothing from that day counts as new.
+    const fresh = M.vulns.filter((v) => AGG.count[v.i] && v.fs && v.fs >= from && v.fs > (age.start || '')).sort((a, b) => (b.kev ? 1 : 0) - (a.kev ? 1 : 0) || AGG.count[b.i] * b.w - AGG.count[a.i] * a.w);
+    const late = M.vulns.filter((v) => AGG.count[v.i] && v.od && v.due >= from);
+    const fixed = (age.fixed || []).filter((f) => f[2] >= from).sort((a, b) => (a[2] < b[2] ? 1 : -1));
+    return { from, fresh, late, fixed, start: age.start || '' };
+  }
+  function changesHtml() {
+    const C = changesModel();
+    const kev = C.fresh.filter((v) => v.kev).length;
+    const opts = [[1, 'Since yesterday'], [7, 'Last 7 days'], [30, 'Last 30 days']].map(([n, l]) => `<option value="${n}" ${state.chg === n ? 'selected' : ''}>${l}</option>`).join('');
+    const item = (v) => `<li><a class="mono" href="#/cve/${encodeURIComponent(v.id)}">${esc(v.id)}</a> ${v.kev ? '<span class="kevtag">Known exploited</span> ' : ''}${esc(v.t || v.prod || '')} <span class="muted">${fmt(AGG.count[v.i])} ${AGG.count[v.i] === 1 ? 'device' : 'devices'}</span></li>`;
+    const note = C.start && C.start >= C.from ? `<div class="help">Tracking started on ${esc(C.start)}. Changes are counted from the run after that.</div>` : '';
+    return `<div class="card" id="chgCard"><div class="card-head"><h2>What changed</h2><span class="spacer"></span><label class="muted">Show <select id="chgDays">${opts}</select></label></div>
+      <div class="tiles">
+        <div class="tile${C.fresh.length ? ' link' : ''}" ${C.fresh.length ? 'data-chg="new" tabindex="0" role="button"' : ''}><div class="label">New vulnerabilities</div><div class="value">${fmt(C.fresh.length)}</div><div class="delta ${kev ? 'bad' : ''}">${kev ? `${fmt(kev)} known exploited` : C.fresh.length ? 'Click to list them' : 'None'}</div></div>
+        <div class="tile"><div class="label">Fixed on every device</div><div class="value">${fmt(C.fixed.length)}</div><div class="delta ${C.fixed.length ? 'good' : ''}">${C.fixed.length ? 'No longer on any device' : 'None'}</div></div>
+        <div class="tile${C.late.length ? ' link' : ''}" ${C.late.length ? 'data-chg="late" tabindex="0" role="button"' : ''}><div class="label">Newly past due</div><div class="value">${fmt(C.late.length)}</div><div class="delta ${C.late.length ? 'bad' : 'good'}">${C.late.length ? 'Click to list them' : 'None'}</div></div>
+      </div>
+      ${C.fresh.length ? `<div class="section"><h3>New</h3><ul class="chglist">${C.fresh.slice(0, 6).map(item).join('')}</ul>${C.fresh.length > 6 ? `<div class="muted">And ${fmt(C.fresh.length - 6)} more. Click the tile to list them all.</div>` : ''}</div>` : ''}
+      ${C.fixed.length ? `<div class="section"><h3>Fixed</h3><div class="chgfixed">${C.fixed.slice(0, 30).map((f) => `<a class="mono" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(f[0])}" target="_blank" rel="noopener" title="Found ${esc(f[1])}, fixed ${esc(f[2])}">${esc(f[0])}</a>`).join(' ')}${C.fixed.length > 30 ? ` <span class="muted">and ${fmt(C.fixed.length - 30)} more</span>` : ''}</div></div>` : ''}
+      ${note}</div>`;
+  }
+
+  // Apps installed on many devices whose name matches no NVD product. A hint for Settings > General > App name fixes.
+  function unmatchedHtml() {
+    const u = D.meta.unmatched || [];
+    if (!u.length) return '';
+    const counted = u.some((a) => a.c);
+    return `<details class="card" id="unmCard"><summary><b>Apps with no match (${fmt(u.length)})</b> <span class="muted">Most are fine: they have no known vulnerability in the feeds. Look for an app you know is vulnerable.</span></summary>
+      <div class="help">These installed apps match no product name in the vulnerability data. If one should match, add a line in Settings &gt; General &gt; App name fixes, for example <span class="mono">Acme PDF Studio =&gt; acme:pdf_studio</span>. This list shows the ${fmt(u.length)} most installed.</div>
+      <div class="actions"><button class="ghost" id="unmExport" type="button">Export CSV</button></div>
+      <table class="data"><thead><tr><th>Installed name</th><th>Publisher</th>${counted ? '<th class="num">Installs</th>' : ''}<th class="num">Versions</th></tr></thead><tbody>
+      ${u.map((a) => `<tr><td>${esc(a.n)}</td><td>${esc(a.p)}</td>${counted ? `<td class="num">${fmt(a.c)}</td>` : ''}<td class="num">${fmt(a.v)}</td></tr>`).join('')}
+      </tbody></table></details>`;
   }
 
   // ------------------------------------------------------------------ view: coverage
@@ -1302,7 +1429,8 @@ body.rpt-doc{margin:28px;background:#fff}
     ];
     const hist = HIST.filter((h) => !!h.demo === !!D.meta.demo && h.devices);
     const age = D.meta.age || {};
-    return { N, withKev, withAny, windows, st, src, current, unsupported, notDef, defOnly, stale, cves, kevCves, critCves, overdue, pastDue,
+    const types = groupStats('type').sort((a, b) => b.n - a.n);
+    return { types, N, withKev, withAny, windows, st, src, current, unsupported, notDef, defOnly, stale, cves, kevCves, critCves, overdue, pastDue,
       mttr: age.mttr, closed90: age.closed90 || 0, acc: accActive(),
       actions, top, cleared, kevProducts, targets, kevAllowed, needCurrent, tp, tk, days, gen, due: new Date(gen.getTime() + days * day), hist, cfg };
   }
@@ -1376,6 +1504,7 @@ body.rpt-doc{margin:28px;background:#fff}
     <h3>Windows patch status (${fmt(R.windows)} devices)</h3>
     <div class="rpt-seg">${statusParts.filter((p) => p.n).map((p) => `<div style="width:${(p.n / Math.max(1, R.windows)) * 100}%;background:${p.col}"></div>`).join('')}</div>
     <div class="rpt-legend">${statusParts.map((p) => `<span><i style="background:${p.col}"></i>${esc(p.l)} <b>${fmt(p.n)}</b> (${pct(p.n, R.windows)}%)</span>`).join('')}</div>
+    ${R.types.length > 1 ? `<h3>Workstations and servers</h3><table><thead><tr><th>Type</th><th class="n">Devices</th><th class="n">With a known exploited CVE</th><th class="n">Windows up to date</th></tr></thead><tbody>${R.types.map((r) => `<tr><td>${esc(r.name)}</td><td class="n">${fmt(r.n)}</td><td class="n">${fmt(r.kev)} (${pct(r.kev, r.n)}%)</td><td class="n">${r.win ? `${pct(r.cur, r.win)}%` : '-'}</td></tr>`).join('')}</tbody></table>` : ''}
     ${R.kevProducts.length ? `<h3>Products behind the known exploited exposure (devices)</h3>${rptBars(R.kevProducts.map(([l, n]) => [l, n, RX.s1, `${pct(n, R.N)}%`]))}` : ''}
     ${R.hist.length > 1 ? `<h3>Trend</h3>${rptTrend(R.hist)}` : ''}
     <div class="rpt-grid2">
@@ -1453,7 +1582,8 @@ body.rpt-doc{margin:28px;background:#fff}
         ['Summary', 'Windows devices up to date', R.current, '', ''], ['Summary', 'Distinct CVEs on devices', R.cves, '', ''],
         ['Summary', 'Known exploited CVEs on devices', R.kevCves, '', ''], ['Summary', 'Critical CVEs on devices', R.critCves, '', ''],
         ['Summary', `Devices cleared by the top ${R.top.length} actions`, R.cleared, '', ''],
-      ].concat(R.targets.map((t) => ['Target', t.m, t.csv[0], t.csv[1], t.met ? 'On target' : 'Gap: ' + t.gap]))
+      ].concat(R.types.map((r) => ['Device type', r.name, r.n, '', `${r.kev} with a known exploited CVE; ${r.win ? pct(r.cur, r.win) + '% of Windows up to date' : 'no Windows devices'}`]))
+        .concat(R.targets.map((t) => ['Target', t.m, t.csv[0], t.csv[1], t.met ? 'On target' : 'Gap: ' + t.gap]))
         .concat(R.top.map((a, i) => ['Action ' + (i + 1), a.label, a.nDev, '', `${a.nKevDev} devices with a known exploited CVE; ${a.nCve} CVEs; ${a.kev} known exploited; ${a.crit} critical; ${Array.from(a.fixes).join('; ')}`]))
         .concat([['Summary', 'Vulnerabilities past your fix-time target', R.pastDue, 0, ''], ['Summary', 'Average days to fix (last 90 days)', R.mttr == null ? '' : R.mttr, '', `${R.closed90} fixed`]])
         .concat(R.acc.map((a) => ['Accepted risk', a.key, a.kind === 'cve' ? 'CVE' : 'Device', a.until, `${a.reason} (accepted by ${a.by || 'unknown'})`]));
@@ -1792,6 +1922,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'devices') renderDevices(view);
     else if (r.tab === 'products') renderProducts(view);
+    else if (r.tab === 'groups') renderGroups(view);
     else if (r.tab === 'coverage') renderCoverage(view);
     else if (r.tab === 'report') renderReport(view);
     else renderVulns(view);

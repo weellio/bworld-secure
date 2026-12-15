@@ -65,6 +65,12 @@ The page is served by a small web server built into the script. It is protected 
 | Certificate sign-in | Preferred over a client secret. The private key stays in the run account's certificate store. |
 | Windows password for the daily run | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
 
+## Compiled helper
+
+At the start of a run, `lib\Common.ps1` compiles about 80 lines of C# with `Add-Type`. The helper only turns data into JSON text. It opens no files and no network connections. The source is in the script and can be read there.
+
+Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Secure uses its PowerShell writer. The run is slower and the result is the same.
+
 ## Data at rest
 
 - Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server. With the CM_SysSupport views or Intune user details turned on, they also hold each owner's name, department, office, job title and manager.

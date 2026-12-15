@@ -42,6 +42,7 @@ try {
     Set-VdStatus @{ state = 'running'; phase = 'Starting'; started = (Get-VdIsoNow); finished = $null; pid = $PID; log = $log; error = $null; demo = $useDemo }
     Initialize-VdProxy $cfg
 
+    [void](Initialize-VdFastJson)
     Step 'Downloading the CISA known exploited list'
     $kev = Get-VdKev
     Write-VdLog "KEV: $($kev.Map.Count) entries (catalog $($kev.Version))"
@@ -113,6 +114,7 @@ try {
     foreach ($fk in $msrc.OsCpe.Keys) { foreach ($cn in $msrc.OsCpe[$fk].Keys) { if (-not $cpeFk.ContainsKey($cn)) { $cpeFk[$cn] = @{} }; $cpeFk[$cn][$fk] = 1 } }
     foreach ($fk in $script:VdWinBuilds.Keys) { $cn = $script:VdWinBuilds[$fk][1]; if (-not $cpeFk.ContainsKey($cn)) { $cpeFk[$cn] = @{} }; $cpeFk[$cn][$fk] = 1 }
 
+    Write-VdLog "Writing: details for $($wanted.Count) vulnerabilities"
     $vout = @{}
     foreach ($cve in $wanted.Keys) {
         $ms = $msrc.Vulns[$cve]; $nv = $nvd.Map[$cve]; $kv = $kev.Map[$cve]; $ep = $epss.Map[$cve]; $dm = $dfMeta[$cve]
@@ -126,7 +128,7 @@ try {
         if ($sev -eq 'Unknown' -and $null -ne $cvss) { $sev = ConvertTo-VdSeverity '' $cvss }
         if (-not $sevRank.ContainsKey($sev)) { $sev = 'Unknown' }
         $src = @(); if ($ms) { $src += 'msrc' }; if ($nv) { $src += 'nvd' }; if ($kv) { $src += 'kev' }; if ($dm) { $src += 'defender' }
-        $prod = if ($ms -and $ms.products.Count) { (@($ms.products.Keys) | Select-Object -First 3) -join '; ' } elseif ($kv) { "$($kv.vendor) $($kv.product)" } else { '' }
+        $prod = if ($ms -and $ms.products.Count) { (@($ms.products.Keys) | Sort-Object | Select-Object -First 3) -join '; ' } elseif ($kv) { "$($kv.vendor) $($kv.product)" } else { '' }
         $dx = if ($dm) { [string]$dm.expl } else { '' }
         # A variable keeps a one-item list as a list; $(if ...) would unwrap it to a plain value.
         [object[]]$kbList = @(); if ($ms) { $kbList = @($ms.kbs.Keys) }
@@ -203,6 +205,7 @@ try {
         }
     }
 
+    Write-VdLog "Writing: $($res.devices.Count) devices"
     $collIdx = @{}; $collNames = New-Object System.Collections.ArrayList
     $gDevs = @{}
     $stale = (Get-Date).ToUniversalTime().AddDays(- [int]$cfg.General.StaleDays).ToString('yyyy-MM-ddTHH:mm:ss')
@@ -265,10 +268,12 @@ try {
         kbFiles = $kbFiles; kbFilesError = $kbFilesError
         osLabels = $msrc.OsLabel; osKb = $osKb
         deploy = $deploy; deployError = $deployError
-        age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90 }
+        age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
+        unmatched = @($res.unmatched); appNames = [int]$res.appNames
         sla = $sla; checks = $checks; accepted = @(Get-VdAccepted)
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
+    Write-VdLog ('Writing: the results file' + $(if ($script:VdFastJson) { '' } else { ' (slow writer: this server does not allow the fast one)' }))
     Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')
 
     # One summary point per day for the trend lines. Demo and real runs are kept apart.

@@ -37,7 +37,10 @@ function Update-VdAge([hashtable]$FleetCves, [hashtable]$Published, [bool]$Demo)
         if ($c -lt $c90 -or $f -lt [string]$st['start']) { continue }
         try { $sum += ([datetime]::ParseExact($c, 'yyyy-MM-dd', $null) - [datetime]::ParseExact($f, 'yyyy-MM-dd', $null)).TotalDays; $n++ } catch { }
     }
-    return @{ open = $open; start = [string]$st['start']; closed90 = $n; mttr = $(if ($n) { [Math]::Round($sum / $n, 1) } else { $null }) }
+    # CVEs fixed in the last 30 days, for the "what changed" box: @(cve, first found, fixed).
+    $c30 = (Get-Date).AddDays(-30).ToString('yyyy-MM-dd'); $fixed = New-Object System.Collections.ArrayList
+    foreach ($cve in $closed.Keys) { if ([string]$closed[$cve][1] -ge $c30) { [void]$fixed.Add(@([string]$cve, [string]$closed[$cve][0], [string]$closed[$cve][1])) } }
+    return @{ open = $open; start = [string]$st['start']; closed90 = $n; mttr = $(if ($n) { [Math]::Round($sum / $n, 1) } else { $null }); fixed = $fixed.ToArray() }
 }
 
 # ---------------------------------------------------------------- accepted risks

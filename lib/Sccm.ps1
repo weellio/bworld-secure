@@ -247,9 +247,9 @@ function Get-VdSccmSoftwareViews($Cfg) {
 
 function Get-VdSccmDistinctApps($Cfg) {
     $parts = Get-VdSccmSoftwareViews $Cfg | ForEach-Object { "SELECT $($_.n) AS N, $($_.v) AS V, $($_.p) AS P FROM $($_.view)" }
-    $q = "SELECT N, V, MAX(P) FROM (" + ($parts -join ' UNION ALL ') + ") a WHERE N IS NOT NULL GROUP BY N, V"
+    $q = "SELECT N, V, MAX(P), COUNT(*) FROM (" + ($parts -join ' UNION ALL ') + ") a WHERE N IS NOT NULL GROUP BY N, V"
     $out = New-Object System.Collections.ArrayList
-    foreach ($r in (Invoke-VdSql $Cfg $q)) { [void]$out.Add(@{ n = [string]$r[0]; v = [string]$r[1]; p = [string]$r[2] }) }
+    foreach ($r in (Invoke-VdSql $Cfg $q)) { [void]$out.Add(@{ n = [string]$r[0]; v = [string]$r[1]; p = [string]$r[2]; c = [int]$r[3] }) }
     return $out
 }
 

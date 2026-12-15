@@ -74,6 +74,21 @@ function Get-VdMsrc {
     }
     $sevRank = @{ 'Critical' = 4; 'High' = 3; 'Medium' = 2; 'Low' = 1; 'Unknown' = 0 }
 
+    # Reading these documents takes most of a minute. When Microsoft has not changed any of them since
+    # the last run, the result of that run is used again.
+    $parsedKey = "v=$script:VdVersion;m=$Months;" + (($docs | ForEach-Object { "$($_['ID'])=$($_['CurrentReleaseDate'])" }) -join ';')
+    $parsedPath = Join-Path $script:VdCache 'msrc-parsed.json'
+    if (Test-Path $parsedPath) {
+        try {
+            $saved = ConvertFrom-VdJson ([IO.File]::ReadAllText($parsedPath, [Text.Encoding]::UTF8))
+            if ([string]$saved['key'] -ceq $parsedKey) {
+                Write-VdLog "MSRC: no change in $($docs.Count) documents since the last run. Using the saved result."
+                return (ConvertTo-VdPlain $saved['r'])
+            }
+        } catch { Write-VdLog "MSRC: the saved result was not usable, reading the documents again: $($_.Exception.Message)" 'WARN' }
+        $saved = $null
+    }
+
     foreach ($d in $docs) {
         $id = $d['ID']
         $month = ([datetime]$d['InitialReleaseDate']).ToString('yyyy-MM')
@@ -167,6 +182,9 @@ function Get-VdMsrc {
             if ($null -eq $mm -or $need -gt $mm) { $r.OsMonthMax[$k][$mo] = $need }
         }
     }
+    if ($r.Errors.Count -eq 0) {
+        try { Write-VdJsonFile $parsedPath @{ key = $parsedKey; r = $r } } catch { Write-VdLog "MSRC: the result was not saved for the next run: $($_.Exception.Message)" 'WARN' }
+    } elseif (Test-Path $parsedPath) { Remove-Item $parsedPath -Force -ErrorAction SilentlyContinue }
     return $r
 }
 

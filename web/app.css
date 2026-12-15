@@ -192,6 +192,18 @@ td.late { font-weight: 600; }
 .actions { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; align-items: center; }
 .result { margin-top: 10px; font-size: 12.5px; white-space: pre-wrap; border-radius: var(--radius); padding: 8px 10px; }
 .result:empty { display: none; }
+.two-col { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; margin-bottom: 16px; align-items: start; }
+.two-col > .card:only-child { grid-column: 1 / -1; }
+@media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } }
+.chglist { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.chgfixed { font-size: 12.5px; line-height: 1.9; word-spacing: 6px; }
+.kevtag { font-size: 11px; border: 1px solid var(--critical); color: var(--critical); border-radius: 4px; padding: 0 5px; white-space: nowrap; }
+tr.rowlink { cursor: pointer; }
+tr.rowlink:hover td, tr.rowlink:focus td { background: var(--grid); }
+.chipbar { margin: 0 0 10px; display: flex; gap: 10px; align-items: center; }
+.chip { border: 1px solid var(--border-strong); border-radius: 4px; padding: 3px 8px; font-size: 12.5px; }
+details.card > summary { cursor: pointer; }
+details.card { margin-top: 16px; }
 .logtext { width: 100%; margin-top: 10px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 8px 10px; font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre; overflow: auto; resize: vertical; }
 #logCard .actions label { font-size: 13px; }
 .result.ok { border: 1px solid var(--good); }
