@@ -2,6 +2,10 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.5.2
+- New logo on the page and the browser tab.
+- New documents: how it works and troubleshooting.
+
 ## 1.5.1
 - Fixed: SCCM devices showed no patch level. Bworld Secure now reads the full build with the patch level (UBR) from the OS Build column in SCCM.
 

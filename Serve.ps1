@@ -259,7 +259,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
-        '^/(app\.js|detect\.js|app\.css|favicon\.svg)$' { Send-VdFile $Ctx (Join-Path $script:Web $Matches[1]); return }
+        '^/(app\.js|detect\.js|app\.css|favicon\.png|logo\.png)$' { Send-VdFile $Ctx (Join-Path $script:Web $Matches[1]); return }
         '^/data/(latest|history)\.js$' {
             $f = Join-Path $script:VdData "$($Matches[1]).js"
             if (Test-Path $f) { Send-VdFile $Ctx $f -NoCache } else { Send-VdBytes $Ctx 200 'application/javascript' ([Text.Encoding]::UTF8.GetBytes('')) -NoCache }

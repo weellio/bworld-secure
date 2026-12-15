@@ -1,3 +1,5 @@
+<img src="web/logo.png" alt="Bworld Secure logo" width="140" align="right">
+
 # Bworld Secure
 
 Bworld Secure compares the latest public vulnerability data with the devices in SCCM, Intune and Microsoft Defender. It shows which vulnerabilities are on your devices, how many devices each one affects, and what to fix first.
