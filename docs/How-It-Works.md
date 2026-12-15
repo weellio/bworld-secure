@@ -14,7 +14,7 @@ The page never reads SCCM, Intune or Defender while you browse. It only loads th
 ## What starts a run
 
 - **Run now** in Settings.
-- The daily run, a Windows scheduled task named `Bworld Secure - Collect`.
+- The scheduled run, a Windows scheduled task named `Bworld Secure - Collect`. It runs once a day, or every few hours.
 - `Collect.ps1` from a PowerShell window.
 
 Reloading the page in the browser does not start a run. It loads the last results again.
@@ -100,7 +100,7 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 | Path | What |
 |---|---|
 | `Collect.ps1` | The run, from step 1 to step 10 |
-| `Serve.ps1` | The web server, the Settings API and the daily run task |
+| `Serve.ps1` | The web server, the Settings API and the two scheduled tasks |
 | `lib\Common.ps1` | Settings, defaults, JSON, secrets, logging and the version number |
 | `lib\Feeds.ps1` | CISA, Microsoft, NVD and EPSS downloads |
 | `lib\Sccm.ps1` | SQL reads from the site database and the optional CM_SysSupport views |

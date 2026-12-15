@@ -263,14 +263,15 @@ function Get-VdNvd {
         $end = (Get-Date).ToUniversalTime(); $beg = $end.AddDays(-$days)
         $fmt = 'yyyy-MM-ddTHH:mm:ss.fff'
         foreach ($sev in ([string]$Cfg.General.NvdSeverities).Split(',') | ForEach-Object { $_.Trim().ToUpperInvariant() } | Where-Object { $_ }) {
-            [void]$sets.Add(@{ name = "nvd-recent-$($sev.ToLowerInvariant()).json"; query = "pubStartDate=$($beg.ToString($fmt))Z&pubEndDate=$($end.ToString($fmt))Z&cvssV3Severity=$sev"; label = "$sev, last $days days" })
+            [void]$sets.Add(@{ name = "nvd-recent-$($sev.ToLowerInvariant())-$($days)d.json"; query = "pubStartDate=$($beg.ToString($fmt))Z&pubEndDate=$($end.ToString($fmt))Z&cvssV3Severity=$sev"; label = "$sev, last $days days" })
         }
     }
     foreach ($s in $sets) {
-        Write-VdLog "NVD: downloading $($s.label)"
+        Write-VdLog "NVD: reading $($s.label)"
         try {
-            $dl = Get-VdCachedDownload -Name $s.name -Fetch { ConvertTo-VdJson (@(Get-VdNvdPages -Query $s.query -ApiKey $apiKey)) }
-            if ($dl.FromCache) { [void]$cachedParts.Add($s.label) }
+            # NVD changes slowly and is slow to download, so a copy under 4 hours old is used again.
+            $dl = Get-VdCachedDownload -Name $s.name -MaxAgeHours 4 -Fetch { ConvertTo-VdJson (@(Get-VdNvdPages -Query $s.query -ApiKey $apiKey)) }
+            if ($dl.FromCache -and $dl.Error) { [void]$cachedParts.Add($s.label) }
             if ($dl.Error) { [void]$errors.Add("$($s.label): $($dl.Error)") }
             foreach ($it in (ConvertFrom-VdJson $dl.Text)) { $map[$it['id']] = $it }
         } catch { [void]$errors.Add("$($s.label): $($_.Exception.Message)"); Write-VdLog "NVD $($s.label) failed: $($_.Exception.Message)" 'WARN' }

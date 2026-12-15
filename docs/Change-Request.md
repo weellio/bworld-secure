@@ -29,7 +29,8 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 
 - Copy a portable folder to the SCCM server (for example `D:\Tools\BworldSecure`).
 - Start the tool by hand with `Start Bworld Secure.cmd`.
-- Optional: one Windows scheduled task, `Bworld Secure - Collect`, that runs the data collection once a day.
+- Optional: one Windows scheduled task, `Bworld Secure - Collect`, that runs the data collection once a day (or every few hours, if you choose that).
+- Optional: one Windows scheduled task, `Bworld Secure - Page`, that keeps the local page running without a window.
 - Read access to the SCCM site database, Intune and Defender, as listed in the Permission Request.
 - Outbound HTTPS from the SCCM server to the public data sources and Microsoft cloud APIs.
 
@@ -92,7 +93,7 @@ Overall risk: **Low**.
 4. Double-click `Start Bworld Secure.cmd`.
 5. In the page, open **Settings** and enter the SCCM, Azure app, Intune and Defender details.
 6. Run the tests in section 8.
-7. Optional: turn on the daily run in **Settings > Data collection > Daily run**.
+7. Optional: turn on the scheduled run in **Settings > Data collection > Scheduled run**.
 
 ## 8. Test plan
 
@@ -111,7 +112,7 @@ Overall risk: **Low**.
 Rollback takes about 10 minutes and needs no outage.
 
 1. Close the Bworld Secure PowerShell window.
-2. If the daily run was turned on, remove it in **Settings > Data collection > Daily run**, or delete the task `Bworld Secure - Collect` in Task Scheduler.
+2. If a scheduled task was turned on, remove it in Settings, or delete the tasks `Bworld Secure - Collect` and `Bworld Secure - Page` in Task Scheduler.
 3. Delete the Bworld Secure folder.
 4. Delete the Entra app registration, or remove its certificate or secret.
 5. Remove the SQL user from db_datareader in <CM_XXX>, and drop the user and login if they were created for Bworld Secure.

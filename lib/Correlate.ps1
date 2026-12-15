@@ -145,7 +145,7 @@ function Get-VdSerialKey([string]$S) {
     return $t
 }
 
-$script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'dept', 'aadId', 'dfHealth', 'dfExposure', 'owner', 'title', 'office', 'mgr', 'ou')
+$script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'dept', 'aadId', 'dfHealth', 'dfExposure', 'owner', 'title', 'office', 'mgr', 'ou', 'ring', 'ringState')
 
 # Merges the same machine seen by several sources. Match order: Entra device ID, serial, then name.
 function Merge-VdDevices($Sources) {

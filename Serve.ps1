@@ -4,8 +4,10 @@
   Started by "Start Bworld Secure.cmd". Closing the window stops it.
 .PARAMETER Open
   Open the page in the default browser once the server is listening.
+.PARAMETER Background
+  Set by the "Bworld Secure - Page" scheduled task, which runs the page without a window.
 #>
-param([switch]$Open)
+param([switch]$Open, [switch]$Background)
 
 . (Join-Path $PSScriptRoot 'lib\Common.ps1')
 . (Join-Path $PSScriptRoot 'lib\Feeds.ps1')
@@ -20,6 +22,9 @@ $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
 $script:Rebind = $false
 $script:Restart = $false
+$script:Stop = $false
+$script:PageTaskName = 'Bworld Secure - Page'
+$script:EveryChoices = @(1, 2, 4, 6, 8, 12, 24)
 $script:TaskName = 'Bworld Secure - Collect'
 Start-VdLog 'web' | Out-Null
 Protect-VdFolder
@@ -104,6 +109,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
             if ($def -is [int]) {
                 $n = 0
                 if (-not [int]::TryParse([string]$v, [ref]$n)) { [void]$errors.Add("$name must be a whole number."); continue }
+                if ($name -eq 'General.ScheduleEvery' -and $script:EveryChoices -notcontains $n) { [void]$errors.Add('Run every must be 1, 2, 4, 6, 8, 12 or 24 hours.'); continue }
                 $rg = $script:Ranges[$name]
                 if ($rg -and ($n -lt $rg[0] -or $n -gt $rg[1])) { [void]$errors.Add("$name must be between $($rg[0]) and $($rg[1])."); continue }
                 $cfg[$sec][$k] = $n; continue
@@ -134,28 +140,65 @@ function Merge-VdPostedConfig($Saved, $Posted) {
 # ---------------------------------------------------------------- daily run (scheduled task)
 function Get-VdTask { return Get-ScheduledTask -TaskName $script:TaskName -ErrorAction SilentlyContinue }
 
-function Set-VdSchedule([bool]$Enable, [string]$Time, [string]$Password) {
+# The trigger of the scheduled run: once a day at $Time, or every $Every hours counted from $Time.
+function New-VdRunTrigger([string]$Time, [int]$Every) {
+    if ($Every -ge 24) { return New-ScheduledTaskTrigger -Daily -At $Time }
+    $at = [datetime]::ParseExact($Time, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    try { return New-ScheduledTaskTrigger -Once -At $at -RepetitionInterval (New-TimeSpan -Hours $Every) }
+    catch { return New-ScheduledTaskTrigger -Once -At $at -RepetitionInterval (New-TimeSpan -Hours $Every) -RepetitionDuration ([TimeSpan]::MaxValue) }
+}
+function Get-VdEveryText([int]$Every) { if ($Every -ge 24) { return 'every day' } elseif ($Every -eq 1) { return 'every hour' } else { return "every $Every hours" } }
+
+function Set-VdSchedule([bool]$Enable, [string]$Time, [string]$Password, [int]$Every = 24) {
     if (-not $Enable) {
         if (Get-VdTask) { Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false }
-        return 'The daily run is off.'
+        return 'The scheduled run is off.'
     }
     if ($Time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw 'The time must look like 05:30.' }
+    if ($script:EveryChoices -notcontains $Every) { throw 'Run every must be 1, 2, 4, 6, 8, 12 or 24 hours.' }
     $cfg = Get-VdConfig
     $cfg.General.ScheduleTime = $Time
+    $cfg.General.ScheduleEvery = $Every
     Save-VdConfig $cfg
     $ps = Join-Path $PSHOME 'powershell.exe'
     $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $PSScriptRoot 'Collect.ps1')) -WorkingDirectory $PSScriptRoot
-    $trigger = New-ScheduledTaskTrigger -Daily -At $Time
+    $trigger = New-VdRunTrigger $Time $Every
+    $when = "$(Get-VdEveryText $Every), from $Time"
     $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Hours 3) -StartWhenAvailable -MultipleInstances IgnoreNew
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $desc = 'Bworld Secure: downloads vulnerability feeds and reads SCCM, Intune and Defender (read-only).'
     if ($Password) {
         Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trigger -Settings $settings -User $user -Password $Password -RunLevel Limited -Description $desc -Force | Out-Null
-        return "The daily run is on at $Time as $user. It also runs when you are signed out."
+        return "The run is on $when, as $user. It also runs when you are signed out."
     }
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $desc -Force | Out-Null
-    return "The daily run is on at $Time as $user. It runs only while you are signed in. Add your password to run it when you are signed out."
+    return "The run is on $when, as $user. It runs only while you are signed in. Add your password to run it when you are signed out."
+}
+
+# ---------------------------------------------------------------- the page without a window (scheduled task)
+function Get-VdPageTask { return Get-ScheduledTask -TaskName $script:PageTaskName -ErrorAction SilentlyContinue }
+function Set-VdPageTask([bool]$Enable, [string]$Password) {
+    if (-not $Enable) {
+        if (Get-VdPageTask) { Unregister-ScheduledTask -TaskName $script:PageTaskName -Confirm:$false }
+        return 'Bworld Secure no longer starts by itself. It keeps running until you stop it, sign out or restart the server.'
+    }
+    $ps = Join-Path $PSHOME 'powershell.exe'
+    $action = New-ScheduledTaskAction -Execute $ps -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}" -Background' -f (Join-Path $PSScriptRoot 'Serve.ps1')) -WorkingDirectory $PSScriptRoot
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $desc = 'Bworld Secure: serves the page on localhost only, without a window.'
+    if ($Password) {
+        Register-ScheduledTask -TaskName $script:PageTaskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings -User $user -Password $Password -RunLevel Limited -Description $desc -Force | Out-Null
+        $msg = "Bworld Secure now starts with the server, as $user, without a window."
+    } else {
+        $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName $script:PageTaskName -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Settings $settings -Principal $principal -Description $desc -Force | Out-Null
+        $msg = "Bworld Secure now starts when you sign in, without a window. Add your password to start it with the server."
+    }
+    try { Start-ScheduledTask -TaskName $script:PageTaskName -ErrorAction Stop; $msg += ' It is started now. You can close the PowerShell window; the page comes back within 15 seconds.' }
+    catch { $msg += " It could not be started now: $($_.Exception.Message)" }
+    return $msg
 }
 
 # ---------------------------------------------------------------- collect runs
@@ -177,6 +220,8 @@ function Get-VdRunState {
     $st['hasData'] = Test-Path (Join-Path $script:VdData 'latest.js')
     $task = Get-VdTask
     $st['taskExists'] = [bool]$task
+    $st['pageTask'] = [bool](Get-VdPageTask)
+    $st['background'] = [bool]$Background
     $st['nextRun'] = $null
     if ($task) { try { $info = Get-ScheduledTaskInfo -TaskName $script:TaskName -ErrorAction Stop; if ($info.NextRunTime) { $st['nextRun'] = ConvertTo-VdIso $info.NextRunTime } } catch { } }
     return $st
@@ -255,8 +300,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|sign|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|sign|accepted|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -280,8 +325,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
             Save-VdConfig $m.cfg
             $notes = @()
-            if ($m.cfg.General.ScheduleTime -ne $Cfg.General.ScheduleTime -and (Get-VdTask)) {
-                try { Set-ScheduledTask -TaskName $script:TaskName -Trigger (New-ScheduledTaskTrigger -Daily -At $m.cfg.General.ScheduleTime) | Out-Null; $notes += "Daily run moved to $($m.cfg.General.ScheduleTime)." }
+            if (($m.cfg.General.ScheduleTime -ne $Cfg.General.ScheduleTime -or [int]$m.cfg.General.ScheduleEvery -ne [int]$Cfg.General.ScheduleEvery) -and (Get-VdTask)) {
+                try { Set-ScheduledTask -TaskName $script:TaskName -Trigger (New-VdRunTrigger $m.cfg.General.ScheduleTime ([int]$m.cfg.General.ScheduleEvery)) | Out-Null; $notes += "The run is now $(Get-VdEveryText ([int]$m.cfg.General.ScheduleEvery)), from $($m.cfg.General.ScheduleTime)." }
                 catch { $notes += "The daily run time was saved, but the task was not changed: $($_.Exception.Message)" }
             }
             if ($m.cfg.Web.Port -ne $Cfg.Web.Port) { $script:Rebind = $true; $notes += "The page moves to http://localhost:$($m.cfg.Web.Port)/ ." }
@@ -304,8 +349,17 @@ function Invoke-VdRoute($Ctx, $Cfg) {
         }
         '^/api/schedule$' {
             $b = Read-VdBody $Ctx
-            try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdSchedule ([bool]$b['enable']) ([string]$b['time']) ([string]$b['password'])) } }
+            $every = 24; if ($null -ne $b['every']) { [void][int]::TryParse([string]$b['every'], [ref]$every) }
+            try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdSchedule ([bool]$b['enable']) ([string]$b['time']) ([string]$b['password']) $every) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/pagetask$' {
+            $b = Read-VdBody $Ctx
+            try {
+                if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 @{ ok = $true; message = 'Bworld Secure is stopping. Start it again with "Start Bworld Secure.cmd".' }; Write-VdLog 'Stopped from the Settings page'; $script:Stop = $true; return }
+                Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdPageTask ([string]$b['action'] -eq 'on') ([string]$b['password'])) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
         '^/api/accepted$' {
@@ -347,6 +401,19 @@ function Invoke-VdRoute($Ctx, $Cfg) {
 
 # ---------------------------------------------------------------- listener loop (localhost only)
 $opened = $false
+$portWarned = $false
+# Already running, for example without a window? Then only open the browser.
+if ($Open) {
+    $p0 = [int](Get-VdConfig).Web.Port
+    try {
+        $who = Invoke-WebRequest -Uri "http://localhost:$p0/api/whoami" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+        if ($who.Content -match '"ok"\s*:\s*true') {
+            Write-Host "Bworld Secure is already running. Opening http://localhost:$p0/ ."
+            Start-Process "http://localhost:$p0/"
+            exit 0
+        }
+    } catch { }
+}
 while ($true) {
     $cfg = Get-VdConfig
     $port = [int]$cfg.Web.Port
@@ -355,14 +422,15 @@ while ($true) {
     $listener.Prefixes.Add("http://127.0.0.1:$port/")
     try { $listener.Start() }
     catch {
-        Write-VdLog "Could not use port $port : $($_.Exception.Message). Is Bworld Secure already open? Retrying in 15 seconds." 'ERROR'
+        if (-not $portWarned) { Write-VdLog "Could not use port $port : $($_.Exception.Message). Is Bworld Secure already open? Trying again every 15 seconds." 'ERROR'; $portWarned = $true }
         Start-Sleep -Seconds 15
         continue
     }
-    Write-VdLog "Bworld Secure is open at http://localhost:$port/ . Keep this window open. Close it to stop Bworld Secure."
+    $portWarned = $false
+    Write-VdLog $(if ($Background) { "Bworld Secure is open at http://localhost:$port/ (no window). Stop it in Settings > This page." } else { "Bworld Secure is open at http://localhost:$port/ . Keep this window open. Close it to stop Bworld Secure." })
     if ($Open -and -not $opened) { Start-Process "http://localhost:$port/"; $opened = $true }
     $script:Rebind = $false
-    while ($listener.IsListening -and -not $script:Rebind -and -not $script:Restart) {
+    while ($listener.IsListening -and -not $script:Rebind -and -not $script:Restart -and -not $script:Stop) {
         $task = $listener.GetContextAsync()
         while (-not $task.AsyncWaitHandle.WaitOne(500)) { }
         try { $ctx = $task.GetAwaiter().GetResult() } catch { continue }
@@ -375,9 +443,10 @@ while ($true) {
     }
     Start-Sleep -Milliseconds 300
     $listener.Stop(); $listener.Close()
+    if ($script:Stop) { exit 0 }
     if ($script:Restart) { break }
 }
 
 # After an update, run the new Serve.ps1 in this same window. It loads the new scripts.
 Write-VdLog "Restarting Bworld Secure..."
-& $PSCommandPath
+& $PSCommandPath -Background:$Background

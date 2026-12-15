@@ -23,7 +23,7 @@
 |---|---|---|
 | SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 20 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
 | CM_SysSupport database (optional, often TOOLS) | `db_datareader`, or SELECT on `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` | Off unless the database name is set. SELECT only. The name must be letters, digits, - and _, and is quoted in the query. |
-| Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional) | Read only. No delegated permissions. |
+| Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional), DeviceManagementConfiguration.Read.All (optional, for update rings) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
 | Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
 
@@ -63,7 +63,18 @@ The page is served by a small web server built into the script. It is protected 
 | Entra client secret, SQL password (if used), NVD API key, GitHub token (if used), mail password (if used) | Encrypted with Windows DPAPI in user scope. Only the run account can decrypt them. They are never sent back to the page and never written to logs. |
 | `config.json` | Access limited to SYSTEM, Administrators and the run account. |
 | Certificate sign-in | Preferred over a client secret. The private key stays in the run account's certificate store. |
-| Windows password for the daily run | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
+| Windows password for the scheduled run, or for running without a window | Passed once to Task Scheduler, which stores it. Bworld Secure does not keep it. |
+
+## Scheduled tasks
+
+Both tasks are optional, are created only from the Settings page, and run as the administrator's own account with limited rights.
+
+| Task | What it runs | When |
+|---|---|---|
+| `Bworld Secure - Collect` | `Collect.ps1`, one data collection | Once a day, or every 1 to 12 hours |
+| `Bworld Secure - Page` | `Serve.ps1`, the local page, with no window | At sign-in, or with the server when a password is given |
+
+The page task changes nothing about who can reach the page. It still listens on localhost only.
 
 ## Compiled helper
 

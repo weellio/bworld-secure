@@ -95,7 +95,7 @@
       return {
         i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
         stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
-        own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '',
+        own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '', rg: d.rg || '', rgs: d.rgs || '',
         coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], og,
         status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
         nl: (d.n || '').toLowerCase(), ul: ((d.u || '') + ' ' + (d.own || '')).toLowerCase(),
@@ -350,6 +350,7 @@
       ou: { h: 'OU', td: t('', (d) => esc(d.ou)) },
       coll: { h: 'SCCM collections', td: t('', (d) => esc(d.coll.join(', '))) },
       cmp: { h: 'Intune compliance', td: t('', (d) => esc(d.cmp)) },
+      rg: { h: 'Update ring', td: t('', (d) => `${esc(d.rg)}${d.rgs === 'error' ? ' <span class="kevtag">error</span>' : ''}`) },
       dx: { h: 'Defender exposure', td: t('', (d) => esc(d.dx)) },
     };
     for (const e of extras) lib[e.k] = e;
@@ -363,7 +364,7 @@
       patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
       seen: (r) => (dv(r).age == null ? 1e9 : dv(r).age), u: (r) => dv(r).u, site: (r) => dv(r).site, dept: (r) => dv(r).dept,
       own: (r) => dv(r).own, ttl: (r) => dv(r).ttl, ofc: (r) => dv(r).ofc, mgr: (r) => dv(r).mgr, ou: (r) => dv(r).ou,
-      coll: (r) => dv(r).coll.join(', '), cmp: (r) => dv(r).cmp || '', dx: (r) => dv(r).dx || '',
+      coll: (r) => dv(r).coll.join(', '), cmp: (r) => dv(r).cmp || '', rg: (r) => dv(r).rg, dx: (r) => dv(r).dx || '',
     };
   }
   let colPop = null;
@@ -856,6 +857,42 @@
   }
 
   // SCCM deployment status of one KB: where it is deployed and why devices still miss it. Read-only.
+  // Intune status of the devices that need one Windows fix: update ring and last check-in.
+  // SCCM devices are left out; their status comes from SCCM deployments.
+  let COPYLISTS = [];
+  const ringText = (r) => {
+    const bits = [];
+    if (r.paused) bits.push('paused');
+    if (r.defer != null) bits.push(r.defer ? `waits ${r.defer} ${r.defer === 1 ? 'day' : 'days'} after release` : 'no wait after release');
+    if (r.deadline != null) bits.push(`deadline ${r.deadline} ${r.deadline === 1 ? 'day' : 'days'}`);
+    return bits.join(', ');
+  };
+  function intuneHtml(devIdx) {
+    const list = [];
+    for (const i of devIdx) { const d = M.devices[i]; if (d.pl === 'Windows' && d.src.includes('intune') && !d.src.includes('sccm')) list.push(d); }
+    if (!list.length) return '';
+    const late = list.filter((d) => d.age != null && d.age >= 14);
+    const mid = list.filter((d) => d.age != null && d.age >= 4 && d.age < 14).length;
+    const recent = list.length - late.length - mid;
+    const reg = (names) => { COPYLISTS.push(names); return COPYLISTS.length - 1; };
+    const btn = (ds, l) => (ds.length ? `<button class="ghost small" type="button" data-copylist="${reg(ds.map((d) => d.n))}">${l} (${fmt(ds.length)})</button>` : '');
+    const rings = D.meta.rings || [];
+    let ringLine = '', noRing = [], bad = [];
+    if (rings.length) {
+      const by = new Map();
+      for (const d of list) {
+        if (!d.rg) { noRing.push(d); continue }
+        if (d.rgs === 'error') bad.push(d);
+        for (const rn of d.rg.split(', ')) by.set(rn, (by.get(rn) || 0) + 1);
+      }
+      const parts = Array.from(by.entries()).sort((a, b) => b[1] - a[1]).map(([rn, n]) => { const r = rings.find((x) => x.n === rn); const t = r ? ringText(r) : ''; return `${esc(rn)} ${fmt(n)}${t ? ` <span class="muted">(${esc(t)})</span>` : ''}`; });
+      ringLine = `<div>Update rings: ${parts.join(', ') || 'none'}${noRing.length ? `. <b>${fmt(noRing.length)} in no update ring.</b>` : '.'}${bad.length ? ` ${fmt(bad.length)} report a ring error or conflict.` : ''}</div>`;
+    }
+    const btns = btn(noRing, 'Copy no ring') + btn(bad, 'Copy ring error') + btn(late, 'Copy not checking in');
+    return `<div class="deploy"><b>In Intune:</b> ${fmt(list.length)} ${list.length === 1 ? 'device needs' : 'devices need'} this.
+      <div>Last check-in: ${fmt(recent)} in the last 3 days, ${fmt(mid)} in 4 to 13 days${late.length ? `, <b>${fmt(late.length)} not for 14 days or more</b>` : ''}.</div>
+      ${ringLine}${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
+  }
   function deployHtml(kb, devName) {
     if (!kb || !D.meta) return '';
     if (!D.meta.deploy || !Object.keys(D.meta.deploy).length) return D.meta.deployError ? `<div class="deploy muted">SCCM deployment status was not read: ${esc(D.meta.deployError)}</div>` : '';
@@ -904,6 +941,8 @@
   }
   // One click handler for the buttons inside fix boxes and accepted-risk boxes.
   document.addEventListener('click', async (e) => {
+    const cl = e.target.closest('[data-copylist]');
+    if (cl) { copyNames(COPYLISTS[+cl.dataset.copylist] || [], $('.copymsg', cl.parentElement)); return; }
     const cp = e.target.closest('[data-copykb]');
     if (cp) {
       const ent = (D.meta.deploy || {})[cp.dataset.copykb] || {};
@@ -944,6 +983,7 @@
     const rows = all.filter((r) => pass(r));
 
     // Fixes: one line per distinct fix, with device counts.
+    COPYLISTS = [];
     const fixes = new Map();
     for (const r of rows) for (const gi of r.gs) {
       const g = M.groups[gi];
@@ -952,7 +992,7 @@
       e.n.add(r.d.i); fixes.set(key, e);
     }
     const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
-      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
+      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
 
     const cards = MEASURES.map((m) => {
       const counts = new Map();
@@ -1093,6 +1133,7 @@
         <dt>Site</dt><dd>${esc(d.site) || '-'}</dd><dt>Department</dt><dd>${esc(d.dept) || '-'}</dd>
         ${d.ofc ? `<dt>Office</dt><dd>${esc(d.ofc)}</dd>` : ''}${d.mgr ? `<dt>Manager</dt><dd>${esc(d.mgr)}</dd>` : ''}${d.ou ? `<dt>OU</dt><dd>${esc(d.ou)}</dd>` : ''}
         <dt>SCCM collections</dt><dd>${esc(d.coll.join(', ')) || '-'}</dd><dt>Last seen</dt><dd>${esc(seenText(d))}</dd>
+        ${d.rg ? `<dt>Update ring</dt><dd>${esc(d.rg)}${d.rgs === 'error' ? ' <b>(the ring reports an error or conflict)</b>' : ''}</dd>` : (D.meta.rings || []).length && d.pl === 'Windows' && d.src.includes('intune') && !d.src.includes('sccm') ? '<dt>Update ring</dt><dd><b>In no update ring</b></dd>' : ''}
         ${d.cmp ? `<dt>Intune compliance</dt><dd>${esc(d.cmp)}</dd>` : ''}${d.dx ? `<dt>Defender exposure</dt><dd>${esc(d.dx)}</dd>` : ''}
       </dl>
       ${accHtml('device', d.n)}
@@ -1157,7 +1198,7 @@
   }
 
   // ------------------------------------------------------------------ groups: workstations and servers, departments, managers
-  const GROUP_KEYS = [['type', 'Workstations and servers'], ['dept', 'Department'], ['mgr', 'Manager'], ['ofc', 'Office'], ['site', 'Site'], ['ou', 'OU'], ['os', 'Operating system']];
+  const GROUP_KEYS = [['type', 'Workstations and servers'], ['dept', 'Department'], ['mgr', 'Manager'], ['ofc', 'Office'], ['site', 'Site'], ['ou', 'OU'], ['rg', 'Intune update ring'], ['os', 'Operating system']];
   const typeOf = (d) => (d.pl === 'Windows' ? (d.srv ? 'Windows servers' : 'Windows workstations') : (d.pl || 'Other'));
   const groupVal = (d, k) => (k === 'type' ? typeOf(d) : k === 'os' ? d.osLabel : (d[k] || ''));
   const groupName = (v) => v || '(not set)';
@@ -1637,6 +1678,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'Enabled', label: 'Read Intune', type: 'bool' },
       { k: 'IncludeApps', label: 'Read installed apps', type: 'bool', help: 'Uses the Intune app inventory report.' },
       { k: 'IncludeUserDetails', label: 'Read user department and office', type: 'bool', help: 'Needs the User.Read.All permission. Fills Department and Site.' },
+      { k: 'IncludeUpdateRings', label: 'Read update rings', type: 'bool', help: 'Needs the DeviceManagementConfiguration.Read.All permission. Shows the update ring of each Windows device, and devices in no ring.' },
     ], tests: [['intune', 'Test Intune connection']] },
     { sec: 'Defender', title: 'Defender', fields: [
       { k: 'Enabled', label: 'Read Defender', type: 'bool', help: 'Adds Defender vulnerability findings and machines. Uses the Azure app above.' },
@@ -1662,6 +1704,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'SmtpUser', label: 'Mail sign-in', type: 'text', help: 'Leave blank for a relay that needs no sign-in.' },
       { k: 'SmtpPassword', label: 'Mail password', type: 'secret', help: 'Only with a mail sign-in.' },
       { k: 'SendWhen', label: 'Send', type: 'select', options: [['Always', 'After every run'], ['Changes', 'Only when something is new or fixed']] },
+      { k: 'OnFailure', label: 'Email me when a run fails', type: 'bool', help: 'Also when a run finishes but SCCM, Intune or Defender was not read.' },
     ], tests: [['email', 'Send a test email']] },
     { sec: 'Web', title: 'This page', fields: [
       { k: 'Port', label: 'Port', type: 'number', help: 'The page only answers on this server (localhost).' },
@@ -1698,6 +1741,7 @@ body.rpt-doc{margin:28px;background:#fff}
       }
     }
     out.General.ScheduleTime = ($('#schedTime') || {}).value || (CFG ? CFG.config.General.ScheduleTime : '05:30');
+    out.General.ScheduleEvery = ($('#schedEvery') || {}).value || (CFG ? CFG.config.General.ScheduleEvery : 24);
     return out;
   }
 
@@ -1734,6 +1778,7 @@ body.rpt-doc{margin:28px;background:#fff}
         <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
         <div class="card" id="accCard"><div class="card-head"><h2>Accepted risks</h2></div><div id="accBody">Loading...</div></div>
         ${sections}
+        <div class="card" id="pageCard"><div class="card-head"><h2>Run without a window</h2></div><div id="pageBody">Loading...</div></div>
         <div class="card" id="logCard"><div class="card-head"><h2>Run log for support</h2></div>
           <div class="help">Makes a copy of a run log that is safe to share. Server names, database names, accounts, IDs and addresses are replaced with labels. Nothing is sent. Read the text before you share it.</div>
           <div class="actions"><label for="logPick">Run</label><select id="logPick"><option value="">Last run</option></select><button class="ghost" id="logShow" type="button">Show cleaned run log</button><button class="ghost" id="logCopy" type="button" hidden>Copy</button><button class="ghost" id="logSave" type="button" hidden>Download</button><span id="logMsg" class="muted"></span></div>
@@ -1783,6 +1828,7 @@ body.rpt-doc{margin:28px;background:#fff}
     });
     wireUpdate(view);
     renderRunCard();
+    renderPageCard();
     renderAccCard();
   }
 
@@ -1837,6 +1883,30 @@ body.rpt-doc{margin:28px;background:#fff}
     if ($('#updUndo')) $('#updUndo').addEventListener('click', () => change('undo', `Go back to version ${(CFG.update || {}).undoTo || 'the previous version'}? Your settings and data stay. The page restarts.`));
   }
 
+  // Run without a window: a scheduled task starts the page at sign-in or with the server.
+  async function renderPageCard() {
+    const body = $('#pageBody'); if (!body) return;
+    const st = await api('api/status');
+    body.innerHTML = `
+      <p>${st.pageTask ? 'Bworld Secure starts by itself, without a window.' : 'Bworld Secure runs only while its PowerShell window is open.'}${st.background ? ' It is running without a window now.' : ''}</p>
+      <div class="form">
+        <label for="pagePw">Your Windows password</label><input type="password" id="pagePw" autocomplete="off" placeholder="Optional">
+        <div class="help">With a password, Bworld Secure starts with the server, also when nobody is signed in. The password goes to Windows Task Scheduler. Bworld Secure does not keep it. Without it, Bworld Secure starts when you sign in. The page still answers only on this server.</div>
+      </div>
+      <div class="actions"><button class="ghost" id="pageOn" type="button">${st.pageTask ? 'Update' : 'Start by itself, without a window'}</button>${st.pageTask ? '<button class="ghost" id="pageOff" type="button">Do not start by itself</button>' : ''}${st.background ? '<button class="ghost" id="pageStop" type="button">Stop Bworld Secure now</button>' : ''}</div>
+      <div class="result" id="pageRes"></div>`;
+    const act = async (action) => {
+      const out = $('#pageRes'); out.className = 'result'; out.textContent = 'Working...';
+      const r = await api('api/pagetask', { action, password: $('#pagePw').value });
+      out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
+      $('#pagePw').value = '';
+      if (r.ok && action !== 'stop') setTimeout(async () => { const keep = out.textContent, cls = out.className; await renderPageCard(); const o = $('#pageRes'); if (o) { o.textContent = keep; o.className = cls; } }, 1200);
+    };
+    $('#pageOn').addEventListener('click', () => act('on'));
+    if ($('#pageOff')) $('#pageOff').addEventListener('click', () => act('off'));
+    if ($('#pageStop')) $('#pageStop').addEventListener('click', () => { if (confirm('Stop Bworld Secure now? The page stops answering until you start it again.')) act('stop'); });
+  }
+
   async function renderRunCard() {
     const body = $('#runBody'); if (!body) return;
     const st = await api('api/status');
@@ -1845,16 +1915,18 @@ body.rpt-doc{margin:28px;background:#fff}
     const stateText = st.running ? `Running: ${esc(st.phase)}` : st.state === 'error' ? `Last run failed: ${esc(st.error)}` : st.state === 'done' ? esc(st.phase) : 'No run yet.';
     body.innerHTML = `
       <p class="${st.state === 'error' ? 'delta bad' : ''}">${stateText}</p>
-      <p class="muted">Last finished: ${esc(last)}${st.nextRun ? ` · Next daily run: ${esc(new Date(st.nextRun).toLocaleString())}` : ''}</p>
+      <p class="muted">Last finished: ${esc(last)}${st.nextRun ? ` · Next run: ${esc(new Date(st.nextRun).toLocaleString())}` : ''}</p>
       <div class="actions"><button class="primary" id="runNow" type="button" ${st.running ? 'disabled' : ''}>Run now</button>
         <button class="ghost" id="runDemo" type="button" ${st.running ? 'disabled' : ''}>Run with demo data</button></div>
-      <div class="section"><h3>Daily run</h3>
+      <div class="section"><h3>Scheduled run</h3>
         <div class="form">
-          <label for="schedTime">Time</label><input type="time" id="schedTime" value="${esc(c ? c.General.ScheduleTime : '05:30')}">
+          <label for="schedEvery">Run</label><select id="schedEvery">${[[24, 'Once a day'], [12, 'Every 12 hours'], [8, 'Every 8 hours'], [6, 'Every 6 hours'], [4, 'Every 4 hours'], [2, 'Every 2 hours'], [1, 'Every hour']].map(([n, l]) => `<option value="${n}" ${+(c ? c.General.ScheduleEvery : 24) === n ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <div class="help">A run reads SCCM, Intune and Defender each time. Start with once a day. Run more often only if the DBA agrees to the extra reads.</div>
+          <label for="schedTime">Starting at</label><input type="time" id="schedTime" value="${esc(c ? c.General.ScheduleTime : '05:30')}">
           <label for="schedPw">Your Windows password</label><input type="password" id="schedPw" autocomplete="off" placeholder="Optional">
           <div class="help">With a password, the run also happens when you are signed out. The password goes to Windows Task Scheduler. Bworld Secure does not keep it. Without it, the run only happens while you are signed in.</div>
         </div>
-        <div class="actions"><button class="ghost" id="schedOn" type="button">${st.taskExists ? 'Update daily run' : 'Turn on daily run'}</button>${st.taskExists ? '<button class="ghost" id="schedOff" type="button">Turn off daily run</button>' : ''}</div>
+        <div class="actions"><button class="ghost" id="schedOn" type="button">${st.taskExists ? 'Update scheduled run' : 'Turn on scheduled run'}</button>${st.taskExists ? '<button class="ghost" id="schedOff" type="button">Turn off scheduled run</button>' : ''}</div>
         <div class="result" id="schedRes"></div>
       </div>
       ${st.logTail && st.logTail.length ? `<details ${st.state === 'error' || st.running ? 'open' : ''}><summary>Log of the latest run</summary><pre class="log">${esc(st.logTail.join('\n'))}</pre></details>` : ''}`;
@@ -1863,7 +1935,7 @@ body.rpt-doc{margin:28px;background:#fff}
     $('#runDemo').addEventListener('click', () => start(true));
     const sched = async (enable) => {
       const out = $('#schedRes'); out.className = 'result'; out.textContent = 'Working...';
-      const r = await api('api/schedule', { enable, time: $('#schedTime').value, password: $('#schedPw').value });
+      const r = await api('api/schedule', { enable, time: $('#schedTime').value, password: $('#schedPw').value, every: +$('#schedEvery').value });
       out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
       $('#schedPw').value = '';
       if (r.ok) setTimeout(renderRunCard, 1200);

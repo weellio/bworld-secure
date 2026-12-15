@@ -66,7 +66,46 @@ function Test-VdIntune($Cfg) {
     $a = Get-VdGraphToken $Cfg
     $j = Invoke-VdJson -Uri "$($a.graph)/v1.0/deviceManagement/managedDevices?`$top=1&`$select=id" -Headers @{ Authorization = "Bearer $($a.token)" }
     $n = if ($j['@odata.count']) { $j['@odata.count'] } else { @($j['value']).Count }
-    return "Signed in to Microsoft Graph. Managed device read works ($n returned on the test page)."
+    $msg = "Signed in to Microsoft Graph. Managed device read works ($n returned on the test page)."
+    if ($Cfg.Intune.IncludeUpdateRings) {
+        try {
+            $all = Invoke-VdGraphPaged $a '/v1.0/deviceManagement/deviceConfigurations'
+            $nr = @($all | Where-Object { [string]$_['@odata.type'] -eq '#microsoft.graph.windowsUpdateForBusinessConfiguration' }).Count
+            $msg += " Update rings: $nr found."
+        } catch { throw "Signed in, but update rings could not be read. The app needs DeviceManagementConfiguration.Read.All: $($_.Exception.Message)" }
+    }
+    return $msg
+}
+
+# Reads the Windows update rings and the devices each ring reports on. Read-only (GET).
+# Sets d.ring (ring names) and d.ringState ('error' when a ring reports an error or a conflict) and $Src.rings.
+function Add-VdIntuneRings($Auth, $Src) {
+    Write-VdLog 'Intune: reading update rings'
+    $all = Invoke-VdGraphPaged $Auth '/v1.0/deviceManagement/deviceConfigurations'
+    $rings = @($all | Where-Object { [string]$_['@odata.type'] -eq '#microsoft.graph.windowsUpdateForBusinessConfiguration' })
+    $byName = @{}
+    foreach ($d in $Src.devices) { if ($d.platform -eq 'Windows' -and $d.name) { $byName[$d.name.ToLowerInvariant()] = $d } }
+    $out = New-Object System.Collections.ArrayList
+    foreach ($r in $rings) {
+        $rn = [string]$r['displayName']; $n = 0
+        $rows = Invoke-VdGraphPaged $Auth "/v1.0/deviceManagement/deviceConfigurations/$($r['id'])/deviceStatuses?`$top=999"
+        foreach ($st in $rows) {
+            $state = [string]$st['status']
+            if ($state -eq 'notApplicable') { continue }
+            $d = $byName[([string]$st['deviceDisplayName']).ToLowerInvariant()]
+            if (-not $d) { continue }
+            if (-not $d.ringList) { $d.ringList = New-Object System.Collections.ArrayList }
+            if ($d.ringList -notcontains $rn) { [void]$d.ringList.Add($rn); $n++ }
+            if ($state -in 'error', 'conflict') { $d.ringState = 'error' }
+        }
+        [void]$out.Add((New-VdRingInfo $rn $r['qualityUpdatesDeferralPeriodInDays'] $r['deadlineForQualityUpdatesInDays'] $r['qualityUpdatesPaused'] $n))
+    }
+    foreach ($d in $Src.devices) { if ($d.ringList) { $d.ring = (@($d.ringList | Sort-Object) -join ', '); $d.Remove('ringList') } }
+    $Src.rings = $out.ToArray()
+    Write-VdLog "Intune: $($rings.Count) update rings"
+}
+function New-VdRingInfo([string]$Name, $Defer, $Deadline, $Paused, [int]$Devices) {
+    return @{ n = $Name; defer = $(if ($null -ne $Defer) { [int]$Defer } else { $null }); deadline = $(if ($null -ne $Deadline) { [int]$Deadline } else { $null }); paused = [bool]$Paused; devices = $Devices }
 }
 
 function ConvertTo-VdPlatform([string]$Os) {
@@ -113,6 +152,11 @@ function Get-VdIntuneInventory($Cfg) {
                 if ($u) { $d.dept = [string]$u['department']; $d.site = [string]$u['officeLocation']; $d.owner = [string]$u['displayName']; $d.title = [string]$u['jobTitle'] }
             }
         } catch { [void]$src.warnings.Add("Could not read user department and office (needs User.Read.All): $($_.Exception.Message)") }
+    }
+    # Update rings: which ring each Windows device is in, and the ring's deferral and deadline.
+    if ($Cfg.Intune.IncludeUpdateRings) {
+        try { Add-VdIntuneRings $auth $src }
+        catch { [void]$src.warnings.Add("Could not read Intune update rings (needs DeviceManagementConfiguration.Read.All): $($_.Exception.Message)") }
     }
     if ($Cfg.Intune.IncludeApps) {
         try {

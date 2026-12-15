@@ -163,6 +163,29 @@ function Send-VdMail($Cfg, [string]$Subject, [string]$Html) {
 
 function ConvertTo-VdHtmlText([string]$S) { return [System.Net.WebUtility]::HtmlEncode($S) }
 
+# A short email when a run fails, or when it finishes without one of its sources.
+function New-VdProblemMail([string]$Title, [string[]]$Problems, [string[]]$LogTail, [bool]$Demo) {
+    $h = { param($s) ConvertTo-VdHtmlText ([string]$s) }
+    $sb = New-Object Text.StringBuilder
+    [void]$sb.Append('<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#1a1a1a">')
+    [void]$sb.Append("<h2 style=""font-size:18px;color:#b42318"">$(& $h $Title)</h2>")
+    [void]$sb.Append("<p>Server: $(& $h $env:COMPUTERNAME). Time: $(& $h (Get-Date -Format 'yyyy-MM-dd HH:mm')).</p><ul>")
+    foreach ($p in $Problems) { [void]$sb.Append("<li>$(& $h $p)</li>") }
+    [void]$sb.Append('</ul><p>The page still shows the data of the last good run. Open Settings on the server to see the log and run again.</p>')
+    if ($LogTail -and $LogTail.Count) { [void]$sb.Append('<p><b>End of the run log</b></p><pre style="font-size:12px;background:#f4f4f4;padding:8px">' + (& $h ($LogTail -join "`r`n")) + '</pre>') }
+    [void]$sb.Append('</div>')
+    return @{ subject = "Bworld Secure$(if ($Demo) { ' (demo)' }): $Title"; html = $sb.ToString() }
+}
+function Send-VdProblemMail($Cfg, [string]$Title, [string[]]$Problems, [bool]$Demo) {
+    if (-not $Cfg -or -not $Cfg.Email.Enabled -or -not $Cfg.Email.OnFailure) { return }
+    try {
+        $tail = @()
+        if ($script:VdLogFile -and (Test-Path $script:VdLogFile)) { $tail = @(Get-Content $script:VdLogFile -Tail 15) }
+        $mail = New-VdProblemMail $Title $Problems $tail $Demo
+        Write-VdLog ('Problem email: ' + (Send-VdMail $Cfg $mail.subject $mail.html))
+    } catch { Write-VdLog "Problem email not sent: $($_.Exception.Message)" 'WARN' }
+}
+
 function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo) {
     $h = { param($s) ConvertTo-VdHtmlText ([string]$s) }
     $n = { param($x) ([int]$x).ToString('N0', [Globalization.CultureInfo]::InvariantCulture) }

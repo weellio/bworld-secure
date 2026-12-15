@@ -201,6 +201,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
 
     # Intune: cloud-managed Windows laptops (no SCCM client) and mobile devices.
     $nIntuneWin = [int]($Size * 0.18)
+    $ringCount = @{ 'Pilot ring' = 0; 'Broad ring' = 0; 'Executives ring' = 0 }
     for ($i = 1; $i -le $nIntuneWin; $i++) {
         $mix = & $weighted $clientMix[0..3]
         $build = & $buildFor $mix.fk @(0.7, 0.9)
@@ -212,6 +213,9 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
                 compliance = $(if ($rnd.NextDouble() -lt 0.85) { 'compliant' } else { 'noncompliant' }); mgmt = 'mdm'; model = (& $pick @('Surface Laptop 6', 'Surface Pro 10', 'Latitude 7440'))
                 aadId = $aad; site = (& $pick $sites); dept = (& $pick $depts) })
         $dv = $intuneDev[$intuneDev.Count - 1]; $dv.owner = & $ownerOf ($i + 3000); $dv.title = $titles[$dv.dept]
+        $rm = $i % 25
+        if ($rm -lt 3) { $dv.ring = 'Pilot ring' } elseif ($rm -lt 22) { $dv.ring = 'Broad ring' } elseif ($rm -eq 22) { $dv.ring = 'Executives ring' }
+        if ($dv.ring) { $ringCount[$dv.ring]++; if (($i % 61) -eq 0) { $dv.ringState = 'error' } }
         $sw = New-Object System.Collections.ArrayList
         [void]$sw.Add(@{ vendor = 'microsoft'; name = $mix.df; version = $build; cves = (& $osCvesFor $mix.fk $build); fix = 'Install the latest cumulative update' })
         foreach ($a in $catalog) {
@@ -261,6 +265,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
     }
     $s1 = & $mk 'sccm' 'SCCM (demo)' $sccmDev $sccmApps $sccmKbs
     $s2 = & $mk 'intune' 'Intune (demo)' $intuneDev $intuneApps (New-Object System.Collections.ArrayList)
+    $s2.rings = @((New-VdRingInfo 'Pilot ring' 0 2 $false $ringCount['Pilot ring']), (New-VdRingInfo 'Broad ring' 7 3 $false $ringCount['Broad ring']), (New-VdRingInfo 'Executives ring' 14 5 $true $ringCount['Executives ring']))
     $s3 = @{ kind = 'demo'; demoOf = 'defender'; name = 'Defender (demo)'; devices = $dfDev.ToArray(); distinctApps = @(); installs = @(); kbs = @()
         findings = $df.findings; swMeta = $df.swMeta; cveMeta = $df.cveMeta; warnings = (New-Object System.Collections.ArrayList) }
     return @($s1, $s2, $s3)

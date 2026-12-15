@@ -191,6 +191,17 @@ $top = @(Select-VdUnmatchedApps $un 10)
 Assert-Equal 'apps with no match: updates and language packs left out' 2 $top.Count
 Assert-Equal 'apps with no match: most installed first' 'Contoso Notes' $top[0].n
 
+# ---- problem email and update rings
+. (Join-Path $PSScriptRoot '..\lib\Tracking.ps1')
+$pm = New-VdProblemMail 'the run failed' @('SQL <timeout> & more') @('line one', 'line <two>') $false
+Assert-Equal 'problem mail subject' 'Bworld Secure: the run failed' $pm.subject
+Assert-True  'problem mail escapes HTML' ($pm.html.Contains('SQL &lt;timeout&gt; &amp; more') -and $pm.html.Contains('line &lt;two&gt;') -and -not $pm.html.Contains('<timeout>'))
+. (Join-Path $PSScriptRoot '..\lib\Intune.ps1')
+$ri = New-VdRingInfo 'Broad ring' 7 $null $true 12
+Assert-Equal 'ring info deferral' 7 $ri.defer
+Assert-True  'ring info: no deadline stays empty' ($null -eq $ri.deadline)
+Assert-True  'ring info paused' $ri.paused
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

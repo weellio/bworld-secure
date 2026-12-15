@@ -75,10 +75,10 @@ You need:
     - [ ] Pick 3 devices. The OS build and last seen match the SCCM console or Intune.
     - [ ] Pick 3 CVEs. The affected devices broadly match the Defender portal.
 
-14. **Turn on the daily run (optional).** In **Data collection > Daily run**, choose a time outside business hours. Select **Turn on daily run**. This creates the scheduled task `Bworld Secure - Collect`.
+14. **Turn on the scheduled run (optional).** In **Data collection > Scheduled run**, keep **Once a day** and choose a time outside business hours. Select **Turn on scheduled run**. This creates the scheduled task `Bworld Secure - Collect`.
     - With your Windows password, the run also happens when you are signed out. Bworld Secure does not keep the password.
     - Without it, the run only happens while you are signed in.
-    - To stop it, select **Turn off daily run**, or delete the task in Task Scheduler.
+    - To stop it, select **Turn off scheduled run**, or delete the task in Task Scheduler.
 
 ## Where things are
 
@@ -100,4 +100,4 @@ Do not send `config.json`, secrets, certificate files or the `data` folder. The 
 ## To stop or remove
 
 - **Stop:** close the PowerShell window.
-- **Remove:** turn off the daily run, then delete the folder. See the rollback plan in the Change Request for the rest.
+- **Remove:** turn off the scheduled run and **Run without a window**, then delete the folder. See the rollback plan in the Change Request for the rest.

@@ -120,6 +120,7 @@ GO
 | Microsoft Graph | DeviceManagementManagedDevices.Read.All | Read Intune managed devices (name, OS version, last sync, compliance) |
 | Microsoft Graph | DeviceManagementApps.Read.All | Read installed (detected) apps from the Intune app inventory report |
 | Microsoft Graph | User.Read.All | Optional. Read the name, job title, department and office of each device's primary user |
+| Microsoft Graph | DeviceManagementConfiguration.Read.All | Optional. Read Windows update rings and which devices each ring reports on. Only needed for **Read update rings**. |
 | WindowsDefenderATP | Machine.Read.All | Read Defender device list |
 | WindowsDefenderATP | Vulnerability.Read.All | Read Defender vulnerability findings per device |
 | WindowsDefenderATP | Software.Read.All | Read Defender software inventory |

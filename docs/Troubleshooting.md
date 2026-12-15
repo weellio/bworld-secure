@@ -16,10 +16,12 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 
 | What you see | What to do |
 |---|---|
-| "Data from" shows an old date | Reloading the page does not read new data. Select **Run now** in Settings, or turn on the daily run. |
+| "Data from" shows an old date | Reloading the page does not read new data. Select **Run now** in Settings, or turn on the scheduled run. |
 | The first page asks you to open Settings | No run has finished yet. Fill in Settings and select **Run now**, or select **Run with demo data**. |
 | Run now says "A collection is already running" | Wait for it to finish. The Settings page shows the step it is on. |
-| The daily run did not happen | Open Task Scheduler and look at `Bworld Secure - Collect`. To run while signed out, turn the daily run on again and enter your Windows password. |
+| The scheduled run did not happen | Open Task Scheduler and look at `Bworld Secure - Collect`. To run while signed out, turn the scheduled run on again and enter your Windows password. |
+| The page is gone after a restart of the server | Turn on **Settings > Run without a window**, with your Windows password, so it starts with the server. |
+| You do not know if Bworld Secure is running | Double-click `Start Bworld Secure.cmd`. If it already runs, it only opens the browser. |
 
 ## Feeds
 
@@ -48,6 +50,7 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | "The certificate has no usable private key for this account" | Give the run account read access to the private key, or import the certificate again with its key. |
 | Sign-in works, but a read is refused (403) | An API permission is missing, or admin consent was not granted. The list is in [Permission-Request.md](Permission-Request.md). |
 | "The Intune export job did not finish within 20 minutes" | Run again later. Intune builds the app report on its side, and it is sometimes slow. |
+| "Could not read Intune update rings" | The app registration needs DeviceManagementConfiguration.Read.All with admin consent. Or untick **Read update rings** in **Settings > Intune**. |
 | Wrong sign-in host for a government tenant | Pick the right **Cloud** under **Settings > Azure app**. |
 
 ## Results look wrong

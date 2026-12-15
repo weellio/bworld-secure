@@ -226,6 +226,7 @@ try {
         # Owner details: only written when known, to keep the data file small.
         if ($d.owner) { $o.own = $d.owner }; if ($d.title) { $o.ttl = $d.title }; if ($d.office) { $o.ofc = $d.office }
         if ($d.mgr) { $o.mgr = $d.mgr }; if ($d.ou -and $d.ou -ne $d.dept) { $o.ou = $d.ou }
+        if ($d.ring) { $o.rg = $d.ring }; if ($d.ringState) { $o.rgs = $d.ringState }
         [void]$dout.Add($o)
         if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
         foreach ($gid in $gids) { if (-not $gDevs.ContainsKey($gid)) { $gDevs[$gid] = New-Object System.Collections.ArrayList }; [void]$gDevs[$gid].Add($dout.Count - 1) }
@@ -270,6 +271,7 @@ try {
         deploy = $deploy; deployError = $deployError
         age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
         unmatched = @($res.unmatched); appNames = [int]$res.appNames
+        rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
         sla = $sla; checks = $checks; accepted = @(Get-VdAccepted)
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
@@ -304,6 +306,10 @@ try {
         } catch { Write-VdLog "Email not sent: $($_.Exception.Message)" 'WARN' }
     }
 
+    # A source that was not read: the run finished, but its devices are missing from the results.
+    $badSources = @($srcStatus | Where-Object { -not $_.ok } | ForEach-Object { "$($_.name) was not read: $($_.error)" })
+    if ($badSources.Count) { Send-VdProblemMail $cfg 'a source was not read' $badSources $useDemo }
+
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $msg = "Done in $secs s. $($sum.devices) active devices, $($sum.exposed) with at least one CVE, $($sum.kevDevices) with a known exploited CVE."
     Write-VdLog $msg
@@ -313,6 +319,7 @@ try {
     $err = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber) in $(Split-Path -Leaf $_.InvocationInfo.ScriptName))"
     Write-VdLog $err 'ERROR'
     Set-VdStatus @{ state = 'error'; phase = 'Failed'; error = $err; finished = (Get-VdIsoNow) }
+    Send-VdProblemMail $cfg 'the run failed' @($err) ([bool]$useDemo)
     $code = 1
 } finally {
     Remove-Item $lock -Force -ErrorAction SilentlyContinue

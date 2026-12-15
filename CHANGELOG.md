@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.8.0
+- **Scheduled run:** the run can now repeat every 1, 2, 4, 6, 8 or 12 hours, not only once a day. Set it in Settings > Data collection.
+- **Run without a window:** Settings > Run without a window starts Bworld Secure at sign-in, or with the server, with no PowerShell window. `Start Bworld Secure.cmd` then only opens the browser.
+- **Email when a run fails:** with the email summary on, you get an email when a run fails or a source was not read. Turn it off in Settings > Email summary.
+- **Intune status on each Windows fix:** how many Intune devices need it and when they last checked in. With the new option **Read update rings**, also their update ring, the ring's wait and deadline, and the devices in no ring. This needs the DeviceManagementConfiguration.Read.All permission.
+- New optional device column **Update ring**, and **Intune update ring** as a choice on the Groups tab.
+- NVD data is downloaded at most once every 4 hours, so a second run soon after the first is faster.
+
 ## 1.7.0
 - Faster runs. Writing the results took about 40 seconds for 5,000 devices and now takes about 5. Reading the Microsoft update data is skipped when Microsoft has not changed it since the last run.
 - New **Groups** tab: devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row to list its devices. **Copy names** copies the computer names of one group.

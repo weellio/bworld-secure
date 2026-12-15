@@ -22,7 +22,7 @@ The screenshots in this repository show demo data. The devices are made up.
 | Internet | Outbound HTTPS to the public feeds, directly or through a proxy |
 | At least one source | SCCM (SQL read access), Intune or Defender (an Entra app registration). None is needed for demo data. |
 
-Nothing is installed. To remove Bworld Secure, turn off the daily run and delete the folder.
+Nothing is installed. To remove Bworld Secure, turn off the scheduled run and **Run without a window** in Settings, then delete the folder.
 
 ## Start
 
@@ -61,7 +61,7 @@ The request, review and notice documents are templates. Replace the parts in `<a
 | FIRST EPSS | Exploit likelihood per CVE | Public daily file |
 | SCCM | Devices, OS build, model, serial, primary user, OU, site, collections, installed software, missing updates | SQL SELECT on site database views |
 | CM_SysSupport views (optional) | Owner, department, office, job title and manager of each SCCM device, and the Lenovo model name | SQL SELECT on two views in the TOOLS database |
-| Intune | Managed devices, installed apps, user department and office | Microsoft Graph, app-only sign-in |
+| Intune | Managed devices, installed apps, user department and office, and optionally update rings | Microsoft Graph, app-only sign-in |
 | Defender | Onboarded machines and their vulnerability findings | Defender for Endpoint API, app-only sign-in |
 
 The permissions each team grants are in [docs/Permission-Request.md](docs/Permission-Request.md).
@@ -87,7 +87,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
-| Settings | Every setting, Test buttons, Run now and the daily run. |
+| Settings | Every setting, Test buttons, Run now and the scheduled run. |
 
 | CVE page | Devices | Report |
 |---|---|---|
@@ -155,6 +155,21 @@ For Windows and Microsoft updates, each fix box also shows the SCCM deployment s
 
 In a device panel, the fix box also says when the install failed on that device or it waits for a restart. This is read from SCCM views. Bworld Secure does not create or change deployments.
 
+## Intune update status
+
+For a Windows update, the fix box also has an **In Intune** line. It covers devices that Intune manages and SCCM does not.
+
+- How many of them need the update, and when they last checked in. A device that has not checked in for 14 days cannot get the update.
+- **Copy not checking in** copies those computer names.
+
+Tick **Read update rings** in **Settings > Intune** to see more. It needs the Graph permission DeviceManagementConfiguration.Read.All.
+
+- The update ring of each device, with the ring's wait after release, its deadline, and whether it is paused.
+- **Devices in no update ring.** These get updates only by Windows defaults. **Copy no ring** copies their names.
+- Devices where a ring reports an error or a conflict.
+
+Bworld Secure reads the rings. It does not create or change them. The install state of each update on each Intune device is not available from Graph without Windows Update for Business reports, so it is not shown.
+
 ## Due dates and accepted risks
 
 Each vulnerability gets an **Open since** date: the first run that found it on a device. Its **Due** date is open since plus your fix-time target for its severity. A CISA due date that is sooner wins. Set the targets in **Settings > Management report**. The defaults are Critical 15 days, High 30, Medium 60 and Low 90.
@@ -168,6 +183,8 @@ Some risks you cannot fix yet, for example a business exception. Open the CVE pa
 ## Email summary
 
 Bworld Secure can send an email after each run. Fill in **Settings > Email summary** and select **Send a test email**.
+
+**Email me when a run fails** is on by default. You then also get a short email when a run fails, or when it finishes but SCCM, Intune or Defender was not read. It cannot tell you that the scheduled run never started, so check the "Data from" date on the page now and then.
 
 The email lists new known exploited CVEs, new CVEs, fixed CVEs and items past due, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
 
@@ -251,7 +268,7 @@ Set the organization name, your name, the targets and the fix-time targets in **
 ## Security
 
 - **Network:** nothing listens on the network. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
-- **Actions:** saving settings, tests, runs, updates and the daily run need a POST from the page itself.
+- **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
 - **Secrets:** encrypted for the Windows account that saved them. Sign in as the run account to enter them. Another account must enter them again.
 - **Folder:** on start, Bworld Secure locks its folder to SYSTEM, Administrators and your account.
@@ -259,9 +276,25 @@ Set the organization name, your name, the targets and the fix-time targets in **
 
 The full review for a security team is in [docs/Security-Review.md](docs/Security-Review.md).
 
-## Daily run
+## Scheduled run
 
-In **Settings > Data collection > Daily run**, pick a time and select **Turn on daily run**. This creates the scheduled task `Bworld Secure - Collect` for your account. Enter your Windows password if it should also run while you are signed out. Bworld Secure passes the password to Task Scheduler and does not keep it.
+In **Settings > Data collection > Scheduled run**, pick how often and a start time. Then select **Turn on scheduled run**. This creates the scheduled task `Bworld Secure - Collect` for your account.
+
+- **Once a day** is the default. You can also run every 12, 8, 6, 4 or 2 hours, or every hour.
+- Each run reads SCCM, Intune and Defender again. Run more often only if the DBA agrees to the extra reads.
+- Enter your Windows password if it should also run while you are signed out. Bworld Secure passes the password to Task Scheduler and does not keep it.
+- The feeds do not slow a frequent run much. NVD is downloaded at most every 4 hours, and the Microsoft data is read again only when Microsoft changes it.
+
+## Run without a window
+
+By default, Bworld Secure runs while its PowerShell window is open. To run it with no window:
+
+1. Open **Settings > Run without a window**.
+2. Optional: enter your Windows password. Then it starts with the server, also when nobody is signed in. Without the password, it starts when you sign in.
+3. Select **Start by itself, without a window**.
+4. Close the PowerShell window. The page comes back within 15 seconds.
+
+This creates the scheduled task `Bworld Secure - Page`. The page still answers only on the server itself. `Start Bworld Secure.cmd` now only opens the browser. To stop Bworld Secure, select **Stop Bworld Secure now** in the same place.
 
 You can also run a collection from a PowerShell window:
 
@@ -332,7 +365,7 @@ This checks version compare, app name matching, version ranges, product names, d
 - Linux and other non-Windows devices get app matches only from Defender.
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
-- To stop Bworld Secure, close its PowerShell window.
+- To stop Bworld Secure, close its PowerShell window. If it runs without a window, select **Stop Bworld Secure now** in Settings.
 
 ## Help and contributing
 
