@@ -60,9 +60,9 @@
   const state = {
     f: { src: 'all', plat: 'all', stale: false, possible: false, accepted: false },
     v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false, since: '' },
-    dq: '', dgrp: null, gk: 'type', gq: '', chg: 7,
+    dq: '', dgrp: null, dset: null, gk: 'type', gq: '', chg: 7,
     sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1] },
-    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200 },
+    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
   };
@@ -109,6 +109,7 @@
       for (const c of g.ci) cveGroups[c].push(g.i);
       for (const c of g.pi) cvePoss[c].push(g.i);
     }
+    state.dset = null;
     M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length, hasOwn: devices.some((d) => d.own) };
     applyAges();
     applyAccepted(ACC.length ? ACC : D.meta.accepted);
@@ -464,7 +465,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && t[0] === 'settings'));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && t[0] === 'settings'));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -1111,7 +1112,8 @@
     if (!DSTATS) deviceStats();
     const q = state.dq.toLowerCase();
     const grp = state.dgrp;
-    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!grp || groupVal(d, grp.k) === grp.v) && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q) || d.ofc.toLowerCase().includes(q)));
+    const dset = state.dset;
+    const rows = M.devices.filter((d) => AGG.mask[d.i] && (!dset || dset.ids.has(d.i)) && (!grp || groupVal(d, grp.k) === grp.v) && (!q || d.nl.includes(q) || d.ul.includes(q) || d.osLabel.toLowerCase().includes(q) || d.site.toLowerCase().includes(q) || d.dept.toLowerCase().includes(q) || d.ofc.toLowerCase().includes(q)));
     const S = DSTATS;
     const get = Object.assign(devGets((d) => d), {
       cves: (d) => S[d.i].n, kev: (d) => S[d.i].kev * 1e6 + S[d.i].risk, crit: (d) => S[d.i].crit, risk: (d) => S[d.i].risk });
@@ -1126,11 +1128,13 @@
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
       <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${grp ? `<div class="chipbar"><span class="chip">${esc(groupKeyLabel(grp.k))}: <b>${esc(groupName(grp.v))}</b></span> <button class="ghost small" id="dGrpClear" type="button">Show all devices</button></div>` : ''}
+      ${dset ? `<div class="chipbar"><span class="chip">Fix first: <b>${esc(dset.label)}</b></span> <button class="ghost small" id="dSetClear" type="button">Show all devices</button></div>` : ''}
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
     const rr = () => renderDevices(view);
     wireSort(view, 'devices', rr); wireMore(view, rr);
     rowActivate(view, 'tr[data-dev]', (tr) => openDevice(+tr.dataset.dev));
     if (grp) $('#dGrpClear', view).addEventListener('click', () => { state.dgrp = null; rr(); });
+    if (dset) $('#dSetClear', view).addEventListener('click', () => { state.dset = null; rr(); });
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
@@ -1198,6 +1202,94 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
   // ------------------------------------------------------------------ view: products
+  // ------------------------------------------------------------------ fix first
+  // The work list. The same ranked actions as the report, with the devices and the fix steps for each,
+  // and the devices that no deployment can reach right now. Everything here comes from data already read.
+  let PLANSETS = [];
+  function showDevices(label, ids) { state.dset = { label, ids: new Set(ids) }; state.dgrp = null; state.dq = ''; location.hash = '#/devices'; }
+  function renderPlan(view) {
+    if (!AGG) aggregate();
+    const R = reportModel(Object.assign({}, RPT_DEFAULTS));
+    const ds = DSTATS || deviceStats();
+    const mask = AGG.mask;
+    COPYLISTS = []; PLANSETS = [];
+    const reg = (label, ids) => { PLANSETS.push({ label, ids }); COPYLISTS.push(ids.map((i) => M.devices[i].n)); return PLANSETS.length - 1; };
+    const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>`; };
+
+    // The step at which each device loses its last known exploited CVE.
+    const rank = new Map(); R.actions.forEach((a, i) => rank.set(a.key, i));
+    const clearedAt = new Int32Array(R.actions.length + 1);
+    for (const d of M.devices) {
+      if (!mask[d.i] || !ds[d.i].kev) continue;
+      let s = -1;
+      for (const gi of d.g) { if (!R.gKev[gi]) continue; const r = rank.get(actionKey(M.groups[gi])); if (r != null && r > s) s = r; }
+      if (s >= 0) clearedAt[s]++;
+    }
+    // The groups behind each action, to show the fix steps of the biggest one.
+    const reps = new Map();
+    for (const g of M.groups) {
+      if (!g.ci.length && !g.pi.length) continue;
+      let n = 0; for (const x of g.devs) if (mask[x]) n++;
+      if (!n) continue;
+      const key = actionKey(g); const cur = reps.get(key);
+      const score = (g.kb ? 1e9 : 0) + n;
+      if (!cur || score > cur.score) reps.set(key, { g, score });
+    }
+    let left = R.withKev;
+    const shown = R.actions.slice(0, state.limit.plan);
+    const rows = shown.map((a, i) => {
+      left -= clearedAt[i];
+      const ids = Array.from(a.devs);
+      const rep = (reps.get(a.key) || {}).g;
+      const cves = Array.from(a.cves).map((c) => M.vulns[c]).sort((x, y) => y.w - x.w);
+      const cveLinks = cves.slice(0, 5).map((v) => `<a href="#/cve/${encodeURIComponent(v.id)}">${esc(v.id)}</a>${v.kev ? ' (known exploited)' : ''}`).join(', ');
+      const winOs = rep && rep.k === 'os' && /windows/i.test(rep.l);
+      const body = `<div class="plan-body">
+        ${a.fixes.size ? `<div>${Array.from(a.fixes).slice(0, 3).map(esc).join('<br>')}</div>` : ''}
+        <div class="actions">${btns(a.label, ids)}<span class="muted copymsg" aria-live="polite"></span></div>
+        ${winOs ? whereHtml(ids.map((x) => M.devices[x])) : ''}
+        ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb ? deployHtml(rep.kb, null) : ''}
+        ${rep ? fixGuide(rep, cves.length ? cves[0].id : '') : ''}
+        ${cveLinks ? `<div class="sub">Vulnerabilities it fixes: ${cveLinks}${cves.length > 5 ? `, and ${fmt(cves.length - 5)} more` : ''}</div>` : ''}
+      </div>`;
+      return `<tr data-plan="${i}"><td class="num">${i + 1}</td><td><details class="plan-item"><summary>${esc(a.label)}</summary>${body}</details></td>
+        <td class="num">${fmt(a.nDev)}</td><td class="num">${a.nKevDev ? `<b>${fmt(a.nKevDev)}</b>` : '0'}</td><td class="num">${fmt(a.kev)}</td><td class="num">${fmt(a.crit)}</td><td class="num">${fmt(left)}</td></tr>`;
+    }).join('');
+
+    // Devices that a deployment does not reach.
+    const byName = new Map(); for (const d of M.devices) if (mask[d.i]) byName.set(d.nl, d.i);
+    const fail = new Set(), rst = new Set();
+    for (const e of Object.values(D.meta.deploy || {})) {
+      for (const n of [].concat(e.fail || [])) { const x = byName.get(String(n).toLowerCase()); if (x != null) fail.add(x); }
+      for (const n of [].concat(e.rst || [])) { const x = byName.get(String(n).toLowerCase()); if (x != null) rst.add(x); }
+    }
+    for (const x of fail) rst.delete(x);
+    const pick = (fn) => M.devices.filter((d) => mask[d.i] && fn(d)).map((d) => d.i);
+    const hasRings = (D.meta.rings || []).length > 0;
+    const blocks = [
+      ['Windows version out of support', pick((d) => d.pl === 'Windows' && d.status === 'unsupported'), 'No security update exists for these. Upgrade Windows to a supported version.'],
+      ['Update install failed', Array.from(fail), 'SCCM reports a failed install. Check the device, then let it retry.'],
+      ['Waiting for a restart', Array.from(rst), 'The update is installed but not active. Restart the device.'],
+      ['No contact for 14 days or more', pick((d) => d.age != null && d.age >= 14), 'A device that is off, or off the network, gets no update. Find it or retire it.'],
+      hasRings ? ['Only in Intune, in no update ring', pick((d) => inIntune(d) && !d.src.includes('sccm') && !d.rg), 'No Intune update ring reaches these. If nothing else patches them, add them to a group that has a ring.'] : null,
+      hasRings ? ['Update ring error or conflict', pick((d) => d.rgs === 'error'), 'Intune reports that the ring did not apply. Check the ring assignment for the device.'] : null,
+    ].filter((b) => b && b[1].length);
+    const blockRows = blocks.map(([what, ids, todo]) => `<tr><td><b>${esc(what)}</b><div class="sub">${esc(todo)}</div></td><td class="num">${fmt(ids.length)}</td>
+      <td class="num">${fmt(ids.filter((x) => ds[x] && ds[x].kev).length)}</td><td class="nowrap">${btns(what, ids)} <span class="muted copymsg" aria-live="polite"></span></td></tr>`).join('');
+
+    const n5 = Math.min(5, R.actions.length); let c5 = 0; for (let i = 0; i < n5; i++) c5 += clearedAt[i];
+    view.innerHTML = `<div class="card" id="planCard"><div class="card-head"><h2>Fix first</h2><span class="sub">${R.withKev
+      ? `${fmt(R.withKev)} devices have a known exploited vulnerability. The first ${n5} ${n5 === 1 ? 'action clears' : 'actions clear'} ${fmt(c5)} of them.`
+      : 'No device has a known exploited vulnerability.'} Uses the device filters above.</span></div>
+      <div class="help">Work from the top. Select an action for its fix steps, its devices and every way to install it. <b>Left after this step</b> counts the devices that still have a known exploited vulnerability when you have done every step down to that row.</div>
+      <div class="table-wrap"><table class="data plan"><thead><tr><th class="num">#</th><th>Action</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th class="num">Known exploited CVEs</th><th class="num">Critical CVEs</th><th class="num">Left after this step</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">Nothing to fix.</td></tr>'}</tbody></table></div>${moreHtml('plan', shown.length, R.actions.length)}</div>
+      ${blockRows ? `<div class="card" id="blockCard"><div class="card-head"><h2>Devices that cannot get a fix now</h2><span class="sub">A deployment does not reach these. Clear them, or the numbers above do not move.</span></div>
+      <div class="table-wrap"><table class="data plan"><thead><tr><th>What stops the update</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th></th></tr></thead><tbody>${blockRows}</tbody></table></div></div>` : ''}`;
+    wireMore(view, () => renderPlan(view));
+    $$('[data-planset]', view).forEach((b) => b.addEventListener('click', () => { const s = PLANSETS[+b.dataset.planset]; if (s) showDevices(s.label, s.ids); }));
+  }
+
   function renderProducts(view) {
     if (!AGG) aggregate();
     const mask = AGG.mask;
@@ -1292,7 +1384,7 @@
       ${tableHtml('groups', cols, shown, (r) => `data-grp="${esc(r.v)}"`, 'No groups match.')}${moreHtml('groups', shown.length, rows.length)}</div>`;
     const rr = () => renderGroups(view);
     wireSort(view, 'groups', rr); wireMore(view, rr);
-    rowActivate(view, 'tr[data-grp]', (tr) => { state.dgrp = { k, v: tr.dataset.grp }; location.hash = '#/devices'; });
+    rowActivate(view, 'tr[data-grp]', (tr) => { state.dgrp = { k, v: tr.dataset.grp }; state.dset = null; location.hash = '#/devices'; });
     $$('[data-gcopy]', view).forEach((b) => b.addEventListener('click', () => copyNames(M.devices.filter((d) => AGG.mask[d.i] && groupVal(d, k) === b.dataset.gcopy).map((d) => d.n), $('#gMsg', view))));
     $('#gKey', view).addEventListener('change', (e) => { state.gk = e.target.value; state.gq = ''; rr(); });
     let qt; $('#gQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.gq = e.target.value.trim(); keepFocus('#gQ', rr); }, 250); });
@@ -1517,7 +1609,7 @@ body.rpt-doc{margin:28px;background:#fff}
     const types = groupStats('type').sort((a, b) => b.n - a.n);
     return { types, N, withKev, withAny, windows, st, src, current, unsupported, notDef, defOnly, stale, cves, kevCves, critCves, overdue, pastDue,
       mttr: age.mttr, closed90: age.closed90 || 0, acc: accActive(),
-      actions, top, cleared, kevProducts, targets, kevAllowed, needCurrent, tp, tk, days, gen, due: new Date(gen.getTime() + days * day), hist, cfg };
+      actions, gKev, top, cleared, kevProducts, targets, kevAllowed, needCurrent, tp, tk, days, gen, due: new Date(gen.getTime() + days * day), hist, cfg };
   }
 
   const longDate = (d) => d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -2080,6 +2172,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (r.tab === 'settings') { renderSettings(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
+    else if (r.tab === 'plan') renderPlan(view);
     else if (r.tab === 'devices') renderDevices(view);
     else if (r.tab === 'products') renderProducts(view);
     else if (r.tab === 'groups') renderGroups(view);

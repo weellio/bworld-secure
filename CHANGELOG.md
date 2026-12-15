@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.10.0
+- New **Fix first** tab: the work list. Actions are ranked by the devices with a known exploited vulnerability they fix. Each action opens with its fix steps, every way to install it, **Show devices** and **Copy names**.
+- **Left after this step** shows how many devices still have a known exploited vulnerability after each step.
+- New list **Devices that cannot get a fix now**: Windows out of support, failed installs, waiting for a restart, no contact for 14 days, no update ring, ring errors. Each row has **Show devices** and **Copy names**.
+
 ## 1.9.5
 - **Any patching method:** Bworld Secure no longer asks which tool patches a device. The setting **Windows updates on workstations come from** is gone. "Patched or not" comes from what each device reports, so it is the same for SCCM, Intune, WSUS and Windows Update.
 - A Windows fix starts with **Not patched yet**: the devices that still need it, and how many are only in SCCM, only in Intune, or in both.

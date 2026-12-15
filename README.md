@@ -84,6 +84,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | CVE page | Details, how to fix it, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
 | Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
 | Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
+| Fix first | The work list: actions ranked by the devices with a known exploited CVE they fix, with fix steps and device lists. Below it, the devices that cannot get a fix now. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
@@ -146,6 +147,27 @@ The **Groups** tab answers "who has the most to fix". Pick what to group by: wor
 - Click a row to list its devices on the Devices tab.
 - **Copy names** copies the computer names of one group, one per line.
 - Department, manager and office need owner details. See the next section.
+
+## Fix first
+
+The **Fix first** tab is the work list. It ranks actions the same way as the report: first by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities.
+
+- Select an action to open it. It shows the fix steps, every way to install it, and the vulnerabilities it fixes.
+- **Show devices** lists the devices of that action on the Devices tab. **Copy names** copies their computer names.
+- **Left after this step** counts the devices that still have a known exploited vulnerability after every step down to that row.
+
+Below the list, **Devices that cannot get a fix now** counts the devices that a deployment does not reach:
+
+| Row | Meaning |
+|---|---|
+| Windows version out of support | No security update exists. Upgrade Windows. |
+| Update install failed | SCCM reports a failed install. |
+| Waiting for a restart | The update is installed but not active. |
+| No contact for 14 days or more | The device is off, or off the network. |
+| Only in Intune, in no update ring | Needs **Read update rings**. |
+| Update ring error or conflict | Needs **Read update rings**. |
+
+The tab uses data from the last run. It needs no new permission.
 
 ## Patched or not
 
