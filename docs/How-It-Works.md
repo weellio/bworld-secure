@@ -72,8 +72,11 @@ Everything stays in the program folder on the server.
 | `data\cache\` | Last good copy of each public feed | No |
 | `data\logs\` | Run logs, last 30 kept | Counts and errors |
 | `data\update\` | Backup copies from the last 3 updates | No |
+| The read-only copy folder, when you turn it on | The page and a copy of `data\latest.js`, for other people | Yes |
 
 On start, Bworld Secure locks its folder to SYSTEM, Administrators and the account that runs it.
+
+The read-only copy is the one place where results are stored outside the program folder. It is off until you set a folder in **Settings > Read-only copy for other people**. The rights on that folder decide who can read it.
 
 ## What leaves the server
 
@@ -82,7 +85,7 @@ On start, Bworld Secure locks its folder to SYSTEM, Administrators and the accou
 - The email summary, when you turn it on. It holds counts and CVE numbers.
 - Nothing else. There is no telemetry and no call home.
 
-An update check contacts GitHub, or your file share, only when you press the button.
+An update check contacts GitHub, or your file share, only when you press the button. From GitHub it reads the newest published release, then the exact commit, and installs that commit.
 
 ## The page and its server
 
@@ -110,9 +113,13 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 | `lib\Tracking.ps1` | Open-since dates, due dates, accepted risks, data checks and the email summary |
 | `lib\Update.ps1` | Update, go back and script signing |
 | `lib\Support.ps1` | The cleaned run log for support |
+| `lib\Snapshot.ps1` | The read-only copy for other people |
 | `lib\Demo.ps1` | The made-up demo devices |
 | `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |
+| `tests\Check-Repo.ps1`, `tests\Invoke-Lint.ps1` | Script syntax, plain ASCII, needed files, and PSScriptAnalyzer |
+| `tests\Browser-Tests.py` | Browser tests of every tab, the Settings checks and the read-only copy |
+| `.github\` | The automatic checks on GitHub, and the step that publishes a release from a tag |
 
 There are no modules and no build step. Windows PowerShell 5.1 and a browser are enough.
 

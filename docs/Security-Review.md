@@ -89,6 +89,7 @@ Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Se
 - Logs keep 30 runs and contain no secrets.
 - Accepted risks (`data\accepted.json`) record who accepted each one, the reason and the end date. Only administrators of this page can add or remove them, and each change is written to the log.
 - Exports (CSV, HTML report, PDF) contain the same data and should be handled as internal data.
+- **Read-only copy (off by default).** When an administrator turns it on, each run writes the page and the results file to one folder, usually a file share. The copy holds the same device and user data as the results. It holds no settings, secrets or logs. Access is controlled only by the rights on that folder and share, so the folder owner decides who can read it. Bworld Secure checks the path, refuses the program folder, refuses a folder that already has other files, and writes only its own files. Demo results are never copied.
 
 ## Detection scripts
 
@@ -108,13 +109,14 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 | The scripts are not code-signed by default. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. To meet a signed-scripts policy, enter an internal code-signing certificate in **Settings > Updates**. Bworld Secure signs every script, and signs again after each update. |
 | An accepted risk hides a real exposure from counts and the report. | Low | Each one needs a reason and ends within one year. The report lists every accepted risk with who accepted it. |
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
-| Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. |
+| Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. From GitHub, updates install published releases by default. The log records the commit and the SHA-256 of the zip file. This record shows which code was installed. It does not protect against a taken-over GitHub account. For that, review the release and sign the scripts with your own certificate. |
+| The read-only copy puts the results on a file share. | Medium, when turned on | Leave it off, or limit read access on the share to the people who may see device and user names. Review that access like any other internal report share. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
 | Not yet tested against our live SCCM, Intune and Defender. | n/a | Run the first-run checklist under change control before relying on the numbers. |
 
 ## Checks done
 
-- 43 unit checks pass (matching logic, JSON, secret encryption).
+- 118 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings).
 - Web server checks:
   - Requests marked as from other sites are refused with 403.
   - A foreign host name (DNS rebinding) is refused with 403.
@@ -122,6 +124,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
   - A POST without the app header is refused with 400.
   - `../` paths and `config.json` are not served.
   - Security headers are present on every response.
+  - These checks are in `tests\Browser-Tests.py` and run on GitHub for every change.
 - Browser check: every page and export works with the protections on, with no console errors.
 - Update checks (25):
   - An update with a script error is refused, with no change.

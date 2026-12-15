@@ -19,6 +19,7 @@ param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
 . (Join-Path $PSScriptRoot 'lib\Correlate.ps1')
 . (Join-Path $PSScriptRoot 'lib\Demo.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
+. (Join-Path $PSScriptRoot 'lib\Snapshot.ps1')
 
 $script:VdPreferCache = [bool]$UseCache
 $lock = Join-Path $script:VdData 'collect.lock'
@@ -304,6 +305,19 @@ try {
                 Write-VdLog ('Email: ' + (Send-VdMail $cfg $mail.subject $mail.html))
             }
         } catch { Write-VdLog "Email not sent: $($_.Exception.Message)" 'WARN' }
+    }
+
+    # Read-only copy for other people, when it is switched on in Settings.
+    if ($cfg.Snapshot.Enabled) {
+        if ($useDemo) { Write-VdLog 'Read-only copy: skipped, because this run used demo data.' }
+        else {
+            Step 'Writing the read-only copy'
+            try { [void](Publish-VdSnapshot $cfg) }
+            catch {
+                Write-VdLog "Read-only copy not written: $($_.Exception.Message)" 'WARN'
+                Send-VdProblemMail $cfg 'the read-only copy was not written' @([string]$_.Exception.Message) $useDemo
+            }
+        }
     }
 
     # A source that was not read: the run finished, but its devices are missing from the results.

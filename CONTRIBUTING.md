@@ -44,6 +44,17 @@ These keep the tool safe to run on a production server.
 
 3. Start the page with `Start Bworld Secure.cmd` and look at your change in the browser.
 
+4. Run the repository checks and the browser tests:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-Repo.ps1
+   python tests\Browser-Tests.py
+   ```
+
+   The browser tests need Python and Playwright (`pip install playwright`, then `playwright install chromium`).
+
+GitHub runs the same checks on every pull request.
+
 ## Send a pull request
 
 - Keep one change per pull request.

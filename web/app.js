@@ -11,6 +11,7 @@
   const today = new Date().toISOString().slice(0, 10);
   const day = 86400000;
   let SERVER = false;
+  const SNAP = window.VULNDASH_SNAPSHOT || null;   // set only in a read-only copy on a file share
   let WHO = null;
 
   const SEV_ORDER = ['Critical', 'High', 'Medium', 'Low', 'Unknown'];
@@ -463,7 +464,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']];
+  const TABS = [['vulns', 'Vulnerabilities'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && t[0] === 'settings'));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -1706,11 +1707,16 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'SendWhen', label: 'Send', type: 'select', options: [['Always', 'After every run'], ['Changes', 'Only when something is new or fixed']] },
       { k: 'OnFailure', label: 'Email me when a run fails', type: 'bool', help: 'Also when a run finishes but SCCM, Intune or Defender was not read.' },
     ], tests: [['email', 'Send a test email']] },
+    { sec: 'Snapshot', title: 'Read-only copy for other people', fields: [
+      { k: 'Enabled', label: 'Write a read-only copy after each run', type: 'bool', help: 'Other people open the copy from a shared folder. It has no Settings and no buttons that change anything. Demo runs are not copied.' },
+      { k: 'Path', label: 'Folder', type: 'text', help: 'An empty folder, such as \\\\server\\share\\BworldSecure. People open "Bworld Secure.html" in it. The copy shows device names and user names, so give read access only to people who may see them. The account that runs Bworld Secure needs Modify rights.' },
+    ], tests: [['snapshot', 'Write the copy now']] },
     { sec: 'Web', title: 'This page', fields: [
       { k: 'Port', label: 'Port', type: 'number', help: 'The page only answers on this server (localhost).' },
     ], tests: [] },
     { sec: 'Update', title: 'Updates', update: true, fields: [
       { k: 'Source', label: 'Get updates from', type: 'text', help: 'A GitHub repository (owner/name), a folder such as \\\\server\\share\\BworldSecure, or a .zip file. In a folder of zip files, the newest zip is used.' },
+      { k: 'Channel', label: 'Install from GitHub', type: 'select', options: [['Release', 'Published releases'], ['Branch', 'The newest code on the branch']], help: 'Published releases have passed the automatic checks. The newest code can be between releases.' },
       { k: 'Branch', label: 'GitHub branch', type: 'text', help: 'Only for GitHub. Usually main.' },
       { k: 'GitHubToken', label: 'GitHub token', type: 'secret', help: 'Only for a private GitHub repository. Make a fine-grained token for this one repository with read-only access to Contents.' },
       { k: 'SigningThumbprint', label: 'Code-signing certificate thumbprint', type: 'text', help: 'Optional. For servers that only run signed scripts. After each update, every script is signed with this certificate. It must be in your personal or the computer certificate store.' },
@@ -1768,7 +1774,7 @@ body.rpt-doc{margin:28px;background:#fff}
       return `<label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}`;
     };
     const U = CFG.update || {};
-    const lastUpd = U.last ? `Last change: ${esc(U.last.from)} to ${esc(U.last.to)} on ${esc(new Date(U.last.at).toLocaleString())}.` : '';
+    const lastUpd = U.last ? `Last change: ${esc(U.last.from)} to ${esc(U.last.to)} on ${esc(new Date(U.last.at).toLocaleString())}.${U.last.commit ? ` GitHub commit ${esc(U.last.commit)}.` : ''}${U.last.sha256 ? ` Zip file SHA-256 ${esc(U.last.sha256)}.` : ''}` : '';
     const updActions = `<div class="actions"><button class="ghost" id="updCheck" type="button">Check for update</button><button class="primary" id="updInstall" type="button" hidden>Update now</button>${U.canUndo ? `<button class="ghost" id="updUndo" type="button">Go back to ${esc(U.undoTo || 'the previous version')}</button>` : ''}<button class="ghost" id="updSign" type="button">Sign scripts now</button></div>
       <div class="help">Updating keeps your settings and data. It checks the new scripts, saves a backup copy, then restarts this page.</div><div class="result" id="res-Update">${lastUpd}</div><div id="updNotes"></div>`;
     const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
@@ -1810,6 +1816,11 @@ body.rpt-doc{margin:28px;background:#fff}
       a.href = URL.createObjectURL(new Blob([$('#logText').value], { type: 'text/plain' })); a.download = 'bworld-secure-' + logFile.replace(/\.log$/, '') + '-cleaned.txt';
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });
+    const snapState = CFG.snapshot;
+    if (snapState && $('#res-Snapshot')) {
+      const so = $('#res-Snapshot'); so.className = 'result ' + (snapState.ok ? 'ok' : 'bad');
+      so.textContent = `${new Date(snapState.at).toLocaleString()}: ${snapState.ok ? snapState.message : 'Not written. ' + snapState.message}`;
+    }
     $$('[data-test]', view).forEach((b) => b.addEventListener('click', async () => {
       const sec = SCHEMA.find((s) => s.tests.some((t) => t[0] === b.dataset.test)).sec;
       const out = $(`#res-${sec}`); out.className = 'result'; out.textContent = 'Testing...'; b.disabled = true;
@@ -2011,6 +2022,7 @@ body.rpt-doc{margin:28px;background:#fff}
 
   window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
   if (D) buildModel();
+  if (SNAP) { $('#runstate').textContent = 'Read-only copy'; $('#runstate').title = 'Made ' + new Date(SNAP.at).toLocaleString(); }
   (async () => {
     if (location.protocol.startsWith('http')) {
       try { WHO = await api('api/whoami'); SERVER = !!(WHO && WHO.ok !== false && 'admin' in WHO); } catch (e) { SERVER = false; }

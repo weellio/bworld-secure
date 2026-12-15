@@ -73,6 +73,18 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | GitHub is blocked on the server | Download the zip on another computer. Put it on a file share, and enter that path in **Get updates from**. |
 | The update stopped with a script error | Nothing was changed. The new files had an error. Try again later or report it. |
 | The new version has a problem | Select **Go back to (version)** in **Settings > Updates**. |
+| "No published release was found" | The repository has no release yet, so the newest code on the branch was used. This is normal for your own copy of the repository. |
+| You need a fix that is not in a release yet | Set **Install from GitHub** to **The newest code on the branch**. Set it back after the update. |
+
+## Read-only copy
+
+| What you see | What to do |
+|---|---|
+| "(account) cannot write to (folder)" | Give that account Modify rights on the folder and on the share. A scheduled run uses the account of the scheduled task. |
+| "(folder) already has other files in it" | Use an empty folder. Bworld Secure does not write into a folder with other files. |
+| "The results are demo data" | Run with your real sources first. Demo results are never copied. |
+| The copy shows old results | Open **Settings > Read-only copy for other people**. The line under the button shows the last write and its error. |
+| A browser shows a blank page from the share | Open `Bworld Secure.html`, not a file inside `web`. Some browsers block scripts on a share that is not in the intranet zone. Ask for the share to be added to the intranet zone. |
 
 ## Detection scripts
 

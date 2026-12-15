@@ -202,6 +202,80 @@ Assert-Equal 'ring info deferral' 7 $ri.defer
 Assert-True  'ring info: no deadline stays empty' ($null -eq $ri.deadline)
 Assert-True  'ring info paused' $ri.paused
 
+# ---------------------------------------------------------------- read-only copy
+Write-Host 'Read-only copy'
+. (Join-Path $PSScriptRoot '..\lib\Snapshot.ps1')
+Assert-Equal 'share path is fine'            '' (Test-VdSnapshotPath '\\filer01\reports\BworldSecure')
+Assert-Equal 'drive path is fine'            '' (Test-VdSnapshotPath 'Q:\Reports\Bworld Secure')
+Assert-True  'empty path is refused'         ([bool](Test-VdSnapshotPath ''))
+Assert-True  'relative path is refused'      ([bool](Test-VdSnapshotPath 'reports\copy'))
+Assert-True  'path with .. is refused'       ([bool](Test-VdSnapshotPath 'Q:\Reports\..\Windows'))
+Assert-True  'web address is refused'        ([bool](Test-VdSnapshotPath 'https://example.com/share'))
+Assert-True  'server with no share is refused' ([bool](Test-VdSnapshotPath '\\filer01'))
+Assert-True  'wildcard is refused'           ([bool](Test-VdSnapshotPath 'Q:\Reports\*'))
+Assert-True  'program folder is refused'     ([bool](Test-VdSnapshotPath $script:VdRoot))
+Assert-True  'folder inside the program folder is refused' ([bool](Test-VdSnapshotPath (Join-Path $script:VdRoot 'web')))
+Assert-True  'folder above the program folder is refused'  ([bool](Test-VdSnapshotPath (Split-Path -Parent $script:VdRoot)))
+
+$snapWork = Join-Path ([IO.Path]::GetTempPath()) ('bws-test-' + [Guid]::NewGuid().ToString('N'))
+$snapData = Join-Path $snapWork 'data'; $snapOut = Join-Path $snapWork 'out'; $snapBusy = Join-Path $snapWork 'busy'
+New-Item -ItemType Directory -Force $snapData, $snapBusy | Out-Null
+$stateFile = Join-Path $script:VdData 'snapshot-state.json'
+$stateBefore = if (Test-Path -LiteralPath $stateFile) { [IO.File]::ReadAllText($stateFile) } else { $null }
+$logBefore = $script:VdLogFile
+try {
+    [IO.File]::WriteAllText((Join-Path $snapData 'latest.js'), 'window.VULNDASH = {"meta":{},"vulns":[],"groups":[],"devices":[]};')
+    [IO.File]::WriteAllText((Join-Path $snapBusy 'my-report.docx'), 'x')
+    $snapCfg = Get-VdDefaultConfig
+    $snapCfg.Snapshot.Path = $snapOut
+    $msg = Publish-VdSnapshot -Cfg $snapCfg -DataDir $snapData
+    Assert-True  'copy: start file written'   (Test-Path -LiteralPath (Join-Path $snapOut 'Bworld Secure.html'))
+    Assert-True  'copy: results written'      (Test-Path -LiteralPath (Join-Path $snapOut 'data\latest.js'))
+    Assert-True  'copy: empty history written' ([IO.File]::ReadAllText((Join-Path $snapOut 'data\history.js')) -eq 'window.VULNDASH_HISTORY = [];')
+    Assert-True  'copy: page loads the read-only marker' ([IO.File]::ReadAllText((Join-Path $snapOut 'web\index.html')).Contains('../data/snapshot.js'))
+    Assert-True  'copy: this install keeps its own page' (-not [IO.File]::ReadAllText((Join-Path $script:VdRoot 'web\index.html')).Contains('snapshot.js'))
+    $snapFiles = @(Get-ChildItem -LiteralPath $snapOut -Recurse -File | ForEach-Object { $_.Name })
+    Assert-True  'copy: no settings, logs or cache' (-not ($snapFiles | Where-Object { $_ -match 'config|\.log$|status|accepted|\.ps1$|\.cmd$' }))
+    Assert-Equal 'copy: file count' 11 $snapFiles.Count
+    $msg2 = Publish-VdSnapshot -Cfg $snapCfg -DataDir $snapData
+    Assert-True  'copy: a second write to its own folder works' ($msg2 -eq $msg)
+    $snapCfg.Snapshot.Path = $snapBusy
+    $err = ''; try { [void](Publish-VdSnapshot -Cfg $snapCfg -DataDir $snapData) } catch { $err = "$_" }
+    Assert-True  'copy: a folder with other files is refused' ($err -match 'already has other files')
+    Assert-Equal 'copy: nothing added to that folder' 1 @(Get-ChildItem -LiteralPath $snapBusy -Force).Count
+    [IO.File]::WriteAllText((Join-Path $snapData 'status.json'), '{"demo":true}')
+    $snapCfg.Snapshot.Path = (Join-Path $snapWork 'demo')
+    $err = ''; try { [void](Publish-VdSnapshot -Cfg $snapCfg -DataDir $snapData) } catch { $err = "$_" }
+    Assert-True  'copy: demo results are refused' ($err -match 'demo data')
+    Assert-True  'copy: no folder made for demo results' (-not (Test-Path -LiteralPath $snapCfg.Snapshot.Path))
+} finally {
+    Remove-Item -LiteralPath $snapWork -Recurse -Force -ErrorAction SilentlyContinue
+    if ($null -ne $stateBefore) { [IO.File]::WriteAllText($stateFile, $stateBefore, (New-Object Text.UTF8Encoding($false))) }
+    elseif (Test-Path -LiteralPath $stateFile) { Remove-Item -LiteralPath $stateFile -Force }
+}
+
+# ---------------------------------------------------------------- updates
+Write-Host 'Updates'
+. (Join-Path $PSScriptRoot '..\lib\Update.ps1')
+$uc = Get-VdDefaultConfig
+Assert-Equal 'default update channel' 'Release' $uc.Update.Channel
+$us = Get-VdUpdateSource $uc
+Assert-Equal 'GitHub source kind' 'github' $us.kind
+Assert-Equal 'GitHub source channel' 'Release' $us.channel
+$uc.Update.Channel = 'Branch'; $uc.Update.Source = 'https://github.com/example-org/example-repo.git'
+$us = Get-VdUpdateSource $uc
+Assert-Equal 'branch channel' 'Branch' $us.channel
+Assert-Equal 'owner from a full address' 'example-org' $us.owner
+Assert-Equal 'repository from a full address' 'example-repo' $us.repo
+$uc.Update.Channel = 'Something else'
+Assert-Equal 'unknown channel falls back to releases' 'Release' (Get-VdUpdateSource $uc).channel
+$script:VdUpdPinned = @{ key = 'example-org/example-repo|Release|main'; use = 'abc'; at = [DateTime]::UtcNow.AddMinutes(-5) }
+Assert-Equal 'a fresh check is reused for the install' 'abc' (Get-VdPinnedRef $uc (Get-VdUpdateSource $uc)).use
+$script:VdUpdPinned = $null
+$notes = Get-VdReleaseNotes "## 99.0.0`n- A new thing`n- Another`n## 0.1.0`n- Old"
+Assert-Equal 'release notes: only newer versions' 1 $notes.Count
+Assert-Equal 'release notes: items' 2 $notes[0].items.Count
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

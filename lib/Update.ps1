@@ -6,7 +6,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $script:VdUpdDir = Join-Path $script:VdData 'update'
 # Top-level names an update never copies, backs up or replaces.
-$script:VdUpdSkip = @('config.json', 'data', '.git', '.vscode')
+$script:VdUpdSkip = @('config.json', 'data', '.git', '.github', '.vscode')
 
 function Get-VdUpdateSource($Cfg) {
     $src = ([string]$Cfg.Update.Source).Trim()
@@ -14,7 +14,8 @@ function Get-VdUpdateSource($Cfg) {
     $isPath = $src -match '^[a-zA-Z]:' -or $src.StartsWith('\\')
     if (-not $isPath -and $src -match '^(?:https?://github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$') {
         $branch = ([string]$Cfg.Update.Branch).Trim(); if (-not $branch) { $branch = 'main' }
-        return @{ kind = 'github'; owner = $Matches[1]; repo = $Matches[2]; branch = $branch; label = "GitHub $($Matches[1])/$($Matches[2]) ($branch)" }
+        $channel = if ([string]$Cfg.Update.Channel -eq 'Branch') { 'Branch' } else { 'Release' }
+        return @{ kind = 'github'; owner = $Matches[1]; repo = $Matches[2]; branch = $branch; channel = $channel; label = "GitHub $($Matches[1])/$($Matches[2]) ($branch)" }
     }
     if (-not $isPath) { throw 'Use a GitHub repository (owner/name), a full folder path such as \\server\share\BworldSecure, or a full path to a .zip file.' }
     if (-not (Test-Path -LiteralPath $src)) { throw "$src was not found. Check the path, and that $([Security.Principal.WindowsIdentity]::GetCurrent().Name) can read it." }
@@ -37,13 +38,14 @@ function Get-VdGitHubHeaders($Cfg, [string]$Accept) {
 }
 
 # Turns GitHub's answers into steps the reader can act on.
-function Invoke-VdGitHub($Cfg, $Src, [string]$Uri, [string]$Accept, [string]$OutFile) {
+function Invoke-VdGitHub($Cfg, $Src, [string]$Uri, [string]$Accept, [string]$OutFile, [switch]$NullOn404) {
     $p = @{ Uri = $Uri; Headers = (Get-VdGitHubHeaders $Cfg $Accept); Retries = 1; TimeoutSec = 120 }
     if ($OutFile) { $p.OutFile = $OutFile }
     try { return Invoke-VdRequest @p }
     catch {
         $m = $_.Exception.Message
         $name = "$($Src.owner)/$($Src.repo)"
+        if ($NullOn404 -and $m -match '^HTTP 404') { return $null }
         if ($m -match '^HTTP 404') {
             if (-not $p.Headers.ContainsKey('Authorization')) { throw "GitHub did not find $name. For a private repository, add a GitHub token." }
             throw "GitHub did not find $name on branch $($Src.branch), or the token cannot read it. The token needs read access to Contents of this repository."
@@ -52,6 +54,38 @@ function Invoke-VdGitHub($Cfg, $Src, [string]$Uri, [string]$Accept, [string]$Out
         if ($m -match '^HTTP 403') { throw "GitHub refused the request: $m" }
         throw
     }
+}
+
+# Finds what to install from GitHub: the newest published release, or the newest code on the branch.
+# Then it reads the exact commit, so the check and the install use the same code.
+function Resolve-VdGitHubRef($Cfg, $S) {
+    $base = "https://api.github.com/repos/$($S.owner)/$($S.repo)"
+    $ref = $S.branch; $what = "branch $($S.branch)"; $note = ''
+    if ($S.channel -eq 'Release') {
+        $r = Invoke-VdGitHub $Cfg $S "$base/releases/latest" 'application/vnd.github+json' '' -NullOn404
+        $tag = ''
+        if ($r -and $r.Content) { $tag = [string](ConvertFrom-VdJson $r.Content)['tag_name'] }
+        if ($tag -and $tag -match '^[A-Za-z0-9._-]{1,100}$') { $ref = $tag; $what = "release $tag" }
+        else { $note = " No published release was found, so the newest code on branch $($S.branch) was used." }
+    }
+    $sha = ''
+    try {
+        $c = (Invoke-VdGitHub $Cfg $S "$base/commits/$([Uri]::EscapeDataString($ref))" 'application/vnd.github.sha').Content
+        if ($c -and $c.Trim() -match '^[0-9a-f]{40}$') { $sha = $c.Trim() }
+    } catch { $sha = '' }
+    $use = if ($sha) { $sha } else { $ref }
+    $label = "GitHub $($S.owner)/$($S.repo) ($what$(if ($sha) { ', commit ' + $sha.Substring(0, 7) }))"
+    return @{ ref = $ref; sha = $sha; use = $use; what = $what; note = $note; label = $label; key = "$($S.owner)/$($S.repo)|$($S.channel)|$($S.branch)"; at = [DateTime]::UtcNow }
+}
+
+# The install uses the commit that the last check showed, when that check is less than an hour old.
+$script:VdUpdPinned = $null
+function Get-VdPinnedRef($Cfg, $S) {
+    $p = $script:VdUpdPinned
+    $key = "$($S.owner)/$($S.repo)|$($S.channel)|$($S.branch)"
+    if ($p -and $p.key -eq $key -and ([DateTime]::UtcNow - $p.at).TotalMinutes -lt 60) { return $p }
+    $script:VdUpdPinned = Resolve-VdGitHubRef $Cfg $S
+    return $script:VdUpdPinned
 }
 
 function Get-VdVersionFromText([string]$Text) {
@@ -101,7 +135,10 @@ function Get-VdUpdateInfo($Cfg) {
     $s = Get-VdUpdateSource $Cfg
     switch ($s.kind) {
         'github' {
-            $u = "https://api.github.com/repos/$($s.owner)/$($s.repo)/contents/lib/Common.ps1?ref=$([Uri]::EscapeDataString($s.branch))"
+            $g = Resolve-VdGitHubRef $Cfg $s
+            $script:VdUpdPinned = $g
+            $s.label = $g.label
+            $u = "https://api.github.com/repos/$($s.owner)/$($s.repo)/contents/lib/Common.ps1?ref=$([Uri]::EscapeDataString($g.use))"
             $text = (Invoke-VdGitHub $Cfg $s $u 'application/vnd.github.raw').Content
         }
         'folder' { $text = [IO.File]::ReadAllText((Join-Path $s.path 'lib\Common.ps1'), [Text.Encoding]::UTF8) }
@@ -113,7 +150,7 @@ function Get-VdUpdateInfo($Cfg) {
     if ($newer) {
         try {
             $log = switch ($s.kind) {
-                'github' { (Invoke-VdGitHub $Cfg $s "https://api.github.com/repos/$($s.owner)/$($s.repo)/contents/CHANGELOG.md?ref=$([Uri]::EscapeDataString($s.branch))" 'application/vnd.github.raw').Content }
+                'github' { (Invoke-VdGitHub $Cfg $s "https://api.github.com/repos/$($s.owner)/$($s.repo)/contents/CHANGELOG.md?ref=$([Uri]::EscapeDataString($g.use))" 'application/vnd.github.raw').Content }
                 'folder' { $f = Join-Path $s.path 'CHANGELOG.md'; if (Test-Path -LiteralPath $f) { [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) } else { '' } }
                 'zip' { Read-VdZipText $s.path 'CHANGELOG.md' }
             }
@@ -121,7 +158,8 @@ function Get-VdUpdateInfo($Cfg) {
         } catch { $notes = @() }
     }
     $msg = if ($newer) { "Version $latest is ready to install. This server runs $($script:VdVersion)." } else { "You have the latest version ($($script:VdVersion))." }
-    return @{ ok = $true; current = $script:VdVersion; latest = $latest; newer = $newer; source = $s.label; message = "$msg Source: $($s.label)"; notes = $notes }
+    $note = if ($s.kind -eq 'github') { $g.note } else { '' }
+    return @{ ok = $true; current = $script:VdVersion; latest = $latest; newer = $newer; source = $s.label; message = "$msg Source: $($s.label).$note"; notes = $notes }
 }
 
 # Copies every file from $From to $To, except the names in VdUpdSkip at the top level.
@@ -149,7 +187,7 @@ function Test-VdUpdatePackage([string]$Dir) {
         if ($sub.Count -ne 1) { throw 'The update is not a Bworld Secure package. lib\Common.ps1 is missing.' }
         $root = $sub[0].FullName
     }
-    foreach ($need in 'Serve.ps1', 'Collect.ps1', 'lib\Common.ps1', 'lib\Update.ps1', 'lib\Support.ps1', 'web\index.html', 'web\app.js') {
+    foreach ($need in 'Serve.ps1', 'Collect.ps1', 'lib\Common.ps1', 'lib\Update.ps1', 'lib\Support.ps1', 'lib\Snapshot.ps1', 'web\index.html', 'web\app.js') {
         if (-not (Test-Path -LiteralPath (Join-Path $root $need))) { throw "The update is missing $need. Nothing was changed." }
     }
     $bad = @()
@@ -180,16 +218,21 @@ function Install-VdUpdate($Cfg) {
     $stage = Join-Path $script:VdUpdDir 'staging'
     if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     New-Item -ItemType Directory -Force $stage | Out-Null
+    $hash = ''; $commit = ''
     try {
         switch ($s.kind) {
             'github' {
                 $zip = Join-Path $script:VdUpdDir 'download.zip'
-                $u = "https://api.github.com/repos/$($s.owner)/$($s.repo)/zipball/$([Uri]::EscapeDataString($s.branch))"
+                $g = Get-VdPinnedRef $Cfg $s
+                $script:VdUpdPinned = $null
+                $s.label = $g.label; $commit = $g.sha
+                $u = "https://api.github.com/repos/$($s.owner)/$($s.repo)/zipball/$([Uri]::EscapeDataString($g.use))"
                 [void](Invoke-VdGitHub $Cfg $s $u 'application/vnd.github+json' $zip)
+                $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
                 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
                 Remove-Item -LiteralPath $zip -Force
             }
-            'zip' { [IO.Compression.ZipFile]::ExtractToDirectory($s.path, $stage) }
+            'zip' { $hash = (Get-FileHash -LiteralPath $s.path -Algorithm SHA256).Hash.ToLowerInvariant(); [IO.Compression.ZipFile]::ExtractToDirectory($s.path, $stage) }
             'folder' { [void](Copy-VdAppFiles $s.path $stage) }
         }
         $pkg = Test-VdUpdatePackage $stage
@@ -207,8 +250,10 @@ function Install-VdUpdate($Cfg) {
         $signNote = ''
         if ($Cfg.Update.SigningThumbprint) { try { $signNote = ' ' + (Invoke-VdSignScripts $Cfg) } catch { $signNote = " The scripts were not signed: $($_.Exception.Message)" } }
         Get-VdUpdateBackups | Select-Object -Skip 3 | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
-        Write-VdJsonFile (Join-Path $script:VdUpdDir 'last.json') @{ from = $old; to = $pkg.version; at = (Get-VdIsoNow); source = $s.label; files = $n }
+        Write-VdJsonFile (Join-Path $script:VdUpdDir 'last.json') @{ from = $old; to = $pkg.version; at = (Get-VdIsoNow); source = $s.label; files = $n; sha256 = $hash; commit = $commit }
         Write-VdLog "Updated Bworld Secure from $old to $($pkg.version) ($n files) from $($s.label). Backup: $backup"
+        if ($commit) { Write-VdLog "Update package: GitHub commit $commit" }
+        if ($hash) { Write-VdLog "Update package: zip file SHA-256 $hash" }
         return @{ ok = $true; from = $old; to = $pkg.version; message = "Updated from $old to $($pkg.version).$signNote Restarting..." }
     } finally {
         if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }

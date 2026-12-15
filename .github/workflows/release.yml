@@ -1,0 +1,30 @@
+name: Release
+
+# A tag such as v1.9.0 makes a published release, after the checks pass.
+# Settings > Updates installs published releases by default.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Check and publish
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        shell: powershell
+        run: .\tests\Check-Repo.ps1
+      - name: Unit checks
+        shell: powershell
+        run: .\tests\Run-Tests.ps1
+      - name: Publish the release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: .\.github\scripts\Publish-Release.ps1

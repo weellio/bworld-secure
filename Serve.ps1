@@ -17,6 +17,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Support.ps1')
+. (Join-Path $PSScriptRoot 'lib\Snapshot.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -72,7 +73,7 @@ function Read-VdBody($Ctx) {
 $script:Choices = @{
     'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
     'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
-    'Email.SendWhen' = @('Always', 'Changes')
+    'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch')
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535) }
@@ -86,7 +87,7 @@ function Get-VdPublicConfig($Cfg) {
             else { $out[$sec][$k] = $Cfg[$sec][$k] }
         }
     }
-    return @{ ok = $true; config = $out; secretsSet = $set; path = $script:VdRoot; version = $script:VdVersion; update = (Get-VdUpdateState) }
+    return @{ ok = $true; config = $out; secretsSet = $set; path = $script:VdRoot; version = $script:VdVersion; update = (Get-VdUpdateState); snapshot = (Get-VdSnapshotState) }
 }
 
 # Applies posted values onto a copy of the saved config. Blank secrets keep the saved value.
@@ -124,6 +125,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
                 $s = $parts -join ','
             }
             if ($name -eq 'Sccm.ToolsDatabase' -and $s -and $s -notmatch '^[A-Za-z0-9_-]{1,128}$') { [void]$errors.Add('The CM_SysSupport database name can only use letters, numbers, - and _ (for example TOOLS).'); continue }
+            if ($name -eq 'Snapshot.Path' -and $s) { $why = Test-VdSnapshotPath $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
             if ($name -eq 'Azure.CertThumbprint' -or $name -eq 'Update.SigningThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
             if ($name -eq 'General.AppMappings') {
@@ -134,6 +136,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
             $cfg[$sec][$k] = $s
         }
     }
+    if ($cfg.Snapshot.Enabled -and -not $cfg.Snapshot.Path) { [void]$errors.Add('Fill in the folder for the read-only copy, or switch it off.') }
     return @{ cfg = $cfg; errors = $errors }
 }
 
@@ -244,6 +247,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'sccm'     { return Test-VdSccm $Cfg }
         'intune'   { return Test-VdIntune $Cfg }
         'defender' { return Test-VdDefender $Cfg }
+        'snapshot' { return Publish-VdSnapshot $Cfg }
         'email'    { return Send-VdMail $Cfg 'Bworld Secure test email' '<p style="font-family:Segoe UI,Arial,sans-serif">This is a test from Bworld Secure. The daily summary will look like this message: same sender, same people.</p>' }
         'nvd' {
             $h = @{}; $key = Get-VdSecret $Cfg 'General' 'NvdApiKey'

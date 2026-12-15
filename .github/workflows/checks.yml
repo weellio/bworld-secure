@@ -1,0 +1,46 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Script and unit checks
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        shell: powershell
+        run: .\tests\Check-Repo.ps1
+      - name: Unit checks
+        shell: powershell
+        run: .\tests\Run-Tests.ps1
+      - name: Script analyzer
+        shell: powershell
+        run: .\tests\Invoke-Lint.ps1
+
+  browser:
+    name: Browser tests
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the test browser
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+      - name: Make demo results
+        shell: powershell
+        run: .\Collect.ps1 -Demo -DemoSize 500
+      - name: Browser tests
+        run: python tests\Browser-Tests.py

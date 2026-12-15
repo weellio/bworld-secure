@@ -1,0 +1,272 @@
+"""Browser tests for the Bworld Secure page.
+
+Needs Python 3 and Playwright:
+    pip install playwright
+    playwright install chromium
+
+Run from any folder:
+    python tests\\Browser-Tests.py
+
+The tests use the results that are already in data\\. With no results, they make demo results first.
+They use the page that is already running, or start their own and stop it at the end.
+They never save settings, never start a data collection on real sources and never make a scheduled task.
+"""
+import http.client
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+PS = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']
+fails = 0
+errors = []
+
+
+def check(name, ok):
+    global fails
+    print(('PASS  ' if ok else 'FAIL  ') + name)
+    if not ok:
+        fails += 1
+
+
+def port():
+    try:
+        return int(json.loads((ROOT / 'config.json').read_text(encoding='utf-8-sig'))['Web']['Port'])
+    except Exception:
+        return 5525
+
+
+PORT = port()
+BASE = 'http://localhost:%d/' % PORT
+
+
+def raw(method, path, headers=None, body=None, host='localhost'):
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=15)
+    h = {'Host': '%s:%d' % (host, PORT)}
+    h.update(headers or {})
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    data = r.read()
+    out = (r.status, dict(r.getheaders()), data)
+    c.close()
+    return out
+
+
+def answers():
+    try:
+        return raw('GET', '/api/whoami', {'Sec-Fetch-Site': 'same-origin'})[0] == 200
+    except Exception:
+        return False
+
+
+def start_server():
+    """Returns the process we started, or None when a page was already running."""
+    if answers():
+        print('Using the page that is already running on port %d.' % PORT)
+        return None
+    log = open(os.path.join(tempfile.gettempdir(), 'bworld-secure-test-serve.log'), 'w')
+    proc = subprocess.Popen(PS + [str(ROOT / 'Serve.ps1')], stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT))
+    for _ in range(60):
+        if answers():
+            print('Started the page on port %d.' % PORT)
+            return proc
+        if proc.poll() is not None:
+            break
+        time.sleep(1)
+    proc.kill()
+    raise SystemExit('The page did not start. See ' + log.name)
+
+
+def security_checks():
+    print('\nRequests the page must refuse')
+    cases = [
+        ('page loads', 'GET', '/', {'Sec-Fetch-Site': 'none'}, None, 'localhost', 200),
+        ('results load for the page itself', 'GET', '/data/latest.js', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 200),
+        ('another website cannot load the results', 'GET', '/data/latest.js', {'Sec-Fetch-Site': 'cross-site'}, None, 'localhost', 403),
+        ('another localhost app cannot load the results', 'GET', '/data/latest.js', {'Sec-Fetch-Site': 'same-site'}, None, 'localhost', 403),
+        ('GET cannot start a run', 'GET', '/api/run', {}, None, 'localhost', 405),
+        ('GET cannot change the schedule', 'GET', '/api/schedule', {}, None, 'localhost', 405),
+        ('GET cannot change the page task', 'GET', '/api/pagetask', {}, None, 'localhost', 405),
+        ('GET cannot install an update', 'GET', '/api/update/install', {}, None, 'localhost', 405),
+        ('preflight from another origin', 'OPTIONS', '/api/run', {'Origin': 'https://evil.example'}, None, 'localhost', 403),
+        ('POST without the app header', 'POST', '/api/settings', {'Content-Type': 'text/plain'}, '{}', 'localhost', 400),
+        ('POST from another origin', 'POST', '/api/run', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{}', 'localhost', 403),
+        ('another host name (DNS rebinding)', 'GET', '/api/settings', {}, None, 'evil.example', 403),
+        ('POST to a file', 'POST', '/data/latest.js', {'X-BworldSecure': '1'}, '{}', 'localhost', 405),
+        ('the settings file is not served', 'GET', '/config.json', {}, None, 'localhost', 404),
+    ]
+    for name, m, p, h, b, host, want in cases:
+        st = raw(m, p, h, b, host)[0]
+        check('%s (%d, want %d)' % (name, st, want), st == want)
+    hdrs = raw('GET', '/', {'Sec-Fetch-Site': 'none'})[1]
+    for k in ('Content-Security-Policy', 'X-Frame-Options', 'X-Content-Type-Options', 'Cross-Origin-Resource-Policy'):
+        check('header ' + k, k in hdrs)
+    st, _, data = raw('GET', '/api/settings', {'Sec-Fetch-Site': 'same-origin'})
+    cfg = json.loads(data.decode('utf-8'))['config']
+    secrets = [cfg['General']['NvdApiKey'], cfg['Sccm']['SqlPassword'], cfg['Azure']['ClientSecret'], cfg['Update']['GitHubToken'], cfg['Email']['SmtpPassword']]
+    check('settings never return a saved secret', all(s == '' for s in secrets))
+
+
+POST = "(a) => fetch(a[0], {method:'POST', headers:{'Content-Type':'application/json','X-BworldSecure':'1'}, body: JSON.stringify(a[1])}).then(r => r.json())"
+
+
+def page_checks(p):
+    b = p.chromium.launch()
+    ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, bypass_csp=True, accept_downloads=True)
+    ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
+    pg = ctx.new_page()
+    pg.set_default_timeout(15000)
+    pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+    pg.on('pageerror', lambda e: errors.append('pageerror ' + str(e)))
+
+    print('\nVulnerabilities')
+    pg.goto(BASE, wait_until='domcontentloaded', timeout=10000)
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    pg.wait_for_timeout(1000)
+    n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
+    check('the list has rows (%d)' % n, n > 0)
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,devices,products,groups,coverage,report,settings')
+    t = pg.inner_text('#chgCard')
+    check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
+    rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
+    check('Workstations and servers card has rows (%d)' % len(rows), len(rows) >= 1)
+    cve = pg.evaluate("() => document.querySelector('#vulnList tr[data-cve]').dataset.cve")
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c)", arg=cve)
+    check('a vulnerability page opens (' + cve + ')', True)
+
+    print('\nGroups and Devices')
+    pg.goto(BASE + '#/groups', wait_until='domcontentloaded')
+    pg.wait_for_selector('#gKey')
+    opts = pg.evaluate("() => Array.from(document.querySelectorAll('#gKey option')).map(o => o.value)")
+    check('group by type, department, manager and update ring', all(k in opts for k in ['type', 'dept', 'mgr', 'rg']))
+    first = pg.evaluate("() => { const r = document.querySelector('tr[data-grp]'); return [r.dataset.grp, +r.children[1].textContent.replace(/,/g,'')]; }")
+    pg.click('tr[data-grp] [data-gcopy]')
+    pg.wait_for_timeout(400)
+    clip = pg.evaluate("() => navigator.clipboard.readText()")
+    check('Copy names copies the whole group (%d names)' % first[1], len(clip.split()) == first[1])
+    pg.click('tr[data-grp] td:first-child')
+    pg.wait_for_selector('#dGrpClear')
+    sub = pg.inner_text('.card-head .sub')
+    check('Devices shows only that group', sub.startswith('{:,} device'.format(first[1])))
+    pg.click('#dGrpClear')
+    pg.wait_for_timeout(400)
+    check('the group filter clears', pg.query_selector('#dGrpClear') is None)
+
+    print('\nProducts and Report')
+    pg.click('#tabs button[data-tab="products"]')
+    pg.wait_for_selector('#unmCard')
+    pg.click('#unmCard summary')
+    pg.wait_for_timeout(300)
+    check('apps with no match are listed', pg.evaluate("() => document.querySelectorAll('#unmCard tbody tr').length") >= 1)
+    with pg.expect_download(timeout=10000) as d:
+        pg.click('#unmExport')
+    check('apps with no match export as CSV', d.value.suggested_filename.startswith('apps-with-no-match-'))
+    pg.click('#tabs button[data-tab="report"]')
+    pg.wait_for_function("() => document.querySelector('#view').textContent.includes('Workstations and servers')")
+    check('the report has the device type table', True)
+    pg.click('#tabs button[data-tab="coverage"]')
+    pg.wait_for_timeout(800)
+    check('Coverage renders', len(pg.inner_text('#view')) > 100)
+
+    print('\nSettings')
+    pg.goto(BASE + '#/settings', wait_until='domcontentloaded')
+    pg.wait_for_selector('#schedEvery')
+    pg.wait_for_selector('#pageCard')
+    check('Scheduled run has 7 choices', pg.evaluate("() => document.querySelectorAll('#schedEvery option').length") == 7)
+    check('Read-only copy settings are present', pg.query_selector('#cfg-Snapshot-Enabled') is not None and pg.query_selector('#cfg-Snapshot-Path') is not None)
+    check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
+    check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
+    check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
+    # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.
+    seen = len(errors)
+    bad = [
+        ('a run every 5 hours', 'api/settings', {'General': {'ScheduleEvery': 5}}),
+        ('an unknown update channel', 'api/settings', {'Update': {'Channel': 'Nightly'}}),
+        ('a read-only copy folder that is not a full path', 'api/settings', {'Snapshot': {'Path': 'reports\\copy'}}),
+        ('a read-only copy folder with ..', 'api/settings', {'Snapshot': {'Path': 'C:\\Reports\\..\\Windows'}}),
+        ('a read-only copy inside the program folder', 'api/settings', {'Snapshot': {'Path': str(ROOT / 'web')}}),
+        ('a read-only copy switched on with no folder', 'api/settings', {'Snapshot': {'Enabled': True, 'Path': ''}}),
+        ('a branch name with odd characters', 'api/settings', {'Update': {'Branch': 'main;calc'}}),
+        ('a schedule every 5 hours', 'api/schedule', {'enable': True, 'time': '05:30', 'password': '', 'every': 5}),
+    ]
+    for name, path, body in bad:
+        r = pg.evaluate(POST, [path, body])
+        check('refuses ' + name, r.get('ok') is False and bool(r.get('error')))
+    for name in ['..%2F..%2Fconfig.json', 'web-20261214-015224.log', 'collect-99999999-999999.log']:
+        r = pg.evaluate("(u) => fetch(u).then(r => r.json())", 'api/log?name=' + name)
+        check('run log refuses the name ' + name, r.get('ok') is False and 'text' not in r)
+    pg.wait_for_timeout(300)
+    del errors[seen:]
+    if pg.evaluate("() => document.querySelectorAll('#logPick option').length"):
+        pg.click('#logShow')
+        pg.wait_for_function("() => !document.querySelector('#logText').hidden")
+        check('the cleaned run log shows', 'cleaned run log: collect-' in pg.input_value('#logText'))
+    b.close()
+
+
+def snapshot_checks(p):
+    print('\nRead-only copy')
+    out = tempfile.mkdtemp(prefix='bworld-secure-copy-')
+    try:
+        r = subprocess.run(PS + [str(ROOT / 'tests' / 'New-TestSnapshot.ps1'), '-Path', out], capture_output=True, text=True, cwd=str(ROOT))
+        check('the copy is written', r.returncode == 0 and os.path.exists(os.path.join(out, 'Bworld Secure.html')))
+        if r.returncode != 0:
+            print(r.stdout[-600:], r.stderr[-600:])
+            return
+        names = sorted(os.listdir(out))
+        check('the folder holds only the page and the results', names == ['Bworld Secure.html', 'bworld-secure-snapshot.txt', 'data', 'web'])
+        check('no settings file in the copy', not any('config' in f.lower() for _, _, fs in os.walk(out) for f in fs))
+        b = p.chromium.launch()
+        pg = b.new_page(viewport={'width': 1440, 'height': 1100})
+        pg.set_default_timeout(15000)
+        pg.on('console', lambda m: errors.append('copy: ' + m.text) if m.type == 'error' else None)
+        pg.on('pageerror', lambda e: errors.append('copy pageerror ' + str(e)))
+        pg.goto(Path(out, 'Bworld Secure.html').as_uri(), wait_until='domcontentloaded', timeout=10000)
+        pg.wait_for_selector('#vulnList tr[data-cve]')
+        tabs = pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab)")
+        check('the copy has no Settings tab', 'settings' not in tabs and 'vulns' in tabs)
+        check('the copy says it is read-only', pg.inner_text('#runstate') == 'Read-only copy')
+        pg.evaluate("() => { location.hash = '#/settings'; }")
+        pg.wait_for_timeout(500)
+        check('the Settings address shows the list, not Settings', pg.query_selector('#saveBtn') is None)
+        pg.click('#tabs button[data-tab="devices"]')
+        pg.wait_for_timeout(800)
+        check('Devices renders in the copy', len(pg.inner_text('#view')) > 100)
+        b.close()
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
+def main():
+    if not (ROOT / 'data' / 'latest.js').exists():
+        print('No results yet. Making demo results (this downloads the public vulnerability feeds)...')
+        r = subprocess.run(PS + [str(ROOT / 'Collect.ps1'), '-Demo'], cwd=str(ROOT))
+        if r.returncode != 0:
+            raise SystemExit('The demo run failed.')
+    proc = start_server()
+    try:
+        security_checks()
+        with sync_playwright() as p:
+            page_checks(p)
+            snapshot_checks(p)
+    finally:
+        if proc is not None:
+            proc.kill()
+    print('\nBrowser console errors: %d' % len(errors))
+    for e in errors:
+        print('  ' + e[:300])
+    check('no errors in the browser console', not errors)
+    print('\n%s' % ('All browser tests passed.' if not fails else '%d browser tests FAILED.' % fails))
+    sys.exit(1 if fails else 0)
+
+
+if __name__ == '__main__':
+    main()

@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.0
+- **Read-only copy for other people:** Settings > Read-only copy writes the page and the newest results to a shared folder after each run. Other people open `Bworld Secure.html` there. The copy has no Settings and no buttons that change anything. It is off until you switch it on.
+- **Updates install published releases:** Settings > Updates now installs the newest published release, not the newest code on the branch. Each release has passed the automatic checks. Choose **The newest code on the branch** to keep the old way.
+- **Update record:** the update installs the exact code that **Check for update** showed. The log and Settings > Updates show the GitHub commit and the SHA-256 of the downloaded zip file, for your change record.
+- **Automatic checks on GitHub:** every change is checked for script errors, runs the unit checks and the browser tests, and is checked by PSScriptAnalyzer.
+- **Browser tests in the repository:** `tests\Browser-Tests.py` tests every tab, the Settings checks, the requests the page must refuse and the read-only copy.
+- New `tests\Check-Repo.ps1`: script syntax, plain ASCII, needed files and the version number, with no network.
+
 ## 1.8.0
 - **Scheduled run:** the run can now repeat every 1, 2, 4, 6, 8 or 12 hours, not only once a day. Set it in Settings > Data collection.
 - **Run without a window:** Settings > Run without a window starts Bworld Secure at sign-in, or with the server, with no PowerShell window. `Start Bworld Secure.cmd` then only opens the browser.

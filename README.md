@@ -324,11 +324,37 @@ Pick where updates come from in **Get updates from**:
 | A folder of program files | `\\fileserver\tools\BworldSecure` | Read access for the run account |
 | A .zip file, or a folder of them | `\\fileserver\tools\BworldSecure-zips` | Read access. In a folder, the newest zip is used. |
 
+With GitHub as the source, **Install from GitHub** picks what you get:
+
+| Choice | What you get |
+|---|---|
+| Published releases | The newest release. Each release has passed the automatic checks. This is the default. |
+| The newest code on the branch | The newest code on the branch in **GitHub branch**. It can be between releases. |
+
+The update installs the exact code that **Check for update** showed. After an update, **Settings > Updates** and the log show the GitHub commit and the SHA-256 of the downloaded zip file. Put them in your change record. They show which code was installed. They do not prove who wrote it.
+
 Updates run only when you press the button. A run in progress blocks the update. **Check for update** also shows what is new in each version, from `CHANGELOG.md`.
 
 ### Signed scripts
 
 If your servers only run signed scripts, fill in **Code-signing certificate thumbprint** in **Settings > Updates**. The certificate must be in your personal or the computer certificate store, with its private key. Select **Sign scripts now** to sign every script. After each update or go back, Bworld Secure signs the scripts again by itself.
+
+## Read-only copy for other people
+
+The page answers only on the server. To let other people see the results, turn on **Settings > Read-only copy for other people**.
+
+1. Make an empty folder on a file share, for example `\\fileserver\reports\BworldSecure`.
+2. Give the account that runs Bworld Secure Modify rights on it.
+3. Give read access only to the people who may see device names and user names.
+4. Enter the folder in **Folder**, tick **Write a read-only copy after each run**, and save.
+5. Select **Write the copy now** to test it.
+
+People open `Bworld Secure.html` in that folder. They get every tab except Settings, with filters, exports and the report. They cannot start a run or change anything.
+
+- The copy holds the page and the results. It holds no settings, no passwords and no logs.
+- Bworld Secure writes only its own files in that folder. It refuses a folder that already has other files.
+- Demo results are never copied.
+- If the folder cannot be written, the run still finishes. The log says why, and the problem email is sent when it is on.
 
 ## Files
 
@@ -337,7 +363,7 @@ If your servers only run signed scripts, fill in **Code-signing certificate thum
 | `Start Bworld Secure.cmd` | Starts the page and opens your browser |
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
-| `lib\` | Feeds, SCCM, Intune, Defender, matching, support and demo code |
+| `lib\` | Feeds, SCCM, Intune, Defender, matching, support, read-only copy and demo code |
 | `web\` | The page |
 | `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
 | `data\latest.js` | Results of the last run |
@@ -350,15 +376,18 @@ If your servers only run signed scripts, fill in **Code-signing certificate thum
 | `data\update\` | Backup copies from the last 3 updates |
 | `CHANGELOG.md` | What changed in each version |
 | `docs\` | First-run checklist, how it works, troubleshooting, and the request, review and notice templates |
-| `tests\Run-Tests.ps1` | Unit checks for the matching logic |
+| `tests\` | Unit checks, repository checks, script analyzer and browser tests |
 
 ## Tests
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
-```
+| Test | Command | What it checks | Needs |
+|---|---|---|---|
+| Unit checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1` | Version compare, app name matching, version ranges, product names, device joining, JSON, secret encryption, the cleaned run log, the read-only copy and update settings | Nothing |
+| Repository checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-Repo.ps1` | Script syntax, plain ASCII, needed files, the version number, and that the page loads no file from another site | Nothing. Node.js adds a syntax check of the page scripts. |
+| Script analyzer | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Lint.ps1` | PSScriptAnalyzer errors | Installs PSScriptAnalyzer for your user |
+| Browser tests | `python tests\Browser-Tests.py` | Every tab, the Settings checks, the requests the page must refuse, and the read-only copy | Python, Playwright, and results in `data\` (it makes demo results when there are none) |
 
-This checks version compare, app name matching, version ranges, product names, device joining, JSON and secret encryption. It needs no network or sources.
+GitHub runs all four on every change. The browser tests never save settings and never make a scheduled task.
 
 ## Limits
 

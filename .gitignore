@@ -10,3 +10,5 @@ data/
 .claude/
 *.bak
 Thumbs.db
+__pycache__/
+*.pyc
