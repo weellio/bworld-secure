@@ -276,7 +276,6 @@ try {
         age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
         unmatched = @($res.unmatched); appNames = [int]$res.appNames
         rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
-        wsUpdates = [string]$cfg.Intune.WorkstationUpdates
         sla = $sla; checks = $checks; accepted = @(Get-VdAccepted)
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }

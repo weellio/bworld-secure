@@ -704,7 +704,12 @@
         `Microsoft 365 Apps updates itself from Microsoft. There is no file to download. The update history page lists the current build for each channel.`,
         `To update one device now, in an administrator command prompt run ${cmd('"C:\\Program Files\\Common Files\\microsoft shared\\ClickToRun\\OfficeC2RClient.exe" /update user')}`,
         'Check: in any Office app, <b>File &gt; Account &gt; About</b> shows the new build.',
-        'To deploy with SCCM: turn on Microsoft 365 Apps updates in the software update point, then deploy the "Microsoft 365 Apps Update" for your channel from <b>All Software Updates</b> to your collection.',
+      ],
+      ways: [
+        'By itself: with default settings each device gets the new build from Microsoft within days. Nothing to deploy.',
+        '<b>SCCM:</b> turn on Microsoft 365 Apps updates in the software update point. Then deploy the "Microsoft 365 Apps Update" for your channel from <b>All Software Updates</b>.',
+        '<b>Intune:</b> set the update channel and an update deadline with a settings catalog policy for Microsoft Office.',
+        'Group Policy: set <b>Update Deadline</b> and <b>Update Channel</b> in the Office administrative templates.',
       ] },
     { re: /chrome(?!.*remote)/i, name: 'Google Chrome', url: 'https://chromeenterprise.google/download/', file: 'the Chrome Enterprise MSI (64-bit)', cmd: 'msiexec /i googlechromestandaloneenterprise64.msi /qn /norestart' },
     { re: /firefox/i, name: 'Mozilla Firefox', url: 'https://www.mozilla.org/firefox/enterprise/', file: 'the Firefox MSI (ESR if you run ESR)', cmd: 'msiexec /i "Firefox Setup <version>.msi" /qn' },
@@ -736,7 +741,7 @@
 
   function fixGuide(g, cveId) {
     const nvd = cveId ? extLink(`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`, `NVD page for ${cveId}`) : '';
-    let links = [], steps = [];
+    let links = [], steps = [], ways = [];
     const isWin = g.k === 'os' ? /windows/i.test(g.l) : /^windows/i.test(String(g.prod || ''));
     if ((g.k === 'os' || g.k === 'kb') && g.kb) {
       const kb = g.kb;
@@ -750,63 +755,90 @@
           `Test on one device first. In an administrator command prompt, run ${cmd(`DISM /Online /Add-Package /PackagePath:C:\\Patches\\<file name>.msu`)}`,
           g.rs === false ? 'No restart is needed.' : 'Restart the device.',
           `Check: run ${cmd('winver')} and confirm the build is the one in the fix line above, or later.`,
-          `To deploy with SCCM: in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>, add it to a software update group and deploy it to your collection.`,
+        ];
+        ways = [
+          `<b>SCCM:</b> in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>. Add it to a software update group and deploy it to your collection.`,
+          `<b>Intune:</b> an update ring installs it by itself after the ring's wait. To install it sooner, create an expedited quality update policy in <b>Devices &gt; Windows updates &gt; Quality updates</b>.`,
+          `<b>WSUS:</b> search for <b>KB${kb}</b> in <b>Updates</b> and approve it for your computer group.`,
+          'Windows Update or Windows Autopatch: nothing to deploy. Each device installs it at its next scan. To start now, select <b>Settings &gt; Windows Update &gt; Check for updates</b>.',
+          'Any other tool: copy the .msu file to the devices and run the DISM command from the steps above.',
         ];
       } else {
         steps = [
           `Download KB${kb} from the Update Catalog link${files ? ' or a file link below' : ''}. Pick the row for ${esc(g.prod)} and your processor.`,
           `Install it the way the KB article says. Common silent commands: .msu ${cmd('wusa.exe <file>.msu /quiet /norestart')}, .msp ${cmd('msiexec /p <file>.msp /qn /norestart')}, .exe ${cmd('<file>.exe /quiet /norestart')}.`,
           'Test on one device first, then restart it if the KB article says a restart is needed.',
-          `To deploy with SCCM: in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>, add it to a software update group and deploy it to your collection.`,
+        ];
+        ways = [
+          `<b>SCCM:</b> in <b>Software Library &gt; Software Updates &gt; All Software Updates</b>, search for <b>${kb}</b>. Add it to a software update group and deploy it to your collection.`,
+          `<b>WSUS:</b> search for <b>KB${kb}</b> in <b>Updates</b> and approve it for your computer group.`,
+          'Microsoft Update: devices that have <b>Receive updates for other Microsoft products</b> turned on install it by themselves.',
+          'Intune: add the downloaded file as a Windows app (Win32) with the silent command from the steps above, and assign it to a group.',
+          'Any other tool: copy the file to the devices and run the silent command from the steps above.',
         ];
       }
-      return guideHtml(links, steps, files + ((D.meta || {}).kbFilesError ? `<div class="sub">Direct file links could not be read from SCCM: ${esc(D.meta.kbFilesError)}</div>` : ''));
+      return guideHtml(links, steps, files + ((D.meta || {}).kbFilesError ? `<div class="sub">Direct file links could not be read from SCCM: ${esc(D.meta.kbFilesError)}</div>` : ''), ways);
     }
     if (g.k === 'os' && isWin) {
       links.push(extLink('https://learn.microsoft.com/windows/release-health/', 'Windows release health: supported versions'));
-      steps = [g.st === 'unsupported' ? 'This Windows version no longer gets security updates. Upgrade it with a feature update or an in-place upgrade task sequence in SCCM.' : 'Install the latest monthly cumulative update for this Windows version from Windows Update or SCCM.'];
-      return guideHtml(links, steps, '');
+      steps = [g.st === 'unsupported' ? 'This Windows version no longer gets security updates. Upgrade it to a supported version.' : 'Install the latest monthly cumulative update for this Windows version.'];
+      ways = g.st === 'unsupported'
+        ? ['<b>SCCM:</b> deploy a feature update, or an in-place upgrade task sequence.', '<b>Intune:</b> create a feature update policy in <b>Devices &gt; Windows updates &gt; Feature updates</b>.', '<b>WSUS:</b> approve the feature update for your computer group.', 'By hand: run Setup from the Windows installation media and keep files and apps.']
+        : ['<b>SCCM:</b> deploy this month\'s cumulative update in a software update group.', '<b>Intune:</b> an update ring installs it by itself after the ring\'s wait.', '<b>WSUS:</b> approve this month\'s cumulative update for your computer group.', 'Windows Update: select <b>Settings &gt; Windows Update &gt; Check for updates</b>.'];
+      return guideHtml(links, steps, '', ways);
     }
     if (g.k === 'os') {
       links.push(extLink('https://support.apple.com/100100', 'Apple security releases'));
-      steps = [`Update ${esc(g.l)} in <b>Settings &gt; General &gt; Software Update</b>, or push an update policy from Intune.`];
+      steps = [`Update ${esc(g.l)} in <b>Settings &gt; General &gt; Software Update</b>, or push an update policy from your device management tool, for example Intune.`];
       return guideHtml(links, steps, '');
     }
     if (g.k === 'dfd' && /^windows/i.test(String(g.prod || ''))) {
       links.push(extLink('https://security.microsoft.com/security-recommendations', 'Defender security recommendations'));
       steps = ['Install the latest monthly cumulative update for this Windows version. The device panel lists the exact KB when SCCM or Intune reports the build.'];
-      return guideHtml(links, steps, '');
+      ways = ['<b>SCCM:</b> deploy this month\'s cumulative update in a software update group.', '<b>Intune:</b> an update ring installs it by itself after the ring\'s wait.', '<b>WSUS:</b> approve this month\'s cumulative update for your computer group.', 'Windows Update: select <b>Settings &gt; Windows Update &gt; Check for updates</b>.'];
+      return guideHtml(links, steps, '', ways);
     }
     const a = appGuide(g.prod);
     const ver = (String(g.fix || '').match(/to ([\w.\-]+) or later/) || [])[1];
     if (a && a.steps) {
       links.push(extLink(a.url, a.linkText || `${a.name} page`));
       steps = a.steps(ver);
+      ways = a.ways || [];
     } else if (a) {
       links.push(extLink(a.url, `Official ${a.name} download page`));
       steps = [
         `Download ${esc(a.file)}${ver ? `, version <b>${esc(ver)}</b> or later` : ', latest version'}.`,
         `Test on one device. In an administrator command prompt, run ${cmd(a.cmd)}${a.cmd.includes('<version>') ? ' (put the real file name in place of the &lt;version&gt; part)' : ''}.`,
         `Check: <b>Settings &gt; Apps &gt; Installed apps</b> shows ${esc(a.name)} ${ver ? esc(ver) + ' or later' : 'at the new version'}.`,
-        'To deploy with SCCM: create an application with this file and command, then deploy it to your collection.',
       ];
       if (a.note) steps.push(esc(a.note));
+      ways = [
+        '<b>SCCM:</b> create an application with this file and command, and deploy it to your collection.',
+        '<b>Intune:</b> add the file as a Windows app (Win32) with the same command, and assign it to a group.',
+        'Any other tool (for example PDQ Deploy or a script): run the same command on each device.',
+      ];
     } else {
       steps = [
         `Get ${ver ? `version <b>${esc(ver)}</b> or later` : 'the latest version'} of ${esc(g.prod)} from the vendor's website.${nvd ? ' The NVD page lists the vendor advisory and download links.' : ''}`,
-        'Test on one device, then deploy it with SCCM as an application to your collection.',
+        'Test on one device first.',
+      ];
+      ways = [
+        '<b>SCCM:</b> create an application with the vendor\'s installer and its silent command, and deploy it to your collection.',
+        '<b>Intune:</b> add the installer as a Windows app (Win32) with the same command, and assign it to a group.',
+        'Any other tool: run the vendor\'s silent install command on each device.',
       ];
       if (nvd) links.push(nvd);
     }
     if (g.k === 'dfd') links.push(extLink('https://security.microsoft.com/security-recommendations', 'Defender security recommendations'));
-    return guideHtml(links, steps, '');
+    return guideHtml(links, steps, '', ways);
   }
 
-  function guideHtml(links, steps, extra) {
+  function guideHtml(links, steps, extra, ways) {
     links = links.filter(Boolean);
+    const many = ways && ways.length ? `<div class="ways"><b>Install it on many devices.</b> Use the tool that patches them:<ul>${ways.map((s) => `<li>${s}</li>`).join('')}</ul></div>` : '';
     return `<details class="howto"><summary>Get the fix</summary>
       ${links.length ? `<div class="links">${links.join(' · ')}</div>` : ''}${extra || ''}
-      <ol class="steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol></details>`;
+      <ol class="steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>${many}</details>`;
   }
 
   // "Copy computer names": the names in the list, one per line, ready to import into an SCCM collection.
@@ -868,18 +900,20 @@
     if (r.deadline != null) bits.push(`deadline ${r.deadline} ${r.deadline === 1 ? 'day' : 'days'}`);
     return bits.join(', ');
   };
-  // Which system installs Windows updates on a device. A device only in Intune: Intune. A server in SCCM: SCCM.
-  // A workstation in both: the choice in Settings > Intune. 'Auto' says Intune when the device is in an update ring.
-  function intunePatches(d) {
-    if (!d || d.pl !== 'Windows' || !d.src.includes('intune')) return false;
-    if (!d.src.includes('sccm')) return true;
-    if (d.srv) return false;
-    const mode = (D.meta && D.meta.wsUpdates) || 'Auto';
-    return mode === 'Intune' || (mode === 'Auto' && !!d.rg);
+  // A device counts as not patched from the Windows build it reports. Which tool installs the update plays no part.
+  // The SCCM line and the Intune line each report what that system knows. A device in both shows in both.
+  const inIntune = (d) => !!d && d.pl === 'Windows' && d.src.includes('intune');
+  function whereHtml(devs) {
+    devs = (devs || []).filter(Boolean);
+    if (!devs.length) return '';
+    let s = 0, i = 0, both = 0, other = 0;
+    for (const d of devs) { const a = d.src.includes('sccm'), b = d.src.includes('intune'); if (a && b) both++; else if (a) s++; else if (b) i++; else other++; }
+    const parts = [s ? `${fmt(s)} only in SCCM` : '', i ? `${fmt(i)} only in Intune` : '', both ? `${fmt(both)} in both` : '', other ? `${fmt(other)} only in Defender` : ''].filter(Boolean);
+    return `<div class="deploy"><b>Not patched yet:</b> ${fmt(devs.length)} ${devs.length === 1 ? 'device' : 'devices'}, from the Windows build each one reports. ${parts.join(', ')}.</div>`;
   }
   function intuneHtml(devIdx) {
     const list = [];
-    for (const i of devIdx) { const d = M.devices[i]; if (intunePatches(d)) list.push(d); }
+    for (const i of devIdx) { const d = M.devices[i]; if (inIntune(d)) list.push(d); }
     if (!list.length) return '';
     const late = list.filter((d) => d.age != null && d.age >= 14);
     const mid = list.filter((d) => d.age != null && d.age >= 4 && d.age < 14).length;
@@ -899,11 +933,11 @@
       ringLine = `<div>Update rings: ${parts.join(', ') || 'none'}${noRing.length ? `. <b>${fmt(noRing.length)} in no update ring.</b>` : '.'}${bad.length ? ` ${fmt(bad.length)} report a ring error or conflict.` : ''}</div>`;
     }
     const btns = btn(noRing, 'Copy no ring') + btn(bad, 'Copy ring error') + btn(late, 'Copy not checking in');
-    return `<div class="deploy"><b>In Intune:</b> ${fmt(list.length)} ${list.length === 1 ? 'device needs' : 'devices need'} this.
+    return `<div class="deploy"><b>In Intune:</b> ${fmt(list.length)} of them.${rings.length ? '' : ' Intune installs it on the devices that are in an update ring.'}
       <div>Last check-in: ${fmt(recent)} in the last 3 days, ${fmt(mid)} in 4 to 13 days${late.length ? `, <b>${fmt(late.length)} not for 14 days or more</b>` : ''}.</div>
       ${ringLine}${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
-  function deployHtml(kb, devName, devs) {
+  function deployHtml(kb, devName) {
     if (!kb || !D.meta) return '';
     if (!D.meta.deploy || !Object.keys(D.meta.deploy).length) return D.meta.deployError ? `<div class="deploy muted">SCCM deployment status was not read: ${esc(D.meta.deployError)}</div>` : '';
     const e = D.meta.deploy[kb]; if (!e) return '';
@@ -911,13 +945,8 @@
     const b = e.b || {};
     const name = (x) => `${esc(x[0])}${x[1] ? ` <span class="muted">(${esc(x[1])})</span>` : ''}`;
     const head = dep.length
-      ? `<b>Deployed in SCCM:</b> ${dep.slice(0, 3).map(name).join(', ')}${dep.length > 3 ? `, and ${dep.length - 3} more` : ''}.`
-      : (() => {
-        // devs = the devices that need this fix. Those that Intune patches do not need an SCCM deployment.
-        const bySccm = devs ? devs.filter((x) => x && x.src.includes('sccm') && !intunePatches(x)).length : null;
-        if (bySccm === 0) return 'Not deployed in SCCM. The devices that need it get their Windows updates from Intune.';
-        return `<b>Not deployed in SCCM.</b> No deployment includes this update yet.${bySccm ? ` ${fmt(bySccm)} of the devices that need it get their Windows updates from SCCM.` : ''}`;
-      })();
+      ? `<b>In SCCM:</b> deployed by ${dep.slice(0, 3).map(name).join(', ')}${dep.length > 3 ? `, and ${dep.length - 3} more` : ''}.`
+      : '<b>In SCCM:</b> no deployment includes this update.';
     let me = '';
     if (devName) {
       const low = String(devName).toLowerCase(); const has = (l) => [].concat(l || []).some((n) => String(n).toLowerCase() === low);
@@ -1007,7 +1036,7 @@
       e.n.add(r.d.i); fixes.set(key, e);
     }
     const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
-      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb, null, e.g.k === 'os' ? Array.from(e.n).map((i) => M.devices[i]) : null) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
+      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${e.g.k === 'os' && /windows/i.test(e.g.l) ? whereHtml(Array.from(e.n).map((i) => M.devices[i])) : ''}${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb, null) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
 
     const cards = MEASURES.map((m) => {
       const counts = new Map();
@@ -1153,7 +1182,7 @@
       </dl>
       ${accHtml('device', d.n)}
       <h3 class="section">What to fix (${fixes.length})</h3>
-      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n, g.k === 'os' ? [d] : null) : '') + fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
+      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n) : '') + fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
       <h3 class="section">Vulnerabilities (${fmt(list.length)}, highest weight first)</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>CVE</th><th>Vulnerability</th><th>Severity</th><th>Exploitation</th><th>Found by</th></tr></thead><tbody>
       ${list.slice(0, 300).map((x) => `<tr data-cve="${esc(x.v.id)}" tabindex="0"><td class="mono nowrap">${esc(x.v.id)}</td><td>${esc(x.v.t)}</td><td>${sevHtml(x.v.sev)}</td><td>${exploitHtml(x.v)}</td><td class="nowrap">${FOUND[x.f]}</td></tr>`).join('')}
@@ -1694,7 +1723,6 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'IncludeApps', label: 'Read installed apps', type: 'bool', help: 'Uses the Intune app inventory report.' },
       { k: 'IncludeUserDetails', label: 'Read user department and office', type: 'bool', help: 'Needs the User.Read.All permission. Fills Department and Site.' },
       { k: 'IncludeUpdateRings', label: 'Read update rings', type: 'bool', help: 'Needs the DeviceManagementConfiguration.Read.All permission. Shows the update ring of each Windows device, and devices in no ring.' },
-      { k: 'WorkstationUpdates', label: 'Windows updates on workstations come from', type: 'select', options: [['Auto', 'Decide from the update rings'], ['Intune', 'Intune update rings'], ['Sccm', 'SCCM']], help: 'For workstations that are in both SCCM and Intune. It decides whether a Windows fix shows them under Intune or under SCCM. Servers in SCCM always count as SCCM. "Decide from the update rings" needs Read update rings. Takes effect at the next run.' },
     ], tests: [['intune', 'Test Intune connection']] },
     { sec: 'Defender', title: 'Defender', fields: [
       { k: 'Enabled', label: 'Read Defender', type: 'bool', help: 'Adds Defender vulnerability findings and machines. Uses the Azure app above.' },

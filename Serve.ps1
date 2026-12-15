@@ -73,7 +73,7 @@ function Read-VdBody($Ctx) {
 $script:Choices = @{
     'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
     'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
-    'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch'); 'Intune.WorkstationUpdates' = @('Auto', 'Intune', 'Sccm')
+    'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch')
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535) }

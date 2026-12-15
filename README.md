@@ -97,9 +97,11 @@ Every device list also has a **Copy computer names** button. It copies the names
 
 Every fix has a **Get the fix** link. It opens download links and install steps:
 
-- **Windows and Microsoft updates:** the exact KB, its Microsoft Update Catalog link, the KB article, and the update file links from your own SCCM catalog when SCCM is a source. Steps cover a test install with DISM or wusa and deployment with an SCCM software update group.
+- **Windows and Microsoft updates:** the exact KB, its Microsoft Update Catalog link, the KB article, and the update file links from your own SCCM catalog when SCCM is a source. Steps cover a test install with DISM or wusa.
 - **Common third-party apps** (Chrome, Firefox, Edge, 7-Zip, Notepad++, WinRAR, VLC, Adobe Reader, Zoom, PuTTY, WinSCP, Git, Wireshark, KeePass, FileZilla, Node.js, Python, Java, Microsoft 365 Apps): the official download page, the version needed and a silent-install command.
 - **Other apps:** the version needed and the NVD page, which lists the vendor's advisory.
+
+Under the steps, **Install it on many devices** lists each way to roll the fix out: SCCM, Intune, WSUS, Windows Update, or any other tool. Use the one that patches those devices.
 
 Bworld Secure installs nothing. It only shows links and steps.
 
@@ -145,11 +147,17 @@ The **Groups** tab answers "who has the most to fix". Pick what to group by: wor
 - **Copy names** copies the computer names of one group, one per line.
 - Department, manager and office need owner details. See the next section.
 
+## Patched or not
+
+Bworld Secure decides "patched or not" from what each device reports: its Windows build and its installed app versions. The tool that installs your updates plays no part. SCCM, Intune, WSUS, Windows Update and a script all give the same answer.
+
+A Windows fix box starts with a **Not patched yet** line. It counts the devices that still need the update, and how many are only in SCCM, only in Intune, or in both.
+
 ## Deployment status
 
 For Windows and Microsoft updates, each fix box also shows the SCCM deployment status of that KB:
 
-- Which deployments include it, and to which collections. "Not deployed in SCCM" means no deployment has it yet.
+- Which deployments include it, and to which collections. "No deployment includes this update" is a fact about SCCM only. The devices may get the update another way.
 - How many devices still need it: failed, waiting for a restart, installing or waiting, or no install state yet.
 - **Copy failed** and **Copy restart needed** copy those computer names, one per line.
 
@@ -157,17 +165,9 @@ In a device panel, the fix box also says when the install failed on that device 
 
 ## Intune update status
 
-For a Windows update, the fix box also has an **In Intune** line. It covers the devices that get their Windows updates from Intune.
+For a Windows update, the fix box also has an **In Intune** line. It covers every Windows device that needs the update and is in Intune.
 
-| Device | Counted under |
-|---|---|
-| Only in Intune | Intune |
-| A server in SCCM | SCCM |
-| A workstation in both SCCM and Intune | Your choice in **Settings > Intune > Windows updates on workstations come from** |
-
-That setting has three choices: **Intune update rings**, **SCCM**, or **Decide from the update rings**. The last one counts a workstation under Intune when it is in an update ring, and needs **Read update rings**.
-
-When every device that needs a Windows fix gets its updates from Intune, the SCCM line says so and does not warn about a missing SCCM deployment.
+A device that is in both SCCM and Intune shows in both lines. Bworld Secure does not ask which tool patches a device. Each line reports what that system knows.
 
 - How many of them need the update, and when they last checked in. A device that has not checked in for 14 days cannot get the update.
 - **Copy not checking in** copies those computer names.

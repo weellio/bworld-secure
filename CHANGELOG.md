@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.5
+- **Any patching method:** Bworld Secure no longer asks which tool patches a device. The setting **Windows updates on workstations come from** is gone. "Patched or not" comes from what each device reports, so it is the same for SCCM, Intune, WSUS and Windows Update.
+- A Windows fix starts with **Not patched yet**: the devices that still need it, and how many are only in SCCM, only in Intune, or in both.
+- The **In SCCM** and **In Intune** lines each report what that system knows. A device in both shows in both. A missing SCCM deployment is a plain fact, not a warning.
+- **Get the fix** has a new part, **Install it on many devices**. It lists the steps for SCCM, Intune, WSUS, Windows Update and any other tool, for Windows updates, Microsoft updates and apps.
+
 ## 1.9.4
 - **Workstations patched by Intune:** new setting **Windows updates on workstations come from** in Settings > Intune. Choose **Intune update rings** when your workstations are in both SCCM and Intune and Intune installs their Windows updates. The **In Intune** line of a Windows fix then covers those workstations too. Before, it left out every device that was also in SCCM.
 - A Windows fix no longer warns **Not deployed in SCCM** in bold when every device that needs it gets its updates from Intune. When some do need SCCM, it says how many.
