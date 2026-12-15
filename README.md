@@ -157,7 +157,17 @@ In a device panel, the fix box also says when the install failed on that device 
 
 ## Intune update status
 
-For a Windows update, the fix box also has an **In Intune** line. It covers devices that Intune manages and SCCM does not.
+For a Windows update, the fix box also has an **In Intune** line. It covers the devices that get their Windows updates from Intune.
+
+| Device | Counted under |
+|---|---|
+| Only in Intune | Intune |
+| A server in SCCM | SCCM |
+| A workstation in both SCCM and Intune | Your choice in **Settings > Intune > Windows updates on workstations come from** |
+
+That setting has three choices: **Intune update rings**, **SCCM**, or **Decide from the update rings**. The last one counts a workstation under Intune when it is in an update ring, and needs **Read update rings**.
+
+When every device that needs a Windows fix gets its updates from Intune, the SCCM line says so and does not warn about a missing SCCM deployment.
 
 - How many of them need the update, and when they last checked in. A device that has not checked in for 14 days cannot get the update.
 - **Copy not checking in** copies those computer names.

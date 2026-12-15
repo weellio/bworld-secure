@@ -2,6 +2,10 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.4
+- **Workstations patched by Intune:** new setting **Windows updates on workstations come from** in Settings > Intune. Choose **Intune update rings** when your workstations are in both SCCM and Intune and Intune installs their Windows updates. The **In Intune** line of a Windows fix then covers those workstations too. Before, it left out every device that was also in SCCM.
+- A Windows fix no longer warns **Not deployed in SCCM** in bold when every device that needs it gets its updates from Intune. When some do need SCCM, it says how many.
+
 ## 1.9.3
 - **Download links from SCCM:** SCCM sites keep update file names under different table names. Bworld Secure now finds the right one from the database's own list of columns. When it finds no file, the run log records what SCCM holds, in counts only.
 - The view `v_CIRelation` from 1.9.2 is no longer read. It was not needed.

@@ -186,6 +186,7 @@ def page_checks(p):
     check('Settings columns are filled evenly', lay[0] == 1 or lay[3] <= lay[4])
     check('Scheduled run has 7 choices', pg.evaluate("() => document.querySelectorAll('#schedEvery option').length") == 7)
     check('Read-only copy settings are present', pg.query_selector('#cfg-Snapshot-Enabled') is not None and pg.query_selector('#cfg-Snapshot-Path') is not None)
+    check('Workstation update source has three choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Intune-WorkstationUpdates option')).map(o => o.value).join()") == 'Auto,Intune,Sccm')
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
@@ -194,6 +195,7 @@ def page_checks(p):
     bad = [
         ('a run every 5 hours', 'api/settings', {'General': {'ScheduleEvery': 5}}),
         ('an unknown update channel', 'api/settings', {'Update': {'Channel': 'Nightly'}}),
+        ('an unknown workstation update source', 'api/settings', {'Intune': {'WorkstationUpdates': 'WSUS'}}),
         ('a read-only copy folder that is not a full path', 'api/settings', {'Snapshot': {'Path': 'reports\\copy'}}),
         ('a read-only copy folder with ..', 'api/settings', {'Snapshot': {'Path': 'C:\\Reports\\..\\Windows'}}),
         ('a read-only copy inside the program folder', 'api/settings', {'Snapshot': {'Path': str(ROOT / 'web')}}),

@@ -868,9 +868,18 @@
     if (r.deadline != null) bits.push(`deadline ${r.deadline} ${r.deadline === 1 ? 'day' : 'days'}`);
     return bits.join(', ');
   };
+  // Which system installs Windows updates on a device. A device only in Intune: Intune. A server in SCCM: SCCM.
+  // A workstation in both: the choice in Settings > Intune. 'Auto' says Intune when the device is in an update ring.
+  function intunePatches(d) {
+    if (!d || d.pl !== 'Windows' || !d.src.includes('intune')) return false;
+    if (!d.src.includes('sccm')) return true;
+    if (d.srv) return false;
+    const mode = (D.meta && D.meta.wsUpdates) || 'Auto';
+    return mode === 'Intune' || (mode === 'Auto' && !!d.rg);
+  }
   function intuneHtml(devIdx) {
     const list = [];
-    for (const i of devIdx) { const d = M.devices[i]; if (d.pl === 'Windows' && d.src.includes('intune') && !d.src.includes('sccm')) list.push(d); }
+    for (const i of devIdx) { const d = M.devices[i]; if (intunePatches(d)) list.push(d); }
     if (!list.length) return '';
     const late = list.filter((d) => d.age != null && d.age >= 14);
     const mid = list.filter((d) => d.age != null && d.age >= 4 && d.age < 14).length;
@@ -894,7 +903,7 @@
       <div>Last check-in: ${fmt(recent)} in the last 3 days, ${fmt(mid)} in 4 to 13 days${late.length ? `, <b>${fmt(late.length)} not for 14 days or more</b>` : ''}.</div>
       ${ringLine}${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
-  function deployHtml(kb, devName) {
+  function deployHtml(kb, devName, devs) {
     if (!kb || !D.meta) return '';
     if (!D.meta.deploy || !Object.keys(D.meta.deploy).length) return D.meta.deployError ? `<div class="deploy muted">SCCM deployment status was not read: ${esc(D.meta.deployError)}</div>` : '';
     const e = D.meta.deploy[kb]; if (!e) return '';
@@ -903,7 +912,12 @@
     const name = (x) => `${esc(x[0])}${x[1] ? ` <span class="muted">(${esc(x[1])})</span>` : ''}`;
     const head = dep.length
       ? `<b>Deployed in SCCM:</b> ${dep.slice(0, 3).map(name).join(', ')}${dep.length > 3 ? `, and ${dep.length - 3} more` : ''}.`
-      : '<b>Not deployed in SCCM.</b> No deployment includes this update yet.';
+      : (() => {
+        // devs = the devices that need this fix. Those that Intune patches do not need an SCCM deployment.
+        const bySccm = devs ? devs.filter((x) => x && x.src.includes('sccm') && !intunePatches(x)).length : null;
+        if (bySccm === 0) return 'Not deployed in SCCM. The devices that need it get their Windows updates from Intune.';
+        return `<b>Not deployed in SCCM.</b> No deployment includes this update yet.${bySccm ? ` ${fmt(bySccm)} of the devices that need it get their Windows updates from SCCM.` : ''}`;
+      })();
     let me = '';
     if (devName) {
       const low = String(devName).toLowerCase(); const has = (l) => [].concat(l || []).some((n) => String(n).toLowerCase() === low);
@@ -993,7 +1007,7 @@
       e.n.add(r.d.i); fixes.set(key, e);
     }
     const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
-      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
+      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb, null, e.g.k === 'os' ? Array.from(e.n).map((i) => M.devices[i]) : null) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
 
     const cards = MEASURES.map((m) => {
       const counts = new Map();
@@ -1139,7 +1153,7 @@
       </dl>
       ${accHtml('device', d.n)}
       <h3 class="section">What to fix (${fixes.length})</h3>
-      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n) : '') + fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
+      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n, g.k === 'os' ? [d] : null) : '') + fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
       <h3 class="section">Vulnerabilities (${fmt(list.length)}, highest weight first)</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>CVE</th><th>Vulnerability</th><th>Severity</th><th>Exploitation</th><th>Found by</th></tr></thead><tbody>
       ${list.slice(0, 300).map((x) => `<tr data-cve="${esc(x.v.id)}" tabindex="0"><td class="mono nowrap">${esc(x.v.id)}</td><td>${esc(x.v.t)}</td><td>${sevHtml(x.v.sev)}</td><td>${exploitHtml(x.v)}</td><td class="nowrap">${FOUND[x.f]}</td></tr>`).join('')}
@@ -1680,6 +1694,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'IncludeApps', label: 'Read installed apps', type: 'bool', help: 'Uses the Intune app inventory report.' },
       { k: 'IncludeUserDetails', label: 'Read user department and office', type: 'bool', help: 'Needs the User.Read.All permission. Fills Department and Site.' },
       { k: 'IncludeUpdateRings', label: 'Read update rings', type: 'bool', help: 'Needs the DeviceManagementConfiguration.Read.All permission. Shows the update ring of each Windows device, and devices in no ring.' },
+      { k: 'WorkstationUpdates', label: 'Windows updates on workstations come from', type: 'select', options: [['Auto', 'Decide from the update rings'], ['Intune', 'Intune update rings'], ['Sccm', 'SCCM']], help: 'For workstations that are in both SCCM and Intune. It decides whether a Windows fix shows them under Intune or under SCCM. Servers in SCCM always count as SCCM. "Decide from the update rings" needs Read update rings. Takes effect at the next run.' },
     ], tests: [['intune', 'Test Intune connection']] },
     { sec: 'Defender', title: 'Defender', fields: [
       { k: 'Enabled', label: 'Read Defender', type: 'bool', help: 'Adds Defender vulnerability findings and machines. Uses the Azure app above.' },
