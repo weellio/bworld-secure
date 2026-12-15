@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.2
+- **Faster Intune apps:** the Intune app inventory is now read once by a small compiled reader, not twice row by row. On a file with 450,000 app records this went from 140 seconds to 2 seconds.
+- **Faster deployment status:** the SCCM deployment status now looks updates up by their SCCM ID and no longer joins the device and state views. It counts only the active clients of the run.
+- **Download links from SCCM:** a monthly update is a bundle in SCCM, and its files hang on the updates inside the bundle. These are now read too. This needs read access to the view `v_CIRelation`. With `db_datareader` you already have it.
+- **Run log:** new lines show how many device records were joined by Entra device ID, serial number and computer name, how long each SCCM detail read takes, and what SCCM holds when no download link is found.
+
 ## 1.9.1
 - Settings: the cards now fall into the shortest column, so short cards leave no empty space under them. A card stays in its column when it grows, for example when a test result shows.
 

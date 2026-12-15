@@ -202,6 +202,55 @@ Assert-Equal 'ring info deferral' 7 $ri.defer
 Assert-True  'ring info: no deadline stays empty' ($null -eq $ri.deadline)
 Assert-True  'ring info paused' $ri.paused
 
+# ---------------------------------------------------------------- Intune app inventory reader
+Write-Host 'Intune app inventory reader'
+$appCsv = Join-Path ([IO.Path]::GetTempPath()) ('bws-apps-' + [Guid]::NewGuid().ToString('N') + '.csv')
+try {
+    $lines = @(
+        'DeviceId,ApplicationName,ApplicationPublisher,ApplicationShortVersion,ApplicationVersion',
+        'dev-a,"Acme Tool, Pro","Acme, Inc.",1.0,1.0.5',
+        'dev-a,"Say ""Hi"" App",Pub,2,2.0',
+        "dev-a,`"Two`nLines`",Pub,3,3.0",
+        'dev-b,  Padded App  ,  Pub Co  , 4 , 4.0 ',
+        'dev-b,"  Quoted Pad  ",Pub,5,5.0',
+        'dev-b,ACME TOOL,Pub,6,6.0',
+        'dev-c,acme tool,Other,6,6.0',
+        'dev-c,,Pub,7,7.0',
+        '',
+        'dev-c,No Version',
+        'dev-a,No Version'
+    )
+    [IO.File]::WriteAllText($appCsv, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding($true)))
+    $seen = @{}; $slow = New-Object System.Collections.ArrayList
+    Read-VdAppCsv $appCsv { param($dev, $n, $v, $p) $k = "$n|$v"; $e = $seen[$k]; if ($null -eq $e) { $e = @{ n = $n; v = $v; p = $p; c = 0 }; $seen[$k] = $e; [void]$slow.Add($e) }; $e.c++ }
+    Assert-Equal 'slow reader: pairs' 7 $slow.Count
+    $want = @{ 'acme tool' = 1; 'No Version' = 1; "Two`nLines" = 1; 'Quoted Pad' = 1 }
+    $slowInst = @(Get-VdIntuneInstalls @{ csv = $appCsv } $want | ForEach-Object { "$($_[0])|$($_[1])|$($_[2])" } | Sort-Object)
+    Assert-Equal 'slow reader: install records' 6 $slowInst.Count
+    if (Initialize-VdAppCsv) {
+        $ix = New-Object BworldSecure.AppCsv($appCsv)
+        $sig = { param($l) (@($l | ForEach-Object { "$($_.n)|$($_.v)|$($_.p)|$($_.c)" }) -join ';') }
+        Assert-Equal 'fast reader: same pairs, publishers and counts' (& $sig $slow) (& $sig $ix.Distinct)
+        Assert-Equal 'fast reader: record count' 9 $ix.Rows
+        $fastRows = Get-VdIntuneInstalls @{ csv = $appCsv; appIndex = $ix } $want
+        $fastInst = @($(foreach ($r in $fastRows) { "$($r[0])|$($r[1])|$($r[2])" }) | Sort-Object)
+        # The fast reader gives the name as first seen. Matching ignores letter case, so compare that way.
+        Assert-Equal 'fast reader: same install records' ($slowInst -join ';').ToLowerInvariant() ($fastInst -join ';').ToLowerInvariant()
+        Assert-True  'fast reader: a name in another letter case joins the same pair' (@($ix.Distinct | Where-Object { $_.n -eq 'ACME TOOL' })[0].c -eq 2)
+    } else { Write-Host '  skip  the fast reader is not allowed on this computer' }
+} finally { Remove-Item -LiteralPath $appCsv -Force -ErrorAction SilentlyContinue }
+
+# ---------------------------------------------------------------- SCCM helpers
+Write-Host 'SCCM helpers'
+$parts = Split-VdIdList ([string[]]@('12', '7', '12', 'abc', '5; DROP TABLE x', '900'))
+Assert-Equal 'ID list keeps digits only, once each' '12,7,900' $parts[0]
+Assert-Equal 'ID list splits into parts of 800' 3 (Split-VdIdList ([string[]]@(1..2000 | ForEach-Object { "$_" }))).Count
+Assert-Equal 'deploy bucket: failed'  'failed'   (Get-VdDeployBucket 'Failed to install update(s)')
+Assert-Equal 'deploy bucket: restart' 'restart'  (Get-VdDeployBucket 'Pending system restart')
+Assert-Equal 'deploy bucket: done'    'none'     (Get-VdDeployBucket 'Successfully installed update(s)')
+Assert-Equal 'deploy bucket: no state' 'none'    (Get-VdDeployBucket '')
+Assert-Equal 'deploy bucket: other'   'progress' (Get-VdDeployBucket 'Downloading update(s)')
+
 # ---------------------------------------------------------------- read-only copy
 Write-Host 'Read-only copy'
 . (Join-Path $PSScriptRoot '..\lib\Snapshot.ps1')

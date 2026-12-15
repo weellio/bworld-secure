@@ -166,14 +166,127 @@ function Get-VdIntuneInventory($Cfg) {
             try { $src.csv = Get-VdIntuneDetectedAppsCsv $auth } catch { [void]$src.warnings.Add("Could not read Intune apps: $($_.Exception.Message)") }
         }
         if ($src.csv) {
-            $seen = @{}
-            $list = New-Object System.Collections.ArrayList
-            Read-VdAppCsv $src.csv { param($dev, $n, $v, $p) $k = "$n|$v"; $e = $seen[$k]; if ($null -eq $e) { $e = @{ n = $n; v = $v; p = $p; c = 0 }; $seen[$k] = $e; [void]$list.Add($e) }; $e.c++ }
+            Write-VdLog "Intune: reading the app inventory ($([Math]::Round((Get-Item -LiteralPath $src.csv).Length / 1MB, 1)) MB)"
+            $list = $null
+            if (Initialize-VdAppCsv) {
+                try { $src.appIndex = New-Object BworldSecure.AppCsv($src.csv); $list = $src.appIndex.Distinct; Write-VdLog "Intune: $($src.appIndex.Rows) app records" }
+                catch { $src.appIndex = $null; $list = $null; Write-VdLog "Intune: the fast reader stopped, using the slow one: $($_.Exception.Message)" 'WARN' }
+            } else { Write-VdLog 'Intune: slow reader (this server does not allow the fast one)' }
+            if ($null -eq $list) {
+                $seen = @{}
+                $list = New-Object System.Collections.ArrayList
+                Read-VdAppCsv $src.csv { param($dev, $n, $v, $p) $k = "$n|$v"; $e = $seen[$k]; if ($null -eq $e) { $e = @{ n = $n; v = $v; p = $p; c = 0 }; $seen[$k] = $e; [void]$list.Add($e) }; $e.c++ }
+            }
             $src.distinctApps = $list
             Write-VdLog "Intune: $($list.Count) distinct name and version pairs"
         }
     }
     return $src
+}
+
+# ---------------------------------------------------------------- fast app inventory reader
+# The Intune app inventory has one row per app per device: often more than a million rows.
+# This small C# helper reads the file once and keeps a compact index, so the run does not read it twice row by row.
+# It only reads that one CSV file. Where Add-Type is blocked, the PowerShell reader below is used and the result is the same.
+$script:VdAppCsvSource = @'
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+namespace BworldSecure {
+    public sealed class AppCsv {
+        public readonly ArrayList Distinct = new ArrayList();
+        public long Rows;
+        readonly List<List<int>> pairDevices = new List<List<int>>();
+        readonly List<string> deviceIds = new List<string>();
+
+        // Reads one CSV record. Fields may be quoted, and a quoted field may hold commas, doubled quotes and line breaks.
+        // Spaces around a value are removed, as the PowerShell reader does.
+        static bool ReadRecord(TextReader r, List<string> fields, StringBuilder sb) {
+            fields.Clear(); sb.Length = 0;
+            int c = r.Read();
+            if (c < 0) return false;
+            bool quoted = false, wasQuoted = false;
+            while (true) {
+                if (quoted) {
+                    if (c < 0) { fields.Add(sb.ToString().Trim()); return true; }
+                    if (c == '"') { if (r.Peek() == '"') { sb.Append('"'); r.Read(); } else quoted = false; }
+                    else sb.Append((char)c);
+                } else {
+                    if (c < 0 || c == '\n' || c == '\r') {
+                        if (c == '\r' && r.Peek() == '\n') r.Read();
+                        fields.Add(sb.ToString().Trim());
+                        return true;
+                    }
+                    if (c == ',') { fields.Add(sb.ToString().Trim()); sb.Length = 0; wasQuoted = false; }
+                    else if (c == '"' && sb.ToString().Trim().Length == 0) { sb.Length = 0; quoted = true; wasQuoted = true; }
+                    else if (!wasQuoted) sb.Append((char)c);
+                }
+                c = r.Read();
+            }
+        }
+        static string At(List<string> f, int i) { return (i >= 0 && i < f.Count) ? f[i] : ""; }
+
+        public AppCsv(string path) {
+            var cmp = StringComparer.CurrentCultureIgnoreCase;
+            var pairs = new Dictionary<string, int>(cmp);
+            var devs = new Dictionary<string, int>(StringComparer.Ordinal);
+            var f = new List<string>(); var sb = new StringBuilder();
+            using (var r = new StreamReader(path, Encoding.UTF8, true, 1 << 16)) {
+                if (!ReadRecord(r, f, sb)) throw new InvalidDataException("The app CSV is empty.");
+                int iDev = -1, iName = -1, iVer = -1, iShort = -1, iPub = -1;
+                for (int i = 0; i < f.Count; i++) {
+                    string h = f[i].Trim().ToLowerInvariant();
+                    if (h == "deviceid") iDev = i; else if (h == "applicationname") iName = i; else if (h == "applicationversion") iVer = i;
+                    else if (h == "applicationshortversion") iShort = i; else if (h == "applicationpublisher") iPub = i;
+                }
+                if (iVer < 0) iVer = iShort;
+                if (iDev < 0 || iName < 0) throw new InvalidDataException("The app CSV has unexpected columns: " + string.Join(", ", f.ToArray()));
+                while (ReadRecord(r, f, sb)) {
+                    if (f.Count == 1 && f[0].Length == 0) continue;
+                    string name = At(f, iName);
+                    if (name.Length == 0) continue;
+                    Rows++;
+                    string ver = At(f, iVer), dev = At(f, iDev);
+                    string key = name + "|" + ver;
+                    int pi;
+                    if (!pairs.TryGetValue(key, out pi)) {
+                        pi = Distinct.Count; pairs[key] = pi;
+                        var e = new Hashtable(cmp); e["n"] = name; e["v"] = ver; e["p"] = At(f, iPub); e["c"] = 0;
+                        Distinct.Add(e); pairDevices.Add(new List<int>());
+                    }
+                    var entry = (Hashtable)Distinct[pi];
+                    entry["c"] = (int)entry["c"] + 1;
+                    int di;
+                    if (!devs.TryGetValue(dev, out di)) { di = deviceIds.Count; devs[dev] = di; deviceIds.Add(dev); }
+                    pairDevices[pi].Add(di);
+                }
+            }
+        }
+
+        // Rows of (device id, app name, version) for the app names asked for.
+        public ArrayList Installs(IEnumerable names) {
+            var want = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+            foreach (object n in names) if (n != null) want.Add(n.ToString());
+            var outRows = new ArrayList();
+            for (int i = 0; i < Distinct.Count; i++) {
+                var e = (Hashtable)Distinct[i];
+                string name = (string)e["n"];
+                if (!want.Contains(name)) continue;
+                string ver = (string)e["v"];
+                foreach (int di in pairDevices[i]) outRows.Add(new object[] { "intune:" + deviceIds[di], name, ver });
+            }
+            return outRows;
+        }
+    }
+}
+'@
+function Initialize-VdAppCsv {
+    try {
+        if (-not ('BworldSecure.AppCsv' -as [type])) { Add-Type -TypeDefinition $script:VdAppCsvSource -Language CSharp -ErrorAction Stop }
+        return $true
+    } catch { return $false }
 }
 
 # Intune report export "AppInvRawData": one CSV row per app per device.
@@ -190,6 +303,7 @@ function Get-VdIntuneAppCsv($Auth) {
         if ($job['status'] -eq 'failed') { throw 'Intune reported the export job as failed.' }
         if ((Get-Date) -gt $deadline) { throw 'The Intune export job did not finish within 20 minutes.' }
     }
+    Write-VdLog 'Intune: downloading the app inventory'
     $zip = Join-Path $script:VdCache 'intune-apps.zip'
     $dir = Join-Path $script:VdCache 'intune-apps'
     Invoke-VdRequest -Uri $job['url'] -OutFile $zip | Out-Null
@@ -244,6 +358,7 @@ function Read-VdAppCsv([string]$Path, [scriptblock]$OnRow) {
 function Get-VdIntuneInstalls($Src, [hashtable]$NameSet) {
     $out = New-Object System.Collections.ArrayList
     if (-not $Src.csv) { return $out }
+    if ($Src.appIndex) { return , $Src.appIndex.Installs($NameSet.Keys) }
     Read-VdAppCsv $Src.csv { param($dev, $n, $v, $p) if ($NameSet.ContainsKey($n)) { [void]$out.Add(@($dev, $n, $v)) } }
     return $out
 }

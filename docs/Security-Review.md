@@ -21,7 +21,7 @@
 
 | System | Access | Notes |
 |---|---|---|
-| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 20 views and tables, see below) | SELECT queries only. Queries are fixed text with parameters. |
+| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 21 views and tables, see below) | SELECT queries only. Queries are fixed text. Values go in as parameters. The one exception is numeric update IDs that SCCM itself returned: they are checked to be digits and placed in the query. |
 | CM_SysSupport database (optional, often TOOLS) | `db_datareader`, or SELECT on `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` | Off unless the database name is set. SELECT only. The name must be letters, digits, - and _, and is quoted in the query. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional), DeviceManagementConfiguration.Read.All (optional, for update rings) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
@@ -78,9 +78,12 @@ The page task changes nothing about who can reach the page. It still listens on 
 
 ## Compiled helper
 
-At the start of a run, `lib\Common.ps1` compiles about 80 lines of C# with `Add-Type`. The helper only turns data into JSON text. It opens no files and no network connections. The source is in the script and can be read there.
+A run compiles two small C# helpers with `Add-Type`. The source of both is in the scripts and can be read there.
 
-Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Secure uses its PowerShell writer. The run is slower and the result is the same.
+- `lib\Common.ps1`: about 80 lines that turn data into JSON text. It opens no files and no network connections.
+- `lib\Intune.ps1`: about 90 lines that read the Intune app inventory file, which Bworld Secure downloaded into `data\cache`. It reads that one file and opens no network connections.
+
+Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Secure uses its PowerShell code for both. The run is slower and the result is the same.
 
 ## Data at rest
 
@@ -104,7 +107,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 
 | Risk | Level | Option |
 |---|---|---|
-| `db_datareader` allows reading every table in the SCCM database, not just the 20 objects used. | Low | Grant SELECT on those 20 objects only. The T-SQL is in `Permission-Request.md`. |
+| `db_datareader` allows reading every table in the SCCM database, not just the 21 objects used. | Low | Grant SELECT on those 21 objects only. The T-SQL is in `Permission-Request.md`. |
 | Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
 | The scripts are not code-signed by default. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. To meet a signed-scripts policy, enter an internal code-signing certificate in **Settings > Updates**. Bworld Secure signs every script, and signs again after each update. |
 | An accepted risk hides a real exposure from counts and the report. | Low | Each one needs a reason and ends within one year. The report lists every accepted risk with who accepted it. |

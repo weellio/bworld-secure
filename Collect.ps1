@@ -191,7 +191,7 @@ try {
     $pageKbs = @($res.groups | Where-Object { $_.kb } | ForEach-Object { [string]$_.kb } | Sort-Object -Unique)
     if (-not $useDemo -and $cfg.Sccm.Enabled -and $pageKbs.Count) {
         Step 'Reading update download links from SCCM'
-        try { $kbFiles = Get-VdSccmUpdateFiles $cfg $pageKbs; Write-VdLog "SCCM: download links for $($kbFiles.Count) of $($pageKbs.Count) KBs" }
+        try { $kbFiles = Get-VdSccmUpdateFiles $cfg $pageKbs; Write-VdLog "SCCM: download links found for $($kbFiles.Count) of $($pageKbs.Count) KBs" }
         catch { $kbFilesError = $_.Exception.Message; Write-VdLog "SCCM download links not read: $kbFilesError" 'WARN' }
     }
 
@@ -201,7 +201,10 @@ try {
         if ($useDemo) { $deploy = New-VdDemoDeployStatus $res $pageKbs }
         elseif ($cfg.Sccm.Enabled) {
             Step 'Reading update deployment status from SCCM'
-            try { $deploy = Get-VdSccmDeployStatus $cfg $pageKbs; Write-VdLog "SCCM: deployment status for $($deploy.Count) KBs" }
+            try {
+                $sccmSrc = @($sources | Where-Object { $_.kind -eq 'sccm' })[0]
+                $deploy = Get-VdSccmDeployStatus $cfg $pageKbs $(if ($sccmSrc) { $sccmSrc.resIds } else { $null })
+            }
             catch { $deployError = $_.Exception.Message; Write-VdLog "SCCM deployment status not read: $deployError" 'WARN' }
         }
     }

@@ -185,6 +185,7 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
     $warnings = New-Object System.Collections.ArrayList
     foreach ($x in $extras) {
         try {
+            Write-VdLog "SCCM: reading $($x.name)"
             foreach ($r in (Invoke-VdSql $Cfg $x.q)) {
                 $d = $devices[[string]$r[0]]
                 if (-not $d) { continue }
@@ -209,6 +210,7 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
 
     # Collection membership. Built-in collections (IDs starting SMS) are skipped.
     try {
+        Write-VdLog 'SCCM: reading collection membership'
         $terms = @(([string]$Cfg.Sccm.CollectionFilter).Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $q = "SELECT fcm.ResourceID, c.Name FROM v_FullCollectionMembership fcm JOIN v_Collection c ON c.CollectionID = fcm.CollectionID WHERE c.CollectionID NOT LIKE 'SMS%'"
         $keep = @{}
@@ -256,6 +258,7 @@ function Get-VdSccmDistinctApps($Cfg) {
 # Returns rows of @(deviceId, name, version) for the given display names only.
 function Get-VdSccmInstalls($Src, [string[]]$Names) {
     $out = New-Object System.Collections.ArrayList
+    Write-VdLog "SCCM: reading which devices have the $($Names.Count) matched app names"
     $views = Get-VdSccmSoftwareViews $Src.cfg
     for ($i = 0; $i -lt $Names.Count; $i += 400) {
         $chunk = $Names[$i..([Math]::Min($i + 399, $Names.Count - 1))]
@@ -265,6 +268,7 @@ function Get-VdSccmInstalls($Src, [string[]]$Names) {
         $q = ($views | ForEach-Object { "SELECT ResourceID, $($_.n), $($_.v) FROM $($_.view) WHERE $($_.n) IN ($in)" }) -join ' UNION ALL '
         foreach ($r in (Invoke-VdSql $Src.cfg $q $params)) { [void]$out.Add(@("sccm:$($r[0])", [string]$r[1], [string]$r[2])) }
     }
+    Write-VdLog "SCCM: $($out.Count) install records for those apps"
     return $out
 }
 
@@ -286,33 +290,67 @@ WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ui.ArticleID IN ($($ph 
     return $out
 }
 
+# The update entries (CI_ID) in SCCM for a list of KB numbers. Returns rows of @(CI_ID, kb, title).
+# Later queries filter on CI_ID, which SQL Server can look up much faster than the KB number through the views.
+function Get-VdSccmUpdateCis($Cfg, [string[]]$Kbs) {
+    $out = New-Object System.Collections.ArrayList
+    for ($i = 0; $i -lt $Kbs.Count; $i += 500) {
+        $chunk = @($Kbs[$i..([Math]::Min($i + 499, $Kbs.Count - 1))])
+        $params = @{}; $names = @()
+        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $names += "@k$j" }
+        $q = "SELECT CI_ID, ArticleID, Title FROM v_UpdateInfo WHERE ArticleID IN ($($names -join ',')) AND ISNULL(IsExpired, 0) = 0"
+        foreach ($r in (Invoke-VdSql $Cfg $q $params)) {
+            $id = [string]$r[0]
+            if ($id -match '^\d+$') { [void]$out.Add(@($id, [string]$r[1], [string]$r[2])) }
+        }
+    }
+    return , $out
+}
+
+# Splits a list of numeric IDs into comma lists of 800, for IN (...). The IDs come from SCCM and are digits only.
+function Split-VdIdList([string[]]$Ids) {
+    $out = New-Object System.Collections.ArrayList
+    $clean = @($Ids | Where-Object { $_ -match '^\d+$' } | Sort-Object -Unique)
+    for ($i = 0; $i -lt $clean.Count; $i += 800) { [void]$out.Add((@($clean[$i..([Math]::Min($i + 799, $clean.Count - 1))]) -join ',')) }
+    return , $out
+}
+
 # Download links for the update files SCCM already knows about, for the KBs on the page.
-# Read-only: SELECT on v_UpdateInfo, v_UpdateContents and CI_ContentFiles.
+# Read-only: SELECT on v_UpdateInfo, v_CIRelation, v_UpdateContents and CI_ContentFiles.
+# A monthly update is a bundle in SCCM. Its files hang on the updates inside the bundle, so both are read.
 # Returns @{ '<kb>' = @( @{ t = '<update title>'; f = @( @('<file name>', '<url>') ) } ) }
 function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
     $out = @{}
     $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
     if (-not $list.Count) { return $out }
+    $cis = Get-VdSccmUpdateCis $Cfg $list
+    if (-not $cis.Count) { Write-VdLog "SCCM download links: none of the $($list.Count) KBs is in the SCCM update catalog."; return $out }
+    $ciInfo = @{}
+    foreach ($c in $cis) { $ciInfo[$c[0]] = @{ kb = $c[1]; t = $c[2] } }
     $byTitle = @{}
-    for ($i = 0; $i -lt $list.Count; $i += 500) {
-        $chunk = @($list[$i..([Math]::Min($i + 499, $list.Count - 1))])
-        $params = @{}; $names = @()
-        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $names += "@k$j" }
-        $q = @"
-SELECT ui.ArticleID, ui.Title, cf.FileName, cf.SourceURL
-FROM v_UpdateInfo ui
-JOIN v_UpdateContents uc ON uc.CI_ID = ui.CI_ID
-JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID
-WHERE ui.ArticleID IN ($($names -join ',')) AND ISNULL(ui.IsExpired, 0) = 0
-"@
-        foreach ($r in (Invoke-VdSql $Cfg $q $params)) {
-            $kb = [string]$r[0]; $title = [string]$r[1]; $file = [string]$r[2]; $url = [string]$r[3]
+    $stat = @{ rows = 0; web = 0; kept = 0; bundle = $true }
+    foreach ($in in (Split-VdIdList ([string[]]@($ciInfo.Keys)))) {
+        $direct = "SELECT uc.CI_ID AS ParentCI, cf.FileName, cf.SourceURL FROM v_UpdateContents uc JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID WHERE uc.CI_ID IN ($in)"
+        $bundle = "SELECT cr.FromCIID AS ParentCI, cf.FileName, cf.SourceURL FROM v_CIRelation cr JOIN v_UpdateContents uc ON uc.CI_ID = cr.ToCIID JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID WHERE cr.RelationType = 1 AND cr.FromCIID IN ($in)"
+        $rows = $null
+        if ($stat.bundle) {
+            try { $rows = Invoke-VdSql $Cfg "$direct UNION $bundle" }
+            catch { $stat.bundle = $false; Write-VdLog "SCCM download links: the bundle view was not read ($($_.Exception.Message)). Reading direct links only." 'WARN' }
+        }
+        if ($null -eq $rows) { $rows = Invoke-VdSql $Cfg $direct }
+        foreach ($r in $rows) {
+            $stat.rows++
+            $ci = $ciInfo[[string]$r[0]]
+            if (-not $ci) { continue }
+            $file = [string]$r[1]; $url = [string]$r[2]
             if ($url -notmatch '^https?://') { continue }
+            $stat.web++
             $ext = [IO.Path]::GetExtension($file).ToLowerInvariant()
             if ($ext -notin '.msu', '.msp', '.exe', '.cab', '.msi') { continue }
             if ($file -match 'express') { continue }
-            $key = "$kb|$title"
-            if (-not $byTitle.ContainsKey($key)) { $byTitle[$key] = @{ kb = $kb; t = $title; f = New-Object System.Collections.ArrayList } }
+            $stat.kept++
+            $key = "$($ci.kb)|$($ci.t)"
+            if (-not $byTitle.ContainsKey($key)) { $byTitle[$key] = @{ kb = $ci.kb; t = $ci.t; f = New-Object System.Collections.ArrayList } }
             $e = $byTitle[$key]
             if ($e.f.Count -lt 6 -and -not ($e.f | Where-Object { $_[0] -eq $file })) { [void]$e.f.Add(@($file, $url)) }
         }
@@ -324,6 +362,17 @@ WHERE ui.ArticleID IN ($($names -join ',')) AND ISNULL(ui.IsExpired, 0) = 0
         if (-not $out.ContainsKey($e.kb)) { $out[$e.kb] = New-Object System.Collections.ArrayList }
         if ($out[$e.kb].Count -lt 12) { [void]$out[$e.kb].Add(@{ t = $e.t; f = $files }) }
     }
+    Write-VdLog "SCCM download links: $($cis.Count) update entries, $($stat.rows) file records, $($stat.web) with a web address, $($stat.kept) usable."
+    if (-not $out.Count) {
+        # Nothing found. Write down what SCCM has for these updates, so the cause shows in the run log.
+        try {
+            $one = (Split-VdIdList ([string[]]@($ciInfo.Keys)))[0]
+            $n1 = (Invoke-VdSql $Cfg "SELECT COUNT(*) FROM v_UpdateContents WHERE CI_ID IN ($one)")[0][0]
+            $rel = @(); foreach ($rr in (Invoke-VdSql $Cfg "SELECT RelationType, COUNT(*) FROM v_CIRelation WHERE FromCIID IN ($one) GROUP BY RelationType ORDER BY RelationType")) { $rel += "type $($rr[0]): $($rr[1])" }
+            $n2 = (Invoke-VdSql $Cfg "SELECT COUNT(*) FROM v_CIRelation cr JOIN v_UpdateContents uc ON uc.CI_ID = cr.ToCIID WHERE cr.FromCIID IN ($one)")[0][0]
+            Write-VdLog "SCCM download links, detail: content records on the update itself $n1, on related updates $n2. Relations: $(if ($rel.Count) { $rel -join ', ' } else { 'none' })."
+        } catch { Write-VdLog "SCCM download links, detail not read: $($_.Exception.Message)" }
+    }
     return $out
 }
 
@@ -334,47 +383,56 @@ WHERE ui.ArticleID IN ($($names -join ',')) AND ISNULL(ui.IsExpired, 0) = 0
 #   b    = counts by bucket: failed, restart, progress, none
 #   fail = names of devices where the install failed (first 1000)
 #   rst  = names of devices waiting for a restart (first 1000)
-function Get-VdSccmDeployStatus($Cfg, [string[]]$Kbs) {
+# $NameById maps an SCCM ResourceID to its device record. Only those devices are counted: the active clients of this run.
+function Get-VdSccmDeployStatus($Cfg, [string[]]$Kbs, $NameById) {
     $out = @{}
     $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
     if (-not $list.Count) { return $out }
     foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList) } }
-    for ($i = 0; $i -lt $list.Count; $i += 500) {
-        $chunk = @($list[$i..([Math]::Min($i + 499, $list.Count - 1))])
-        $params = @{}; $names = @()
-        for ($j = 0; $j -lt $chunk.Count; $j++) { $params["@k$j"] = $chunk[$j]; $names += "@k$j" }
-        $in = $names -join ','
+    $cis = Get-VdSccmUpdateCis $Cfg $list
+    if (-not $cis.Count) { return $out }
+    $kbOfCi = @{}
+    foreach ($c in $cis) { $kbOfCi[$c[0]] = $c[1] }
+    if (-not $NameById) {
+        $NameById = @{}
+        foreach ($r in (Invoke-VdSql $Cfg 'SELECT ResourceID, Name0 FROM v_R_System WHERE Client0 = 1 AND ISNULL(Obsolete0, 0) = 0 AND ISNULL(Decommissioned0, 0) = 0')) { $NameById[[string]$r[0]] = @{ name = [string]$r[1] } }
+    }
+    $stateName = @{}
+    foreach ($r in (Invoke-VdSql $Cfg 'SELECT StateID, StateName FROM v_StateNames WHERE TopicType = 402')) { $stateName[[string]$r[0]] = [string]$r[1] }
+    $rank = @{ failed = 3; restart = 2; progress = 1; none = 0 }
+    $seen = @{}; $rowCount = 0
+    $chunks = Split-VdIdList ([string[]]@($kbOfCi.Keys))
+    Write-VdLog "SCCM: reading the deployments of $($cis.Count) update entries"
+    foreach ($in in $chunks) {
         $q1 = @"
-SELECT DISTINCT ui.ArticleID, a.AssignmentName, c.Name
-FROM v_UpdateInfo ui
-JOIN v_CIAssignmentToCI atc ON atc.CI_ID = ui.CI_ID
+SELECT DISTINCT atc.CI_ID, a.AssignmentName, c.Name
+FROM v_CIAssignmentToCI atc
 JOIN v_CIAssignment a ON a.AssignmentID = atc.AssignmentID
 LEFT JOIN v_Collection c ON c.CollectionID = a.CollectionID
-WHERE ui.ArticleID IN ($in) AND ISNULL(ui.IsExpired, 0) = 0
+WHERE atc.CI_ID IN ($in)
 "@
-        foreach ($r in (Invoke-VdSql $Cfg $q1 $params)) {
-            $e = $out[[string]$r[0]]
-            if ($e -and $e.d.Count -lt 20) { [void]$e.d.Add(@([string]$r[1], [string]$r[2])) }
+        foreach ($r in (Invoke-VdSql $Cfg $q1)) {
+            $e = $out[[string]$kbOfCi[[string]$r[0]]]
+            if (-not $e -or $e.d.Count -ge 20) { continue }
+            $dn = [string]$r[1]; $dc = [string]$r[2]
+            if (-not ($e.d | Where-Object { $_[0] -eq $dn -and $_[1] -eq $dc })) { [void]$e.d.Add(@($dn, $dc)) }
         }
-        $q2 = @"
-SELECT ui.ArticleID, s.Name0, sn.StateName
-FROM v_UpdateComplianceStatus ucs
-JOIN v_UpdateInfo ui ON ui.CI_ID = ucs.CI_ID
-JOIN v_R_System s ON s.ResourceID = ucs.ResourceID
-LEFT JOIN v_StateNames sn ON sn.TopicType = 402 AND sn.StateID = ucs.LastEnforcementMessageID
-WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ISNULL(s.Obsolete0, 0) = 0 AND ui.ArticleID IN ($in)
-"@
+    }
+    Write-VdLog 'SCCM: reading which devices still need those updates'
+    foreach ($in in $chunks) {
+        $q2 = "SELECT CI_ID, ResourceID, LastEnforcementMessageID FROM v_UpdateComplianceStatus WHERE Status = 2 AND CI_ID IN ($in)"
         # One device can need several update entries for one KB (one per Windows edition). Count it once.
-        $seen = @{}
-        foreach ($r in (Invoke-VdSql $Cfg $q2 $params)) {
-            $kb = [string]$r[0]; $name = [string]$r[1]; $state = [string]$r[2]
+        foreach ($r in (Invoke-VdSql $Cfg $q2)) {
+            $rowCount++
+            $kb = [string]$kbOfCi[[string]$r[0]]
             $e = $out[$kb]
-            if (-not $e) { continue }
-            $bucket = Get-VdDeployBucket $state
-            $k = "$kb|$name"
+            $dev = $NameById[[string]$r[1]]
+            if (-not $e -or -not $dev) { continue }
+            $name = [string]$dev.name
+            $bucket = Get-VdDeployBucket ([string]$stateName[[string]$r[2]])
+            $k = "$kb|$($r[1])"
             if ($seen.ContainsKey($k)) {
                 # Keep the worst state: failed, then restart, then progress.
-                $rank = @{ failed = 3; restart = 2; progress = 1; none = 0 }
                 if ($rank[$bucket] -le $rank[$seen[$k]]) { continue }
                 $e.b[$seen[$k]]--
                 if ($seen[$k] -eq 'restart') { $e.rst.Remove($name) }
@@ -385,6 +443,8 @@ WHERE ucs.Status = 2 AND ISNULL(ui.IsExpired, 0) = 0 AND ISNULL(s.Obsolete0, 0) 
             if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($name) }
         }
     }
+    $inDeploy = @($out.Values | Where-Object { $_.d.Count }).Count
+    Write-VdLog "SCCM: $rowCount required-update records. $inDeploy of $($list.Count) KBs are in a deployment."
     return $out
 }
 

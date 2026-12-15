@@ -151,6 +151,7 @@ $script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'de
 function Merge-VdDevices($Sources) {
     $list = New-Object System.Collections.ArrayList
     $bySerial = @{}; $byName = @{}; $byAad = @{}; $idMap = @{}
+    $why = @{ aad = 0; serial = 0; name = 0 }
     foreach ($src in $Sources) {
         $skind = if ($src.demoOf) { $src.demoOf } else { $src.kind }
         foreach ($d in $src.devices) {
@@ -158,14 +159,16 @@ function Merge-VdDevices($Sources) {
             $nk = if ($d.name) { $d.name.ToLowerInvariant().Split('.')[0] } else { $null }
             $ak = if ($d.aadId -and $d.aadId -ne '00000000-0000-0000-0000-000000000000') { $d.aadId.ToLowerInvariant() } else { $null }
             $hit = $null
-            if ($ak -and $byAad.ContainsKey($ak)) { $hit = $byAad[$ak] }
-            elseif ($sk -and $bySerial.ContainsKey($sk)) { $hit = $bySerial[$sk] }
+            $how = $null
+            if ($ak -and $byAad.ContainsKey($ak)) { $hit = $byAad[$ak]; $how = 'aad' }
+            elseif ($sk -and $bySerial.ContainsKey($sk)) { $hit = $bySerial[$sk]; $how = 'serial' }
             elseif ($nk -and $byName.ContainsKey($nk)) {
                 $cand = $byName[$nk]
-                if ($cand.platform -eq $d.platform -and -not $cand.src.ContainsKey($skind)) { $hit = $cand }
+                if ($cand.platform -eq $d.platform -and -not $cand.src.ContainsKey($skind)) { $hit = $cand; $how = 'name' }
             }
             if ($hit -and $hit.src.ContainsKey($skind) -and $skind -ne 'defender') { $hit = $null }
             if ($hit) {
+                if ($how) { $why[$how]++ }
                 $hit.src[$skind] = 1
                 if ($d.build -and (-not $hit.build -or (Compare-VdVersion $d.build $hit.build) -gt 0)) { $hit.build = $d.build; $hit.osName = $d.osName }
                 if ($d.lastSeen -and (-not $hit.lastSeen -or [string]$d.lastSeen -gt [string]$hit.lastSeen)) { $hit.lastSeen = $d.lastSeen }
@@ -184,7 +187,7 @@ function Merge-VdDevices($Sources) {
             $idMap[$d.id] = $hit
         }
     }
-    return @{ list = $list; idMap = $idMap }
+    return @{ list = $list; idMap = $idMap; why = $why }
 }
 
 # Product family names, so the same product from different sources files under one name.
@@ -234,6 +237,8 @@ function Invoke-VdCorrelate {
     Write-VdLog 'Matching: merging device records'
     $m = Merge-VdDevices $Sources
     Write-VdLog "Matching: $($m.list.Count) unique devices after merge"
+    $multi = @($m.list | Where-Object { $_.src.Count -gt 1 }).Count
+    if ($multi) { Write-VdLog "Matching: $multi devices are in more than one source. Records joined by Entra device ID: $($m.why.aad), by serial number: $($m.why.serial), by computer name: $($m.why.name)" }
 
     Write-VdLog 'Matching: building product index'
     $idx = New-VdCpeIndex $Nvd
@@ -372,7 +377,7 @@ function Invoke-VdCorrelate {
         foreach ($src in $Sources) {
             $rows = switch ($src.kind) {
                 'sccm'   { Get-VdSccmInstalls $src ([string[]]@($matchedNames.Keys)) }
-                'intune' { Get-VdIntuneInstalls $src $matchedNames }
+                'intune' { Write-VdLog "Intune: finding the devices with the $($matchedNames.Count) matched app names"; Get-VdIntuneInstalls $src $matchedNames }
                 'demo'   { Get-VdDemoInstalls $src $matchedNames }
             }
             foreach ($r in $rows) {
@@ -389,6 +394,8 @@ function Invoke-VdCorrelate {
             }
         }
     }
+
+    Write-VdLog 'Matching: installed apps placed on devices'
 
     # ---- Missing KBs that SCCM reports (Office, .NET, SQL, Exchange and other non-OS fixes)
     if ($Cfg.Sccm.UseUpdateCompliance) {

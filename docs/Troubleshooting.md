@@ -55,6 +55,8 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 
 ## Results look wrong
 
+The run log has a line "devices are in more than one source". It shows how many records were joined by Entra device ID, by serial number and by computer name. A high count by computer name means the sources share few IDs and serial numbers. Check a few such devices in the Devices tab.
+
 | What you see | What to do |
 |---|---|
 | An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Find it under **Apps with no match** on the Products tab. Then add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
@@ -64,6 +66,17 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | The same computer shows twice | The sources report different names and serial numbers for it. Check the device in each source. |
 | A fixed CVE is still listed | The page shows the last run. Run again after the devices report their new state to SCCM, Intune or Defender. |
 | A yellow box at the top of the page | A data check found something odd, for example a source with no devices. The box says which. |
+
+## Slow runs
+
+Open **Settings > Run log for support** and select **Show cleaned run log**. The table at the top lists the time of each step.
+
+| Slow step | What to do |
+|---|---|
+| "Intune: requesting app inventory export" | Microsoft builds this report on its side. It often takes one to three minutes. Nothing on the server makes it faster. |
+| "Intune: slow reader" appears in the log | The server does not allow the compiled reader. The run still works. Ask whether Constrained Language Mode is on for the run account. |
+| "SCCM: reading which devices still need those updates" | The SCCM database is busy or large. Run outside the hours of SCCM summarization, or ask the DBA to check the load at that time. |
+| "SCCM: reading ..." for one detail | That view is slow on your site. Send the cleaned run log. |
 
 ## Updates
 
