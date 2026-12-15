@@ -7,5 +7,6 @@ data/
 
 # Local editor and OS files
 .vscode/
+.claude/
 *.bak
 Thumbs.db

@@ -1,0 +1,117 @@
+# How Bworld Secure works
+
+This page is for an admin or a developer who wants to know what happens inside. To install and use the tool, start with the [README](../README.md).
+
+## The two parts
+
+| Part | File | What it does |
+|---|---|---|
+| The run | `Collect.ps1` | Reads the feeds and your sources, matches them, and writes the results to the `data` folder. |
+| The page | `Serve.ps1` | A small web server on `localhost`. It shows the results of the last run and holds the Settings page. |
+
+The page never reads SCCM, Intune or Defender while you browse. It only loads the results file of the last run. This keeps the page fast and keeps the load on your sources to one read per run.
+
+## What starts a run
+
+- **Run now** in Settings.
+- The daily run, a Windows scheduled task named `Bworld Secure - Collect`.
+- `Collect.ps1` from a PowerShell window.
+
+Reloading the page in the browser does not start a run. It loads the last results again.
+
+Only one run can go at a time. A lock file, `data\collect.lock`, stops a second run. A lock left by a run that crashed is ignored.
+
+## The steps of a run
+
+| Step | What happens | Reads from |
+|---|---|---|
+| 1 | Download the CISA known exploited list | www.cisa.gov |
+| 2 | Download Microsoft security updates: CVE, KB and fixed build per Windows version | api.msrc.microsoft.com |
+| 3 | Download NVD product and version data | services.nvd.nist.gov |
+| 4 | Read devices, software and missing updates | SCCM (SQL), Intune (Graph), Defender (API) |
+| 5 | Join the same device from several sources into one | In memory |
+| 6 | Match devices to vulnerabilities | In memory |
+| 7 | Add EPSS exploit likelihood scores | epss.empiricalsecurity.com |
+| 8 | Read download links and deployment status for the KBs on the page | SCCM (SQL) |
+| 9 | Write the results, the history and the data checks | `data` folder |
+| 10 | Send the email summary, if it is on | Your mail server |
+
+A source that fails does not stop the run. The run goes on with the other sources and shows the error on the page.
+
+A feed that fails uses its last good copy from `data\cache`.
+
+## How a device is matched
+
+| Kind | Rule |
+|---|---|
+| Windows | The device build, for example `10.0.26100.7019`, is compared with the fixed build Microsoft lists for each CVE. |
+| Apps | The installed app name is matched strictly to an NVD vendor and product. A version inside the vulnerable range is a match. |
+| Microsoft updates | Updates that SCCM reports as required are matched to Microsoft CVEs by KB. |
+| Defender | Defender findings are added as their own source. |
+
+The last part of the Windows build is the patch level, also called UBR. SCCM reports it in the **OS Build** column (`v_R_System.BuildExt`), which heartbeat discovery fills.
+
+The same device in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.
+
+## What is stored, and where
+
+Everything stays in the program folder on the server.
+
+| Path | What | Has device data |
+|---|---|---|
+| `config.json` | Settings. Secrets are encrypted with Windows DPAPI for one account. | No |
+| `data\latest.js` | Results of the last run. The page loads this file. | Yes |
+| `data\history.json` | Daily totals for the trend line | No |
+| `data\age.json` | When each CVE was first found and fixed | No |
+| `data\accepted.json` | Accepted risks | Device names, if you accept a risk for a device |
+| `data\cache\` | Last good copy of each public feed | No |
+| `data\logs\` | Run logs, last 30 kept | Counts and errors |
+| `data\update\` | Backup copies from the last 3 updates | No |
+
+On start, Bworld Secure locks its folder to SYSTEM, Administrators and the account that runs it.
+
+## What leaves the server
+
+- Requests to the public feeds. They carry no device data.
+- Sign-in and read requests to Microsoft Graph and Defender, when those sources are on.
+- The email summary, when you turn it on. It holds counts and CVE numbers.
+- Nothing else. There is no telemetry and no call home.
+
+An update check contacts GitHub, or your file share, only when you press the button.
+
+## The page and its server
+
+`Serve.ps1` uses the .NET `HttpListener` class. It listens on `http://localhost:5525/` only.
+
+- It refuses requests from other computers and from other websites.
+- A change (save, test, run, update) must be a POST sent by the page itself.
+- Every setting is checked on the server before it is saved.
+- The page loads no script from the internet.
+
+The full list of protections is in [Security-Review.md](Security-Review.md).
+
+## The code
+
+| Path | What |
+|---|---|
+| `Collect.ps1` | The run, from step 1 to step 10 |
+| `Serve.ps1` | The web server, the Settings API and the daily run task |
+| `lib\Common.ps1` | Settings, defaults, JSON, secrets, logging and the version number |
+| `lib\Feeds.ps1` | CISA, Microsoft, NVD and EPSS downloads |
+| `lib\Sccm.ps1` | SQL reads from the site database and the optional CM_SysSupport views |
+| `lib\Intune.ps1` | Sign-in and Microsoft Graph reads |
+| `lib\Defender.ps1` | Defender for Endpoint reads |
+| `lib\Correlate.ps1` | Device joining and matching |
+| `lib\Tracking.ps1` | Open-since dates, due dates, accepted risks, data checks and the email summary |
+| `lib\Update.ps1` | Update, go back and script signing |
+| `lib\Demo.ps1` | The made-up demo devices |
+| `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
+| `tests\Run-Tests.ps1` | Unit checks for the matching logic |
+
+There are no modules and no build step. Windows PowerShell 5.1 and a browser are enough.
+
+## Demo mode
+
+**Run with demo data** makes up 5,000 devices and matches them to the real feeds. Use it to try the tool, to test a change, or to show the page to someone without real data on the screen.
+
+Demo results use their own tracking file, `data\age-demo.json`, so they never mix with real dates.

@@ -1,0 +1,83 @@
+# Troubleshooting
+
+Start with the run log. It is the newest file in `data\logs\`. Each line has a time, and errors are marked `ERROR` or `WARN`.
+
+## Starting
+
+| What you see | What to do |
+|---|---|
+| The window closes at once, or says scripts are disabled | Unblock the files: `Get-ChildItem <folder> -Recurse \| Unblock-File`. Start with `Start Bworld Secure.cmd`, not by double-clicking a `.ps1` file. |
+| Your servers only run signed scripts | Fill in **Code-signing certificate thumbprint** in **Settings > Updates** and select **Sign scripts now**. |
+| The page does not open | Keep the PowerShell window open. Open `http://localhost:5525/` on the server itself. The page does not answer from another computer. |
+| The port is in use | Another program has port 5525. Close the other program, or change the port in **Settings > This page**. |
+| Secrets are empty after you sign in as another account | Secrets are encrypted for the account that saved them. Sign in as the run account and enter them again. |
+
+## The page shows old or no data
+
+| What you see | What to do |
+|---|---|
+| "Data from" shows an old date | Reloading the page does not read new data. Select **Run now** in Settings, or turn on the daily run. |
+| The first page asks you to open Settings | No run has finished yet. Fill in Settings and select **Run now**, or select **Run with demo data**. |
+| Run now says "A collection is already running" | Wait for it to finish. The Settings page shows the step it is on. |
+| The daily run did not happen | Open Task Scheduler and look at `Bworld Secure - Collect`. To run while signed out, turn the daily run on again and enter your Windows password. |
+
+## Feeds
+
+| What you see | What to do |
+|---|---|
+| Test internet feeds fails | Ask the firewall team for the hosts in [Permission-Request.md](Permission-Request.md). Enter a proxy in **Settings > General** if the server uses one. |
+| NVD is slow | Get a free NVD API key and enter it in **Settings > General**. Without a key, NVD takes a few minutes. |
+| A feed failed in the log, but the run finished | The run used the last good copy from `data\cache`. The next run tries again. |
+
+## SCCM
+
+| What you see | What to do |
+|---|---|
+| "The SQL server's certificate is not trusted by this server" | Ask the DBA for a trusted certificate. Tick **Trust the SQL server certificate** only if the DBA agrees. |
+| Login failed, or SELECT permission denied | The run account needs read access to the site database. The grants are in [Permission-Request.md](Permission-Request.md). |
+| "Patch level not reported" on many devices | The patch level comes from the **OS Build** column in the console (`v_R_System.BuildExt`). Heartbeat discovery fills it. Check that heartbeat discovery is on, and that you run version 1.5.1 or newer. |
+| No installed software | Check that hardware inventory is on and collects installed programs. |
+| "The CM_SysSupport views in ... could not be read" | Check the database name in **Settings > SCCM**. The run account needs read access to that database. Leave the field empty if you do not have these views. |
+| Owner shows, but department and manager are empty | The user view failed, and the fallback found no data for that user. The run log says which view was used. |
+
+## Intune and Defender
+
+| What you see | What to do |
+|---|---|
+| "Certificate ... was not found" | Install the certificate in the personal store of the run account or of the computer. |
+| "The certificate has no usable private key for this account" | Give the run account read access to the private key, or import the certificate again with its key. |
+| Sign-in works, but a read is refused (403) | An API permission is missing, or admin consent was not granted. The list is in [Permission-Request.md](Permission-Request.md). |
+| "The Intune export job did not finish within 20 minutes" | Run again later. Intune builds the app report on its side, and it is sometimes slow. |
+| Wrong sign-in host for a government tenant | Pick the right **Cloud** under **Settings > Azure app**. |
+
+## Results look wrong
+
+| What you see | What to do |
+|---|---|
+| An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
+| Too few app matches | Tick **Include possible matches** at the top of the page. These are products for which NVD gives no version range. |
+| Too many old devices | Devices not seen for 30 days are hidden by default. Change the number in **Settings > General**. |
+| The same computer shows twice | The sources report different names and serial numbers for it. Check the device in each source. |
+| A fixed CVE is still listed | The page shows the last run. Run again after the devices report their new state to SCCM, Intune or Defender. |
+| A yellow box at the top of the page | A data check found something odd, for example a source with no devices. The box says which. |
+
+## Updates
+
+| What you see | What to do |
+|---|---|
+| "GitHub did not find ..." | Check the repository name in **Get updates from**. A private copy of the repository needs a GitHub token. |
+| GitHub is blocked on the server | Download the zip on another computer. Put it on a file share, and enter that path in **Get updates from**. |
+| The update stopped with a script error | Nothing was changed. The new files had an error. Try again later or report it. |
+| The new version has a problem | Select **Go back to (version)** in **Settings > Updates**. |
+
+## Detection scripts
+
+| What you see | What to do |
+|---|---|
+| Status "No connection" | WinRM and WMI both failed. Check the firewall, and that your account is an administrator of that computer. |
+| Status "Check" | The script cannot decide, for example when NVD gives no version range. The Details column says why. |
+| The script misses a new fix | The rules come from the last run. Download the script again after a new run. |
+
+## Still stuck
+
+Open an issue with the version, what you did and the log lines that show the error. Remove real device names, user names, server names and tenant IDs first. Never paste `config.json`.

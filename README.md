@@ -5,10 +5,26 @@ Bworld Secure compares the latest public vulnerability data with the devices in 
 - Read-only: it never changes SCCM, Intune, Defender or any device.
 - Portable: one folder, Windows PowerShell 5.1, no installs and no modules.
 - Local: the page answers only on `http://localhost:5525/` on the server it runs on.
+- Private: results stay in its own folder. There is no telemetry.
+
+![The Vulnerabilities page with demo data](docs/img/vulnerabilities.png)
+
+The screenshots in this repository show demo data. The devices are made up.
+
+## What you need
+
+| Need | Detail |
+|---|---|
+| Windows | Windows Server 2016 or newer, or Windows 10 or 11, with Windows PowerShell 5.1 |
+| A browser | Edge, Chrome or Firefox on the same computer |
+| Internet | Outbound HTTPS to the public feeds, directly or through a proxy |
+| At least one source | SCCM (SQL read access), Intune or Defender (an Entra app registration). None is needed for demo data. |
+
+Nothing is installed. To remove Bworld Secure, turn off the daily run and delete the folder.
 
 ## Start
 
-1. Copy the folder to the server, for example `D:\Tools\BworldSecure`.
+1. Download the repository as a zip (**Code > Download ZIP**) and extract it on the server, for example to `D:\Tools\BworldSecure`.
 2. Unblock the files: `Get-ChildItem D:\Tools\BworldSecure -Recurse | Unblock-File`
 3. Double-click `Start Bworld Secure.cmd`. Your browser opens the page.
 4. Open **Settings**, fill in each source, and use its Test button.
@@ -17,6 +33,21 @@ Bworld Secure compares the latest public vulnerability data with the devices in 
 To try it without SCCM, Intune or Defender, select **Run with demo data**. The feeds are real. The 5,000 devices are made up.
 
 The full first-run steps are in [docs/First-Run-Checklist.md](docs/First-Run-Checklist.md).
+
+## Documents
+
+| Document | For | What |
+|---|---|---|
+| [First-run checklist](docs/First-Run-Checklist.md) | The admin who installs it | Every step of the first run, with what a pass looks like |
+| [How it works](docs/How-It-Works.md) | Admins and developers | The steps of a run, what is stored, what leaves the server, the code layout |
+| [Troubleshooting](docs/Troubleshooting.md) | Anyone with a problem | What you see and what to do |
+| [Permission request](docs/Permission-Request.md) | DBA, Entra admin, firewall team | The exact read-only access to grant, with rollback |
+| [Security review](docs/Security-Review.md) | Security team | Access, network, secrets, data at rest and remaining risks |
+| [Change request](docs/Change-Request.md) | Change board | A change request you can fill in |
+| [Notice](docs/Notice.md) | IT and security teams | A short notice to send before go-live |
+| [Changelog](CHANGELOG.md) | Everyone | What changed in each version |
+
+The request, review and notice documents are templates. Replace the parts in `<angle brackets>` with your own names.
 
 ## What it reads
 
@@ -54,6 +85,10 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the daily run. |
+
+| CVE page | Devices | Report |
+|---|---|---|
+| ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![The management report](docs/img/report.png) |
 
 Every device list also has a **Copy computer names** button. It copies the names in the list, filtered as shown, one per line, ready to paste into an SCCM collection import. Filter by **Source** first to copy only SCCM devices.
 
@@ -211,7 +246,7 @@ Pick where updates come from in **Get updates from**:
 
 | Source | Example | What it needs |
 |---|---|---|
-| GitHub | `weellio/bworld-secure` | A GitHub token for a private repository. Make a fine-grained token for this one repository with read-only access to Contents. |
+| GitHub | `weellio/bworld-secure` | Outbound HTTPS to `api.github.com` and `codeload.github.com`. No token is needed for this public repository. A private copy needs a fine-grained token with read-only access to Contents. |
 | A folder of program files | `\\fileserver\tools\BworldSecure` | Read access for the run account |
 | A .zip file, or a folder of them | `\\fileserver\tools\BworldSecure-zips` | Read access. In a folder, the newest zip is used. |
 
@@ -240,7 +275,7 @@ If your servers only run signed scripts, fill in **Code-signing certificate thum
 | `data\logs\` | Run logs, last 30 kept |
 | `data\update\` | Backup copies from the last 3 updates |
 | `CHANGELOG.md` | What changed in each version |
-| `docs\` | Change request, permission request, security review, notice and first-run checklist |
+| `docs\` | First-run checklist, how it works, troubleshooting, and the request, review and notice templates |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |
 
 ## Tests
@@ -257,3 +292,17 @@ This checks version compare, app name matching, version ranges, product names, d
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
 - To stop Bworld Secure, close its PowerShell window.
+
+## Help and contributing
+
+- A problem: see [docs/Troubleshooting.md](docs/Troubleshooting.md), then open an issue.
+- A security problem: see [SECURITY.md](SECURITY.md). Do not open a public issue.
+- A change: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Never put real device names, user names, server names or `config.json` in an issue.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Bworld Secure comes with no warranty. Test it before you rely on it.
+
+Bworld Secure is an independent project. It is not made or endorsed by Microsoft, CISA, NIST or FIRST.
