@@ -67,6 +67,16 @@ The run log has a line "devices are in more than one source". It shows how many 
 | A fixed CVE is still listed | The page shows the last run. Run again after the devices report their new state to SCCM, Intune or Defender. |
 | A yellow box at the top of the page | A data check found something odd, for example a source with no devices. The box says which. |
 
+## No download links from SCCM
+
+The **Get the fix** box still works without them. It shows the Microsoft Update Catalog link.
+
+| Line in the run log | Meaning |
+|---|---|
+| "none of the (n) KBs is in the SCCM update catalog" | SCCM does not sync these products or classifications. |
+| "0 file records", followed by "detail" lines | SCCM has the updates but the file names were not found. Send the cleaned run log. The detail lines hold counts and SCCM object names only. |
+| "(n) file records ... 0 with a web address" | The files have no Microsoft download address in SCCM. |
+
 ## Slow runs
 
 Open **Settings > Run log for support** and select **Show cleaned run log**. The table at the top lists the time of each step.

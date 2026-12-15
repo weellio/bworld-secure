@@ -315,9 +315,34 @@ function Split-VdIdList([string[]]$Ids) {
     return , $out
 }
 
+# The tables and views in the SCCM database that hold update file names and their web addresses.
+# SCCM versions keep them under different names, so the names are read from the database's own list of columns.
+# Returns @( @{ name; id } ): the object and its content ID column. CI_ContentFiles is tried first.
+function Get-VdSccmFileSources($Cfg) {
+    $out = New-Object System.Collections.ArrayList
+    $cols = @{}
+    try {
+        $q = "SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME IN (SELECT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND COLUMN_NAME = 'SourceURL')"
+        foreach ($r in (Invoke-VdSql $Cfg $q)) {
+            $t = [string]$r[0]
+            if ($t -notmatch '^[A-Za-z0-9_]{1,120}$') { continue }
+            if (-not $cols.ContainsKey($t)) { $cols[$t] = @{} }
+            $cols[$t][[string]$r[1]] = 1
+        }
+    } catch { Write-VdLog "SCCM download links: the list of columns was not read: $($_.Exception.Message)" }
+    $names = @($cols.Keys | Sort-Object @{ Expression = { if ($_ -eq 'CI_ContentFiles') { 0 } elseif ($_ -match 'ContentFiles') { 1 } else { 2 } } }, @{ Expression = { $_ } })
+    foreach ($t in $names) {
+        if (-not $cols[$t].ContainsKey('FileName')) { continue }
+        $id = if ($cols[$t].ContainsKey('Content_ID')) { 'Content_ID' } elseif ($cols[$t].ContainsKey('ContentID')) { 'ContentID' } else { $null }
+        if ($id) { [void]$out.Add(@{ name = $t; id = $id }) }
+    }
+    if (-not $out.Count) { [void]$out.Add(@{ name = 'CI_ContentFiles'; id = 'Content_ID' }) }
+    return , $out
+}
+
 # Download links for the update files SCCM already knows about, for the KBs on the page.
-# Read-only: SELECT on v_UpdateInfo, v_CIRelation, v_UpdateContents and CI_ContentFiles.
-# A monthly update is a bundle in SCCM. Its files hang on the updates inside the bundle, so both are read.
+# Read-only: SELECT on v_UpdateInfo, v_UpdateContents and the object that holds the file names (CI_ContentFiles on most sites).
+# v_UpdateContents already lists the files of the updates inside a monthly bundle under the bundle itself.
 # Returns @{ '<kb>' = @( @{ t = '<update title>'; f = @( @('<file name>', '<url>') ) } ) }
 function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
     $out = @{}
@@ -327,33 +352,37 @@ function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
     if (-not $cis.Count) { Write-VdLog "SCCM download links: none of the $($list.Count) KBs is in the SCCM update catalog."; return $out }
     $ciInfo = @{}
     foreach ($c in $cis) { $ciInfo[$c[0]] = @{ kb = $c[1]; t = $c[2] } }
+    $chunks = Split-VdIdList ([string[]]@($ciInfo.Keys))
+    $sources = Get-VdSccmFileSources $Cfg
+    $rows = New-Object System.Collections.ArrayList
+    $used = $null; $tried = @()
+    foreach ($src in $sources) {
+        $rows.Clear()
+        try {
+            foreach ($in in $chunks) {
+                $q = "SELECT DISTINCT uc.CI_ID, cf.[FileName], cf.[SourceURL] FROM v_UpdateContents uc JOIN dbo.[$($src.name)] cf ON cf.[$($src.id)] = uc.Content_ID WHERE uc.CI_ID IN ($in)"
+                foreach ($r in (Invoke-VdSql $Cfg $q)) { [void]$rows.Add($r) }
+            }
+            $tried += "$($src.name): $($rows.Count)"
+        } catch { $tried += "$($src.name): not read"; $rows.Clear() }
+        if ($rows.Count) { $used = $src.name; break }
+    }
     $byTitle = @{}
-    $stat = @{ rows = 0; web = 0; kept = 0; bundle = $true }
-    foreach ($in in (Split-VdIdList ([string[]]@($ciInfo.Keys)))) {
-        $direct = "SELECT uc.CI_ID AS ParentCI, cf.FileName, cf.SourceURL FROM v_UpdateContents uc JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID WHERE uc.CI_ID IN ($in)"
-        $bundle = "SELECT cr.FromCIID AS ParentCI, cf.FileName, cf.SourceURL FROM v_CIRelation cr JOIN v_UpdateContents uc ON uc.CI_ID = cr.ToCIID JOIN CI_ContentFiles cf ON cf.Content_ID = uc.Content_ID WHERE cr.RelationType = 1 AND cr.FromCIID IN ($in)"
-        $rows = $null
-        if ($stat.bundle) {
-            try { $rows = Invoke-VdSql $Cfg "$direct UNION $bundle" }
-            catch { $stat.bundle = $false; Write-VdLog "SCCM download links: the bundle view was not read ($($_.Exception.Message)). Reading direct links only." 'WARN' }
-        }
-        if ($null -eq $rows) { $rows = Invoke-VdSql $Cfg $direct }
-        foreach ($r in $rows) {
-            $stat.rows++
-            $ci = $ciInfo[[string]$r[0]]
-            if (-not $ci) { continue }
-            $file = [string]$r[1]; $url = [string]$r[2]
-            if ($url -notmatch '^https?://') { continue }
-            $stat.web++
-            $ext = [IO.Path]::GetExtension($file).ToLowerInvariant()
-            if ($ext -notin '.msu', '.msp', '.exe', '.cab', '.msi') { continue }
-            if ($file -match 'express') { continue }
-            $stat.kept++
-            $key = "$($ci.kb)|$($ci.t)"
-            if (-not $byTitle.ContainsKey($key)) { $byTitle[$key] = @{ kb = $ci.kb; t = $ci.t; f = New-Object System.Collections.ArrayList } }
-            $e = $byTitle[$key]
-            if ($e.f.Count -lt 6 -and -not ($e.f | Where-Object { $_[0] -eq $file })) { [void]$e.f.Add(@($file, $url)) }
-        }
+    $stat = @{ web = 0; kept = 0 }
+    foreach ($r in $rows) {
+        $ci = $ciInfo[[string]$r[0]]
+        if (-not $ci) { continue }
+        $file = [string]$r[1]; $url = [string]$r[2]
+        if ($url -notmatch '^https?://') { continue }
+        $stat.web++
+        $ext = [IO.Path]::GetExtension($file).ToLowerInvariant()
+        if ($ext -notin '.msu', '.msp', '.exe', '.cab', '.msi') { continue }
+        if ($file -match 'express') { continue }
+        $stat.kept++
+        $key = "$($ci.kb)|$($ci.t)"
+        if (-not $byTitle.ContainsKey($key)) { $byTitle[$key] = @{ kb = $ci.kb; t = $ci.t; f = New-Object System.Collections.ArrayList } }
+        $e = $byTitle[$key]
+        if ($e.f.Count -lt 6 -and -not ($e.f | Where-Object { $_[0] -eq $file })) { [void]$e.f.Add(@($file, $url)) }
     }
     foreach ($e in $byTitle.Values) {
         # An .msu holds the whole update. When there is one, the .cab copies are not needed.
@@ -362,15 +391,25 @@ function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
         if (-not $out.ContainsKey($e.kb)) { $out[$e.kb] = New-Object System.Collections.ArrayList }
         if ($out[$e.kb].Count -lt 12) { [void]$out[$e.kb].Add(@{ t = $e.t; f = $files }) }
     }
-    Write-VdLog "SCCM download links: $($cis.Count) update entries, $($stat.rows) file records, $($stat.web) with a web address, $($stat.kept) usable."
+    Write-VdLog "SCCM download links: $($cis.Count) update entries, $($rows.Count) file records$(if ($used) { " from $used" }), $($stat.web) with a web address, $($stat.kept) usable."
     if (-not $out.Count) {
-        # Nothing found. Write down what SCCM has for these updates, so the cause shows in the run log.
+        # Nothing found. Write down what SCCM has for these updates, so the cause shows in the run log. Counts only, no names of yours.
+        Write-VdLog "SCCM download links, detail: file records per place tried: $($tried -join ', ')."
         try {
-            $one = (Split-VdIdList ([string[]]@($ciInfo.Keys)))[0]
-            $n1 = (Invoke-VdSql $Cfg "SELECT COUNT(*) FROM v_UpdateContents WHERE CI_ID IN ($one)")[0][0]
-            $rel = @(); foreach ($rr in (Invoke-VdSql $Cfg "SELECT RelationType, COUNT(*) FROM v_CIRelation WHERE FromCIID IN ($one) GROUP BY RelationType ORDER BY RelationType")) { $rel += "type $($rr[0]): $($rr[1])" }
-            $n2 = (Invoke-VdSql $Cfg "SELECT COUNT(*) FROM v_CIRelation cr JOIN v_UpdateContents uc ON uc.CI_ID = cr.ToCIID WHERE cr.FromCIID IN ($one)")[0][0]
-            Write-VdLog "SCCM download links, detail: content records on the update itself $n1, on related updates $n2. Relations: $(if ($rel.Count) { $rel -join ', ' } else { 'none' })."
+            $one = $chunks[0]
+            $u = (Invoke-VdSql $Cfg "SELECT COUNT(*), COUNT(Content_ID), COUNT(DISTINCT Content_ID), MIN(Content_ID), MAX(Content_ID) FROM v_UpdateContents WHERE CI_ID IN ($one)")[0]
+            $msg = "content records $($u[0]), with a content ID $($u[1]), different content IDs $($u[2]) (from $($u[3]) to $($u[4]))"
+            foreach ($src in $sources) {
+                try {
+                    $f = (Invoke-VdSql $Cfg "SELECT COUNT(*), MIN([$($src.id)]), MAX([$($src.id)]), SUM(CASE WHEN [SourceURL] LIKE 'http%' THEN 1 ELSE 0 END) FROM dbo.[$($src.name)]")[0]
+                    $msg += ". $($src.name) holds $($f[0]) records (content IDs from $($f[1]) to $($f[2]), $($f[3]) with a web address)"
+                } catch { $msg += ". $($src.name) was not read" }
+            }
+            Write-VdLog "SCCM download links, detail: $msg."
+            $uc = @(); foreach ($rr in (Invoke-VdSql $Cfg "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'v_UpdateContents' ORDER BY ORDINAL_POSITION")) { $uc += [string]$rr[0] }
+            Write-VdLog "SCCM download links, detail: v_UpdateContents columns: $($uc -join ', ')."
+            $other = @(); foreach ($rr in (Invoke-VdSql $Cfg "SELECT DISTINCT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND (COLUMN_NAME IN ('SourceURL', 'ContentSource') OR TABLE_NAME LIKE '%ContentFile%') ORDER BY TABLE_NAME")) { $other += [string]$rr[0] }
+            Write-VdLog "SCCM download links, detail: objects with file or source columns: $(if ($other.Count) { ($other | Select-Object -First 40) -join ', ' } else { 'none visible to this account' })."
         } catch { Write-VdLog "SCCM download links, detail not read: $($_.Exception.Message)" }
     }
     return $out

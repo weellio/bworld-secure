@@ -21,7 +21,7 @@
 
 | System | Access | Notes |
 |---|---|---|
-| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 21 views and tables, see below) | SELECT queries only. Queries are fixed text. Values go in as parameters. The one exception is numeric update IDs that SCCM itself returned: they are checked to be digits and placed in the query. |
+| SCCM site database `<CM_XXX>` | `db_datareader` (or SELECT on 20 views and tables, see below) | SELECT queries only. Queries are fixed text. Values go in as parameters. There are two exceptions, and both use values that SCCM itself returned. Numeric update IDs are checked to be digits and placed in the query. The name of the table that holds update file names is read from the database's list of columns, checked to be letters, digits and underscores, and placed in the query in brackets. |
 | CM_SysSupport database (optional, often TOOLS) | `db_datareader`, or SELECT on `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` | Off unless the database name is set. SELECT only. The name must be letters, digits, - and _, and is quoted in the query. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional), DeviceManagementConfiguration.Read.All (optional, for update rings) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
@@ -107,7 +107,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 
 | Risk | Level | Option |
 |---|---|---|
-| `db_datareader` allows reading every table in the SCCM database, not just the 21 objects used. | Low | Grant SELECT on those 21 objects only. The T-SQL is in `Permission-Request.md`. |
+| `db_datareader` allows reading every table in the SCCM database, not just the 20 objects used. | Low | Grant SELECT on those 20 objects only. The T-SQL is in `Permission-Request.md`. |
 | Anyone with the Entra app credential can read Intune and Defender data for the whole tenant. | Medium | Use a certificate, set expiry to 12 months or less, and add a Conditional Access policy for workload identities if licensed. |
 | The scripts are not code-signed by default. The daily run uses `-ExecutionPolicy Bypass`. | Low | The folder lock stops other users from editing them. To meet a signed-scripts policy, enter an internal code-signing certificate in **Settings > Updates**. Bworld Secure signs every script, and signs again after each update. |
 | An accepted risk hides a real exposure from counts and the report. | Low | Each one needs a reason and ends within one year. The report lists every accepted risk with who accepted it. |

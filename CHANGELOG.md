@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.9.3
+- **Download links from SCCM:** SCCM sites keep update file names under different table names. Bworld Secure now finds the right one from the database's own list of columns. When it finds no file, the run log records what SCCM holds, in counts only.
+- The view `v_CIRelation` from 1.9.2 is no longer read. It was not needed.
+- The saved copy of the Microsoft update data now survives a program update, so the first run after an update is about 40 seconds faster.
+
 ## 1.9.2
 - **Faster Intune apps:** the Intune app inventory is now read once by a small compiled reader, not twice row by row. On a file with 450,000 app records this went from 140 seconds to 2 seconds.
 - **Faster deployment status:** the SCCM deployment status now looks updates up by their SCCM ID and no longer joins the device and state views. It counts only the active clients of the run.

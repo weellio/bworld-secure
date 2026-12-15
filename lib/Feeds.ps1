@@ -76,7 +76,8 @@ function Get-VdMsrc {
 
     # Reading these documents takes most of a minute. When Microsoft has not changed any of them since
     # the last run, the result of that run is used again.
-    $parsedKey = "v=$script:VdVersion;m=$Months;" + (($docs | ForEach-Object { "$($_['ID'])=$($_['CurrentReleaseDate'])" }) -join ';')
+    # Raise the number after p when the code below reads the Microsoft data in a new way. A new program version alone keeps the saved copy.
+    $parsedKey = "p=1;m=$Months;" + (($docs | ForEach-Object { "$($_['ID'])=$($_['CurrentReleaseDate'])" }) -join ';')
     $parsedPath = Join-Path $script:VdCache 'msrc-parsed.json'
     if (Test-Path $parsedPath) {
         try {
