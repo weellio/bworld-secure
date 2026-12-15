@@ -149,7 +149,7 @@ function Test-VdUpdatePackage([string]$Dir) {
         if ($sub.Count -ne 1) { throw 'The update is not a Bworld Secure package. lib\Common.ps1 is missing.' }
         $root = $sub[0].FullName
     }
-    foreach ($need in 'Serve.ps1', 'Collect.ps1', 'lib\Common.ps1', 'lib\Update.ps1', 'web\index.html', 'web\app.js') {
+    foreach ($need in 'Serve.ps1', 'Collect.ps1', 'lib\Common.ps1', 'lib\Update.ps1', 'lib\Support.ps1', 'web\index.html', 'web\app.js') {
         if (-not (Test-Path -LiteralPath (Join-Path $root $need))) { throw "The update is missing $need. Nothing was changed." }
     }
     $bad = @()

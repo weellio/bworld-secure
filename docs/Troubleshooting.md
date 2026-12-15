@@ -80,4 +80,9 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 
 ## Still stuck
 
-Open an issue with the version, what you did and the log lines that show the error. Remove real device names, user names, server names and tenant IDs first. Never paste `config.json`.
+1. Open **Settings > Run log for support**.
+2. Select **Show cleaned run log**. Names, accounts, IDs and addresses are replaced by labels.
+3. Read the text, then select **Copy**.
+4. Open an issue with the version, what you did and the cleaned log.
+
+Never paste `config.json`.

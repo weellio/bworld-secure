@@ -1604,8 +1604,37 @@ body.rpt-doc{margin:28px;background:#fff}
         <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
         <div class="card" id="accCard"><div class="card-head"><h2>Accepted risks</h2></div><div id="accBody">Loading...</div></div>
         ${sections}
+        <div class="card" id="logCard"><div class="card-head"><h2>Run log for support</h2></div>
+          <div class="help">Makes a copy of a run log that is safe to share. Server names, database names, accounts, IDs and addresses are replaced with labels. Nothing is sent. Read the text before you share it.</div>
+          <div class="actions"><label for="logPick">Run</label><select id="logPick"><option value="">Last run</option></select><button class="ghost" id="logShow" type="button">Show cleaned run log</button><button class="ghost" id="logCopy" type="button" hidden>Copy</button><button class="ghost" id="logSave" type="button" hidden>Download</button><span id="logMsg" class="muted"></span></div>
+          <textarea id="logText" class="logtext" rows="18" readonly spellcheck="false" aria-label="Cleaned run log" hidden></textarea>
+        </div>
       </div>
       <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span><span class="spacer"></span><span class="muted">Bworld Secure ${esc(CFG.version || '')} · ${esc(CFG.path || '')}</span></div></div>`;
+    // Run log for support: the server cleans the log, this page only shows it.
+    const logName = (n) => { const m = /^collect-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.log$/.exec(n); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : n; };
+    let logFile = '';
+    $('#logShow').addEventListener('click', async () => {
+      const msg = $('#logMsg'); const ta = $('#logText'); const pick = $('#logPick');
+      msg.textContent = 'Reading...';
+      const r = await api('api/log?name=' + encodeURIComponent(pick.value));
+      if (!r.ok) { msg.textContent = r.error || 'The run log could not be read.'; return; }
+      if (!r.logs.length) { msg.textContent = 'There is no run log yet. Select Run now first.'; return; }
+      const cur = pick.value;
+      pick.innerHTML = '<option value="">Last run</option>' + r.logs.map((n) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(logName(n))}</option>`).join('');
+      logFile = r.name; ta.value = r.text; ta.hidden = false; $('#logCopy').hidden = false; $('#logSave').hidden = false;
+      msg.textContent = `Run of ${logName(r.name)}. Read it, then copy or download it.`;
+    });
+    $('#logCopy').addEventListener('click', async () => {
+      const ta = $('#logText'); let ok = false;
+      try { await navigator.clipboard.writeText(ta.value); ok = true; } catch (e) { ta.focus(); ta.select(); try { ok = document.execCommand('copy'); } catch (e2) { ok = false; } }
+      $('#logMsg').textContent = ok ? 'Copied.' : 'Could not copy. Select the text and press Ctrl+C.';
+    });
+    $('#logSave').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([$('#logText').value], { type: 'text/plain' })); a.download = 'bworld-secure-' + logFile.replace(/\.log$/, '') + '-cleaned.txt';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
     $$('[data-test]', view).forEach((b) => b.addEventListener('click', async () => {
       const sec = SCHEMA.find((s) => s.tests.some((t) => t[0] === b.dataset.test)).sec;
       const out = $(`#res-${sec}`); out.className = 'result'; out.textContent = 'Testing...'; b.disabled = true;

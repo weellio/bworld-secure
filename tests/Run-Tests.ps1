@@ -132,6 +132,40 @@ $enc = Protect-VdSecret 'fake-test-value'
 Assert-True  'secret is stored encrypted' ($enc.StartsWith('dpapi:') -and -not $enc.Contains('fake-test-value'))
 Assert-Equal 'secret round trip' 'fake-test-value' (Unprotect-VdSecret $enc)
 
+# ---- cleaned run log (all values below are made up)
+. (Join-Path $PSScriptRoot '..\lib\Support.ps1')
+$lc = Get-VdDefaultConfig
+$lc.Sccm.SqlServer = 'sqlbox07.fabrikam.example\INST1'
+$lc.Sccm.Database = 'CM_ZZ9'
+$lc.Sccm.ToolsDatabase = 'TOOLS'
+$lc.Azure.TenantId = '11111111-2222-3333-4444-555555555555'
+$lc.General.ProxyUrl = 'http://webproxy.fabrikam.example:8080'
+$lc.Report.OrgName = 'Fabrikam Widgets'
+$sec = Get-VdLogSecrets $lc @{ COMPUTERNAME = 'APPBOX01'; USERDOMAIN = 'FABRIKAM'; USERNAME = 'svc-reader'; USERDNSDOMAIN = 'fabrikam.example' }
+$dirty = @(
+    '2026-01-05 05:30:00 [INFO] Reading SCCM devices from sqlbox07.fabrikam.example\INST1 database CM_ZZ9'
+    '2026-01-05 05:30:09 [ERROR] SCCM failed: Login failed for user ''FABRIKAM\svc-reader''. Server SQLBOX07 at 10.20.30.40'
+    '2026-01-05 05:30:09 [WARN] CM_SysSupport views in [TOOLS] not read on APPBOX01; mail to it.help@fabrikam.example'
+    '2026-01-05 05:30:10 [INFO] Export from https://store77.blob.core.windows.net/exports/apps.zip?sv=2024&sig=FAKEFAKEFAKE'
+    '2026-01-05 05:30:10 [INFO] KEV from https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'
+    '2026-01-05 05:30:11 [INFO] Tenant 11111111-2222-3333-4444-555555555555 app 99999999-8888-7777-6666-555555555555 for Fabrikam Widgets'
+    '2026-01-05 05:30:11 [INFO] Update from \\filer02\tools\BworldSecure, log in D:\Tools\BworldSecure\data\logs, cache in data\cache'
+    '2026-01-05 05:30:52 [INFO] Windows 10.0.19045.6456 devices: 1234. Host dc03.corp answered.'
+) -join "`r`n"
+$cl = ConvertTo-VdCleanText $dirty $sec
+foreach ($leak in 'sqlbox07', 'fabrikam', 'CM_ZZ9', 'svc-reader', '10.20.30.40', 'APPBOX01', 'store77', 'FAKEFAKEFAKE', '11111111-2222', '99999999-8888', 'filer02', 'D:\Tools', 'dc03') {
+    Assert-True "cleaned log hides $leak" (-not ($cl -match [regex]::Escape($leak)))
+}
+Assert-True 'cleaned log hides the tools database name' (-not ($cl -cmatch '\[TOOLS\]'))
+Assert-True 'cleaned log keeps public feed hosts' ($cl.Contains('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json'))
+Assert-True 'cleaned log keeps Windows builds'    ($cl.Contains('10.0.19045.6456 devices: 1234'))
+Assert-True 'cleaned log keeps its own folders'   ($cl.Contains('cache in data\cache'))
+Assert-True 'cleaned log keeps the error text'    ($cl.Contains('Login failed for user') -and $cl.Contains('<sql-server>') -and $cl.Contains('<site-database>'))
+$tm = Get-VdLogTimings $dirty
+Assert-Equal 'log timing total' 52 $tm.total
+Assert-Equal 'log timing steps of 2 s or more' 2 $tm.rows.Count
+Assert-Equal 'log timing slowest step' 41 $tm.rows[1].seconds
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

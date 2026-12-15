@@ -8,9 +8,9 @@ Open an issue and include:
 
 - The version, from **Settings > Updates**.
 - What you did, what you expected and what happened.
-- The lines from the run log in `data\logs\` that show the error.
+- The cleaned run log from **Settings > Run log for support**.
 
-Remove real device names, user names, server names and tenant IDs first. Never paste `config.json`.
+Read the log before you post it. Never paste `config.json`.
 
 For a security problem, follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 

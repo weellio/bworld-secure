@@ -104,6 +104,7 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 | `lib\Correlate.ps1` | Device joining and matching |
 | `lib\Tracking.ps1` | Open-since dates, due dates, accepted risks, data checks and the email summary |
 | `lib\Update.ps1` | Update, go back and script signing |
+| `lib\Support.ps1` | The cleaned run log for support |
 | `lib\Demo.ps1` | The made-up demo devices |
 | `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |

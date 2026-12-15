@@ -2,6 +2,9 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.6.0
+- New: **Run log for support** in Settings. It shows a run log with server names, database names, accounts, IDs and addresses replaced by labels, and the time each step took. Copy or download it to ask for help. Nothing is sent.
+
 ## 1.5.2
 - New logo on the page and the browser tab.
 - New documents: how it works and troubleshooting.

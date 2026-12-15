@@ -14,6 +14,7 @@ param([switch]$Open)
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
+. (Join-Path $PSScriptRoot 'lib\Support.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -267,6 +268,12 @@ function Invoke-VdRoute($Ctx, $Cfg) {
         }
         '^/api/whoami$' { Send-VdJson $Ctx 200 @{ ok = $true; name = [Security.Principal.WindowsIdentity]::GetCurrent().Name; admin = $true }; return }
         '^/api/status$' { Send-VdJson $Ctx 200 (Get-VdRunState); return }
+        '^/api/log$' {
+            # Read-only. Returns one run log with names and IDs replaced by labels. Nothing is sent anywhere.
+            try { Send-VdJson $Ctx 200 (Get-VdCleanLog $Cfg ([string]$req.QueryString['name'])) }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
         '^/api/settings$' {
             if ($method -eq 'GET') { Send-VdJson $Ctx 200 (Get-VdPublicConfig $Cfg); return }
             $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)

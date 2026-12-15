@@ -159,6 +159,23 @@ After each run, Bworld Secure checks its own data. A yellow box at the top of th
 - more than half the devices were not seen lately
 - apps were read but none matched
 
+## Run log for support
+
+When you ask for help, send the run log. **Settings > Run log for support** makes a copy that is safe to share.
+
+1. Pick a run, or leave it on **Last run**.
+2. Select **Show cleaned run log**.
+3. Read the text.
+4. Select **Copy** or **Download**.
+
+The copy starts with the time each step took. In the log, these are replaced by labels such as `<sql-server>`:
+
+- the SQL server, database names, proxy, mail server, tenant ID and other values from your settings
+- this server's name, your domain and your user name
+- any other mail address, account, ID, IP address, file share, local path and internal web address
+
+Bworld Secure sends the log nowhere. Read it before you share it, because no cleaning is perfect.
+
 ## Check a computer
 
 Each CVE page has a **Download detection script** button. The script checks named computers for that one CVE. It only reads.
@@ -265,7 +282,7 @@ If your servers only run signed scripts, fill in **Code-signing certificate thum
 | `Start Bworld Secure.cmd` | Starts the page and opens your browser |
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
-| `lib\` | Feeds, SCCM, Intune, Defender, matching and demo code |
+| `lib\` | Feeds, SCCM, Intune, Defender, matching, support and demo code |
 | `web\` | The page |
 | `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
 | `data\latest.js` | Results of the last run |
