@@ -89,9 +89,9 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the scheduled run. |
 
-| CVE page | Devices | Report |
-|---|---|---|
-| ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![The management report](docs/img/report.png) |
+| CVE page | Devices | Groups | Report |
+|---|---|---|---|
+| ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![Devices grouped by department](docs/img/groups.png) | ![The management report](docs/img/report.png) |
 
 Every device list also has a **Copy computer names** button. It copies the names in the list, filtered as shown, one per line, ready to paste into an SCCM collection import. Filter by **Source** first to copy only SCCM devices.
 
