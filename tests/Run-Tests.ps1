@@ -325,6 +325,56 @@ $notes = Get-VdReleaseNotes "## 99.0.0`n- A new thing`n- Another`n## 0.1.0`n- Ol
 Assert-Equal 'release notes: only newer versions' 1 $notes.Count
 Assert-Equal 'release notes: items' 2 $notes[0].items.Count
 
+# ---------------------------------------------------------------- alerts
+Write-Host 'Alerts'
+. (Join-Path $PSScriptRoot '..\lib\Events.ps1')
+Assert-Equal 'watch patterns split on commas and lines' 3 @(ConvertTo-VdWatchPatterns "DC*, *SQL*`r`nSRV-0001").Count
+Assert-True  'watch pattern matches without case' (Test-VdWatched 'dc01' @('DC*'))
+Assert-True  'watch pattern does not match other names' (-not (Test-VdWatched 'WS-1' @('DC*', '*SQL*')))
+Assert-True  'a bad watch pattern is refused' ([bool](Test-VdWatchText 'DC*; rm -rf /'))
+Assert-True  'a good watch list passes' ($null -eq (Test-VdWatchText "DC*`nSQL-??"))
+$ev = @{ id = 'abcdef012345'; at = '2026-01-02T03:04:05Z'; kind = 'kev-new'; sev = 'Critical'; title = 'New a|b = c'; cve = 'CVE-2026-0001'; dev = 'SRV-1'; n = 7 }
+$cef = ConvertTo-VdSyslogLine $ev 'CEF'
+Assert-True  'CEF line has the priority and the header' ($cef -match '^<130>[A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \S+ CEF:0\|Bworld\|Bworld Secure\|')
+Assert-True  'CEF header escapes the bar' ($cef.Contains('|kev-new|New a\|b = c|10|'))
+Assert-True  'CEF extension escapes the equals sign' ($cef.Contains('msg=New a|b \= c') -and $cef.Contains('cs1=CVE-2026-0001') -and $cef.Contains('dhost=SRV-1') -and $cef.Contains('cnt=7'))
+$jl = ConvertTo-VdSyslogLine $ev 'JSON'
+Assert-True  'JSON line carries the alert' ($jl -match ' BworldSecure: \{' -and $jl.Contains('"cve":"CVE-2026-0001"') -and $jl.Contains('"severity":"Critical"'))
+$savedData = $script:VdData
+$script:VdData = Join-Path ([IO.Path]::GetTempPath()) ('bws-ev-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $script:VdData | Out-Null
+try {
+    $acfg = Get-VdDefaultConfig
+    $vo = @{ 'CVE-1' = @{ t = 'One'; sev = 'High' }; 'CVE-2' = @{ t = 'Two'; sev = 'Critical' }; 'CVE-3' = @{ t = 'Three'; sev = 'Medium'; epss = 0.9 }; 'CVE-4' = @{ t = 'Four'; sev = 'Low' }; 'CVE-5' = @{ t = 'Five'; sev = 'High' } }
+    $cnt = { param($c) 3 }
+    $e1 = Update-VdEvents $vo @{ kevDevices = 10 } @{ 'CVE-1' = 1; 'CVE-5' = 1 } @{} $cnt @{ 'DC1' = @() } @{} @() $acfg $false
+    Assert-Equal 'first run gives one start alert' 'start' ([string]$e1[0].kind)
+    $e2 = Update-VdEvents $vo @{ kevDevices = 40 } @{ 'CVE-1' = 1; 'CVE-2' = 1; 'CVE-3' = 1; 'CVE-4' = 1 } @{ 'CVE-1' = 1 } $cnt @{ 'DC1' = @('CVE-1') } @{ 'CVE-4' = 1 } @('SCCM was not read: timeout') $acfg $false
+    $kinds = @($e2 | ForEach-Object { "$($_.kind):$($_.sev)" })
+    Assert-True  'a CVE that became known exploited is critical' ($kinds -contains 'kev-added:Critical')
+    Assert-Equal 'new critical and new likely exploited are high' 2 @($e2 | Where-Object { $_.kind -eq 'cve-new' -and $_.sev -eq 'High' }).Count
+    Assert-Equal 'other new CVEs are one low alert' 1 @($e2 | Where-Object { $_.kind -eq 'cve-new' -and $_.sev -eq 'Low' }).Count
+    Assert-True  'a fixed CVE is reported' (@($e2 | Where-Object { $_.kind -eq 'cve-fixed' }).Count -eq 1)
+    Assert-True  'a rise in devices is reported' ($kinds -contains 'spike:High')
+    Assert-True  'a watched device with a new known exploited CVE is critical' (@($e2 | Where-Object { $_.kind -eq 'watch' -and $_.sev -eq 'Critical' -and $_.dev -eq 'DC1' }).Count -eq 1)
+    Assert-True  'a newly past due CVE is reported' ($kinds -contains 'past-due:Medium')
+    Assert-True  'a source that was not read is reported' ($kinds -contains 'source:High')
+    $e3 = Update-VdEvents $vo @{ kevDevices = 40 } @{ 'CVE-1' = 1; 'CVE-2' = 1; 'CVE-3' = 1; 'CVE-4' = 1 } @{ 'CVE-1' = 1 } $cnt @{ 'DC1' = @('CVE-1') } @{ 'CVE-4' = 1 } @() $acfg $false
+    Assert-Equal 'a run with no change gives no alert' 0 @($e3).Count
+    $allEv = @(Get-VdEvents $false)
+    Assert-Equal 'alerts are kept between runs' (1 + @($e2).Count) $allEv.Count
+    Assert-Equal 'marking as handled changes one alert' 1 (Set-VdEventAck @([string]$allEv[0].id) $true $false 90)
+    Assert-True  'the handled alert is saved' ([bool](@(Get-VdEvents $false | Where-Object { $_['id'] -eq $allEv[0].id })[0]['ack']))
+    Assert-Equal 'an unknown id changes nothing' 0 (Set-VdEventAck @('zzzzzzzzzzzz', '../x') $true $false 90)
+    $acfg.Siem.WriteFile = $true
+    [void](Send-VdSiemEvents $acfg $e2)
+    $jf = Join-Path $script:VdData 'alerts.jsonl'
+    Assert-True  'alerts are written as JSON lines' ((Test-Path $jf) -and @(Get-Content $jf).Count -eq @($e2 | Where-Object { $_.sev -ne 'Info' }).Count)
+} finally {
+    Remove-Item $script:VdData -Recurse -Force -ErrorAction SilentlyContinue
+    $script:VdData = $savedData
+}
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

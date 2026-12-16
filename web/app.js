@@ -65,6 +65,7 @@
     limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
+    al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
   };
 
   // ------------------------------------------------------------------ model
@@ -465,7 +466,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && t[0] === 'settings'));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -474,14 +475,14 @@
   function renderTabs() {
     const r = route();
     const cur = r.tab === 'cve' ? 'vulns' : r.tab;
-    $('#tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}</button>`).join('');
+    $('#tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}${k === 'alerts' && alertsOpen() ? ` <span class="tabcount" title="Critical and high alerts not marked as handled">${fmt(alertsOpen())}</span>` : ''}</button>`).join('');
     $$('#tabs button').forEach((b) => b.addEventListener('click', () => { location.hash = '#/' + b.dataset.tab; }));
   }
 
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -1122,6 +1123,7 @@
       const r = c && c.config && c.config.Report;
       if (r) { for (const [k, n] of [['Critical', 'SlaCritical'], ['High', 'SlaHigh'], ['Medium', 'SlaMedium'], ['Low', 'SlaLow']]) if (+r[n] > 0) SLA[k] = +r[n]; SLA.Unknown = SLA.Low; applyAges(); }
     } catch (e) { /* keep the targets from the last run */ }
+    await loadEvents();
   }
   // One click handler for the buttons inside fix boxes and accepted-risk boxes.
   document.addEventListener('click', async (e) => {
@@ -1983,6 +1985,21 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'SendWhen', label: 'Send', type: 'select', options: [['Always', 'After every run'], ['Changes', 'Only when something is new or fixed']] },
       { k: 'OnFailure', label: 'Email me when a run fails', type: 'bool', help: 'Also when a run finishes but SCCM, Intune or Defender was not read.' },
     ], tests: [['email', 'Send a test email']] },
+    { sec: 'Alerts', title: 'Alerts', fields: [
+      { k: 'Watch', label: 'Watched devices', type: 'textarea', help: 'Your key servers, such as domain controllers. One name or pattern per line, for example DC* or *SQL*. A new known exploited CVE on one of them raises a critical alert.' },
+      { k: 'SpikeDevices', label: 'Alert when devices with a known exploited CVE rise by', type: 'number', help: 'Compared with the run before. Default 25. Use 0 for no alert.' },
+      { k: 'EpssPct', label: 'High alert from this chance of exploitation (%)', type: 'number', help: 'A new CVE with an EPSS score at or above this gets a high alert. Default 50. Use 0 for no alert.' },
+      { k: 'KeepDays', label: 'Keep alerts for (days)', type: 'number', help: 'Default 90.' },
+    ], tests: [] },
+    { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
+      { k: 'Enabled', label: 'Send alerts by syslog', type: 'bool', help: 'After each run, the new alerts go to your SIEM or log collector. Demo runs send nothing.' },
+      { k: 'Server', label: 'SIEM server', type: 'text', help: 'The computer name or IP address of the syslog collector.' },
+      { k: 'Port', label: 'Port', type: 'number', help: 'Usually 514.' },
+      { k: 'Protocol', label: 'Protocol', type: 'select', options: [['UDP', 'UDP'], ['TCP', 'TCP']], help: 'Syslog is not encrypted. Use it inside your own network.' },
+      { k: 'Format', label: 'Format', type: 'select', options: [['CEF', 'CEF (Sentinel, ArcSight, QRadar, Splunk)'], ['JSON', 'JSON']] },
+      { k: 'MinSeverity', label: 'Lowest severity to send', type: 'select', options: [['Info', 'Info'], ['Low', 'Low'], ['Medium', 'Medium'], ['High', 'High'], ['Critical', 'Critical']] },
+      { k: 'WriteFile', label: 'Write alerts to a file', type: 'bool', help: 'For a SIEM agent that reads files. Each alert is one JSON line in data\\alerts.jsonl, in the Bworld Secure folder.' },
+    ], tests: [['siem', 'Send a test alert']] },
     { sec: 'Snapshot', title: 'Read-only copy for other people', fields: [
       { k: 'Enabled', label: 'Write a read-only copy after each run', type: 'bool', help: 'Other people open the copy from a shared folder. It has no Settings and no buttons that change anything. Demo runs are not copied.' },
       { k: 'Path', label: 'Folder', type: 'text', help: 'An empty folder, such as \\\\server\\share\\BworldSecure. People open "Bworld Secure.html" in it. The copy shows device names and user names, so give read access only to people who may see them. The account that runs Bworld Secure needs Modify rights.' },
@@ -2304,6 +2321,94 @@ body.rpt-doc{margin:28px;background:#fff}
     }
   }
 
+  // ------------------------------------------------------------------ alerts
+  // What changed between runs, kept by the server. Marking an alert as handled changes only that list.
+  let EVENTS = null;
+  const AL_SEV = ['Critical', 'High', 'Medium', 'Low', 'Info'];
+  const AL_KIND = { 'kev-new': 'New known exploited', 'kev-added': 'Now known exploited', 'cve-new': 'New vulnerability', 'cve-fixed': 'Fixed', 'past-due': 'Past due', spike: 'Rise in devices', watch: 'Watched device', source: 'Source not read', run: 'Run failed', start: 'Start', test: 'Test' };
+  async function loadEvents() {
+    if (!SERVER || !D) return;
+    try { const r = await api('api/events' + (D.meta.demo ? '?demo=1' : '')); if (r && r.ok) EVENTS = r.items || []; } catch (e) { /* keep the list already shown */ }
+  }
+  const alertsOpen = () => (EVENTS || []).filter((e) => !e.ack && (e.sev === 'Critical' || e.sev === 'High')).length;
+  // Watched devices: the name patterns of the last run, matched against the devices on the page.
+  function watchedDevices() {
+    const pats = (D.meta.watch || []).map((p) => new RegExp('^' + String(p).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i'));
+    if (!pats.length) return { pats: 0, all: [], kev: [] };
+    const gKev = M.groups.map((g) => { for (const c of g.ci) if (M.vulns[c].kev) return true; return false; });
+    const all = [], kev = [];
+    for (const d of M.devices) {
+      if (d.stale || !pats.some((re) => re.test(d.n))) continue;
+      all.push(d.i);
+      if (d.g.some((g) => gKev[g])) kev.push(d.i);
+    }
+    return { pats: pats.length, all, kev };
+  }
+  async function renderAlerts(view) {
+    if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>Alerts need the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
+    if (!EVENTS) { view.innerHTML = '<div class="card empty">Loading alerts...</div>'; await loadEvents(); renderTabs(); }
+    if (!EVENTS) { view.innerHTML = '<div class="card empty">Could not load the alerts. Reload the page.</div>'; return; }
+    const a = state.al;
+    const W = watchedDevices();
+    const draw = () => {
+      const cut = a.days ? Date.now() - a.days * day : 0;
+      const q = a.q.trim().toLowerCase();
+      const rows = EVENTS.filter((e) => (a.acked || !e.ack) && (a.sev === 'all' || e.sev === a.sev) && (a.kind === 'all' || e.kind === a.kind)
+        && (!cut || Date.parse(e.at) >= cut) && (!q || `${e.title} ${e.cve || ''} ${e.dev || ''}`.toLowerCase().includes(q)));
+      const open = (s) => EVENTS.filter((e) => !e.ack && s.includes(e.sev)).length;
+      const kinds = Array.from(new Set(EVENTS.map((e) => e.kind))).sort();
+      const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
+      const body = rows.slice(0, a.limit).map((e) => {
+        const t = new Date(e.at);
+        const link = e.cve && M.vIdx.has(e.cve) ? ` <a href="#/cve/${encodeURIComponent(e.cve)}">Open ${esc(e.cve)}</a>` : '';
+        const who = e.ack ? `<div class="muted">Handled${e.ackBy ? ' by ' + esc(e.ackBy) : ''}${e.ackAt ? ' on ' + esc(new Date(e.ackAt).toLocaleDateString()) : ''}</div>` : '';
+        return `<tr class="${e.ack ? 'al-done' : ''}"><td class="nowrap" title="${esc(t.toLocaleString())}">${esc(t.toLocaleDateString())} ${esc(t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</td>
+          <td>${sevHtml(e.sev)}</td><td>${esc(AL_KIND[e.kind] || e.kind)}</td><td class="title">${esc(e.title)}${link}${who}</td><td class="num">${e.n != null ? fmt(e.n) : ''}</td>
+          <td><button class="ghost small" type="button" data-alack="${esc(e.id)}" data-un="${e.ack ? 1 : 0}">${e.ack ? 'Open again' : 'Mark as handled'}</button></td></tr>`;
+      }).join('');
+      view.innerHTML = `
+        <div class="tiles">
+          <div class="tile"><div class="label">Open: critical</div><div class="value">${fmt(open(['Critical']))}</div><div class="delta ${open(['Critical']) ? 'bad' : ''}">Not marked as handled</div></div>
+          <div class="tile"><div class="label">Open: high</div><div class="value">${fmt(open(['High']))}</div><div class="delta">Not marked as handled</div></div>
+          <div class="tile"><div class="label">Open: other</div><div class="value">${fmt(open(['Medium', 'Low', 'Info']))}</div><div class="delta">Medium, low and info</div></div>
+          <div class="tile${W.kev.length ? ' link' : ''}" id="alWatch" ${W.kev.length ? 'tabindex="0" role="button"' : ''}><div class="label">Watched devices with a known exploited CVE</div><div class="value">${W.pats ? fmt(W.kev.length) : '-'}</div>
+            <div class="delta">${W.pats ? `Of ${fmt(W.all.length)} watched devices` : 'Name your key servers in Settings > Alerts'}</div></div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Alerts</h2><span class="sub">${fmt(rows.length)} shown of ${fmt(EVENTS.length)}. Each run adds what changed.</span></div>
+          <div class="actions al-filters">
+            <label for="alSev">Severity</label><select id="alSev">${opt('all', 'All', a.sev)}${AL_SEV.map((s) => opt(s, s, a.sev)).join('')}</select>
+            <label for="alKind">Kind</label><select id="alKind">${opt('all', 'All', a.kind)}${kinds.map((k) => opt(k, AL_KIND[k] || k, a.kind)).join('')}</select>
+            <label for="alDays">From</label><select id="alDays">${[[1, 'The last day'], [7, 'The last 7 days'], [30, 'The last 30 days'], [0, 'All']].map(([v, l]) => opt(v, l, a.days)).join('')}</select>
+            <input id="alQ" type="search" placeholder="Search CVE, device or text" value="${esc(a.q)}" aria-label="Search alerts">
+            <label class="check"><input type="checkbox" id="alAcked" ${a.acked ? 'checked' : ''}> Show handled</label>
+            <span class="spacer"></span>
+            <button class="ghost" id="alAckAll" type="button" ${rows.some((e) => !e.ack) ? '' : 'disabled'}>Mark all shown as handled</button>
+            <button class="ghost" id="alCsv" type="button" ${rows.length ? '' : 'disabled'}>Download CSV</button>
+          </div>
+          ${rows.length ? `<table class="data plan" id="alTable"><thead><tr><th>Time</th><th>Severity</th><th>Kind</th><th>Alert</th><th class="num">Count</th><th></th></tr></thead><tbody>${body}</tbody></table>
+            ${rows.length > a.limit ? `<div class="actions"><button class="ghost" id="alMore" type="button">Show more (${fmt(rows.length - a.limit)} left)</button></div>` : ''}`
+            : `<div class="empty">${EVENTS.length ? 'No alert matches these filters.' : 'No alerts yet. The first run sets the starting point. Later runs report what changed.'}</div>`}
+        </div>`;
+      const set = (id, key, num) => $(id, view).addEventListener('change', (ev) => { a[key] = num ? +ev.target.value : ev.target.value; a.limit = 100; draw(); });
+      set('#alSev', 'sev'); set('#alKind', 'kind'); set('#alDays', 'days', true);
+      $('#alAcked', view).addEventListener('change', (ev) => { a.acked = ev.target.checked; draw(); });
+      $('#alQ', view).addEventListener('input', (ev) => { a.q = ev.target.value; clearTimeout(a.t); a.t = setTimeout(() => { draw(); const el = $('#alQ', view); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250); });
+      const ack = async (ids, un) => {
+        const r = await api('api/events', { action: un ? 'unack' : 'ack', ids, demo: !!D.meta.demo });
+        if (r && r.ok) { EVENTS = r.items || []; renderTabs(); draw(); }
+      };
+      $$('[data-alack]', view).forEach((b) => b.addEventListener('click', () => ack([b.dataset.alack], b.dataset.un === '1')));
+      $('#alAckAll', view).addEventListener('click', () => ack(rows.filter((e) => !e.ack).map((e) => e.id), false));
+      $('#alCsv', view).addEventListener('click', () => csvDownload(`alerts-${today}.csv`, ['Time', 'Severity', 'Kind', 'Alert', 'CVE', 'Device', 'Count', 'Handled', 'Handled by'],
+        rows.map((e) => [e.at, e.sev, AL_KIND[e.kind] || e.kind, e.title, e.cve || '', e.dev || '', e.n != null ? e.n : '', e.ack ? 'Yes' : 'No', e.ackBy || ''])));
+      if ($('#alMore', view)) $('#alMore', view).addEventListener('click', () => { a.limit += 200; draw(); });
+      const w = $('#alWatch', view);
+      if (W.kev.length) { const go = () => showDevices('Watched devices with a known exploited CVE', W.kev); w.addEventListener('click', go); w.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); }); }
+    };
+    draw();
+  }
+
   // ------------------------------------------------------------------ main render
   function render() {
     renderTabs(); renderFilters(); renderBanner();
@@ -2314,6 +2419,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);
+    else if (r.tab === 'alerts') renderAlerts(view);
     else if (r.tab === 'devices') renderDevices(view);
     else if (r.tab === 'products') renderProducts(view);
     else if (r.tab === 'groups') renderGroups(view);

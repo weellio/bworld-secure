@@ -132,7 +132,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,devices,products,groups,coverage,report,settings')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,devices,products,groups,coverage,report,settings')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -214,6 +214,33 @@ def page_checks(p):
         shutil.rmtree(vdir, ignore_errors=True)
     else:
         check('the first vulnerability has a detection script', False)
+
+    # Alerts: the tab lists what changed, filters it, and marks an alert as handled.
+    pg.goto(BASE + '#/alerts', wait_until='domcontentloaded', timeout=8000)
+    try:
+        pg.wait_for_selector('#alTable tbody tr', timeout=8000)
+        n0 = pg.locator('#alTable tbody tr').count()
+        check('the Alerts tab lists alerts (%d)' % n0, n0 >= 3)
+        pg.select_option('#alSev', 'Critical')
+        sevs = pg.evaluate("() => Array.from(document.querySelectorAll('#alTable tbody tr td:nth-child(2)')).map((c) => c.textContent.trim())")
+        check('the severity filter keeps only critical alerts', len(sevs) >= 1 and all(s == 'Critical' for s in sevs))
+        pg.select_option('#alSev', 'all')
+        badge0 = pg.evaluate("() => { const b = document.querySelector('#tabs .tabcount'); return b ? +b.textContent.replace(/\\D/g, '') : 0; }")
+        pg.select_option('#alSev', 'High')
+        pg.click('#alTable tbody tr:first-child [data-alack]')
+        pg.wait_for_function("(n) => { const b = document.querySelector('#tabs .tabcount'); return (b ? +b.textContent.replace(/\\D/g, '') : 0) === n - 1; }", arg=badge0, timeout=8000)
+        check('marking an alert as handled lowers the open count', True)
+        pg.check('#alAcked')
+        pg.click('#alTable tbody tr.al-done [data-alack]')
+        pg.wait_for_function("(n) => { const b = document.querySelector('#tabs .tabcount'); return (b ? +b.textContent.replace(/\\D/g, '') : 0) === n; }", arg=badge0, timeout=8000)
+        check('an alert can be opened again', True)
+        with pg.expect_download() as dl3:
+            pg.click('#alCsv')
+        check('alerts download as CSV', dl3.value.suggested_filename.endswith('.csv'))
+    except Exception as ex:
+        check('the Alerts tab works (%s)' % str(ex).splitlines()[0][:120], False)
+    r = pg.request.post(BASE + 'api/events', data='{"action":"ack","ids":[]}', headers={'Content-Type': 'application/json'})
+    check('alerts cannot be changed without the app header (%d, want 400)' % r.status, r.status == 400)
 
     # A run that the page just started must count as running before the collector writes its lock file.
     sp = ROOT / 'data' / 'status.json'
@@ -303,6 +330,7 @@ def page_checks(p):
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
+    check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.
     seen = len(errors)

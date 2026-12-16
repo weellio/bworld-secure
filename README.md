@@ -85,6 +85,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
 | Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
 | Fix first | The work list: actions ranked by the devices with a known exploited CVE they fix, with fix steps and device lists. Below it, the devices that cannot get a fix now. |
+| Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
@@ -219,6 +220,48 @@ Bworld Secure can send an email after each run. Fill in **Settings > Email summa
 **Email me when a run fails** is on by default. You then also get a short email when a run fails, or when it finishes but SCCM, Intune or Defender was not read. It cannot tell you that the scheduled run never started, so check the "Data from" date on the page now and then.
 
 The email lists new known exploited CVEs, new CVEs, fixed CVEs and items past due, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
+
+## Alerts
+
+The **Alerts** tab lists what changed between runs. The number on the tab counts critical and high alerts that nobody has marked as handled.
+
+| Alert | Severity |
+|---|---|
+| A new known exploited CVE is on your devices | Critical |
+| A CVE on your devices is now known exploited | Critical |
+| A watched device has a new known exploited CVE | Critical |
+| A new critical CVE, or a new CVE that is likely to be exploited (EPSS) | High |
+| Devices with a known exploited CVE rose by 25 or more | High |
+| A known exploited CVE passed its due date | High |
+| SCCM, Intune or Defender was not read, or the run failed | High |
+| Other CVEs passed their due date | Medium |
+| Other new CVEs, as one alert with a count | Low |
+| CVEs fixed on every device | Info |
+
+- Filter by severity, kind and time, or search for a CVE or a device name.
+- **Mark as handled** takes an alert off the open count and records who did it. **Show handled** brings it back.
+- **Download CSV** saves the alerts shown.
+- The first run sets the starting point. Later runs report what changed.
+
+**Watched devices** are your key servers, such as domain controllers. Name them in **Settings > Alerts**, one name or pattern per line, for example `DC*` or `*SQL*`. The Alerts tab then counts the watched devices with a known exploited CVE.
+
+Change the limits in **Settings > Alerts**: the rise in devices, the EPSS score for a high alert, and how many days alerts are kept.
+
+## Send alerts to a SIEM
+
+Bworld Secure can send each new alert to your SIEM or log collector. Fill in **Settings > Send alerts to a SIEM** and select **Send a test alert**.
+
+| Setting | Meaning |
+|---|---|
+| Send alerts by syslog | After each run, the new alerts go to the SIEM server. |
+| SIEM server, Port, Protocol | The syslog collector. Usually port 514, UDP or TCP. |
+| Format | CEF for Microsoft Sentinel, ArcSight, QRadar and Splunk. Or JSON. |
+| Lowest severity to send | Alerts below it stay on the Alerts tab only. |
+| Write alerts to a file | Each alert is one JSON line in `data\alerts.jsonl`, for a SIEM agent that reads files. The file starts again after 5 MB. |
+
+- In CEF, the CVE is in `cs1`, the device in `dhost` and the device count in `cnt`.
+- Syslog is not encrypted. Use it inside your own network.
+- Demo runs send nothing. A failed send is written to the run log and does not stop the run.
 
 ## Data checks
 
@@ -417,13 +460,15 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `Start Bworld Secure.cmd` | Starts the page and opens your browser |
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
-| `lib\` | Feeds, SCCM, Intune, Defender, matching, support, read-only copy and demo code |
+| `lib\` | Feeds, SCCM, Intune, Defender, matching, alerts, support, read-only copy and demo code |
 | `web\` | The page |
 | `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
 | `data\latest.js` | Results of the last run |
 | `data\history.json` | Daily totals for the trend line |
 | `data\age.json` | When each CVE was first found and fixed, for due dates and time to fix |
 | `data\accepted.json` | Accepted risks |
+| `data\events.json` | The alerts, kept for 90 days by default |
+| `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
 | `data\digest.json` | Totals from the last email summary, to show what changed |
 | `data\cache\` | Last good copy of each feed |
 | `data\logs\` | Run logs, last 30 kept |
@@ -448,6 +493,8 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - Linux and other non-Windows devices get app matches only from Defender.
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
+- Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
+- The read-only copy has no Alerts tab.
 - To stop Bworld Secure, close its PowerShell window. If it runs without a window, select **Stop Bworld Secure now** in Settings.
 
 ## Help and contributing

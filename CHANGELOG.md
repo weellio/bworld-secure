@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.13.0
+- New **Alerts** tab: each run adds what changed, by severity. New known exploited CVEs, CVEs that became known exploited, new critical CVEs, CVEs likely to be exploited, a rise in exposed devices, items past due, and sources that were not read.
+- **Mark as handled** takes an alert off the open count and records who did it. The tab shows the number of open critical and high alerts.
+- **Watched devices:** name your key servers in **Settings > Alerts**, for example `DC*`. A new known exploited CVE on one of them is a critical alert.
+- **Send alerts to a SIEM:** syslog by UDP or TCP, in CEF or JSON, with a **Send a test alert** button. Or write the alerts to `data\alerts.jsonl` for a SIEM agent. Both are off by default.
+
 ## 1.12.0
 - **All results in one list:** each CVE page has a **Read result files** button. Select the .txt files the VBScript version saved. The page lists the computers by what fixes them, with **Copy names** for each fix and **Download as one file**.
 - **`/merge` in the VBScript version:** `Detect-CVE-2026-21001.vbs /merge` reads every result file next to the script and saves `All-results.csv`. It has a Fix column, and vulnerable computers come first. `/merge:C:\Results` reads another folder.

@@ -20,6 +20,7 @@ param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
 . (Join-Path $PSScriptRoot 'lib\Demo.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Snapshot.ps1')
+. (Join-Path $PSScriptRoot 'lib\Events.ps1')
 
 $script:VdPreferCache = [bool]$UseCache
 $lock = Join-Path $script:VdData 'collect.lock'
@@ -215,6 +216,7 @@ try {
     $stale = (Get-Date).ToUniversalTime().AddDays(- [int]$cfg.General.StaleDays).ToString('yyyy-MM-ddTHH:mm:ss')
     $dout = New-Object System.Collections.ArrayList
     $sum = @{ devices = 0; exposed = 0; kevDevices = 0; current = 0; windows = 0 }
+    $watchPatterns = @(ConvertTo-VdWatchPatterns ([string]$cfg.Alerts.Watch)); $watchKev = @{}
     foreach ($d in $res.devices) {
         $gids = [int[]]@($d.groups.Keys); [Array]::Sort($gids)
         $ci = @()
@@ -238,6 +240,12 @@ try {
         $anyC = $false; $anyK = $false
         foreach ($gid in $gids) { if ($gHasC[$gid]) { $anyC = $true }; if ($gHasKev[$gid]) { $anyK = $true } }
         if ($anyC) { $sum.exposed++ }; if ($anyK) { $sum.kevDevices++ }
+        # Watched devices: the known exploited CVEs on each, for the alerts.
+        if ($watchPatterns.Count -and $d.name -and (Test-VdWatched ([string]$d.name) $watchPatterns)) {
+            $wk = @{}
+            foreach ($gid in $gids) { if ($gHasKev[$gid]) { foreach ($x in $res.groups[$gid].c.Keys) { if ($kev.Map.ContainsKey($x)) { $wk[$x] = 1 } } } }
+            $watchKev[[string]$d.name] = @($wk.Keys | Sort-Object)
+        }
         if ($d.platform -eq 'Windows') { $sum.windows++; if ($null -ne $d.osGroup -and $res.groups[$d.osGroup].st -eq 'current') { $sum.current++ } }
     }
     $fleetCves = @{}; $fleetKev = @{}
@@ -248,7 +256,7 @@ try {
     $pub = @{}; foreach ($cve in $vout.Keys) { $pub[$cve] = $vout[$cve].pub }
     $age = Update-VdAge $fleetCves $pub $useDemo
     $sla = @{ Critical = [int]$cfg.Report.SlaCritical; High = [int]$cfg.Report.SlaHigh; Medium = [int]$cfg.Report.SlaMedium; Low = [int]$cfg.Report.SlaLow; Unknown = [int]$cfg.Report.SlaLow }
-    $todayS = (Get-Date).ToString('yyyy-MM-dd'); $overdue = 0
+    $todayS = (Get-Date).ToString('yyyy-MM-dd'); $overdue = 0; $dueSet = @{}
     $accCve = @{}; foreach ($a in @(Get-VdAccepted)) { if ($a['kind'] -eq 'cve' -and [string]$a['until'] -ge $todayS) { $accCve[([string]$a['key']).ToUpperInvariant()] = 1 } }
     foreach ($cve in $fleetCves.Keys) {
         $fs = [string]$age.open[$cve]
@@ -256,7 +264,7 @@ try {
         $v = $vout[$cve]; $v.fs = $fs
         $due = ([datetime]::ParseExact($fs, 'yyyy-MM-dd', $null)).AddDays($sla[[string]$v.sev]).ToString('yyyy-MM-dd')
         if ($v.kev -and $v.kev.d -and [string]$v.kev.d -lt $due) { $due = [string]$v.kev.d }
-        if ($due -lt $todayS -and -not $accCve.ContainsKey($cve.ToUpperInvariant())) { $overdue++ }
+        if ($due -lt $todayS -and -not $accCve.ContainsKey($cve.ToUpperInvariant())) { $overdue++; $dueSet[$cve] = 1 }
     }
     $checks = Get-VdDataChecks $sources $res $cfg
     foreach ($c in $checks) { Write-VdLog "Check: $c" 'WARN' }
@@ -276,7 +284,7 @@ try {
         age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
         unmatched = @($res.unmatched); appNames = [int]$res.appNames
         rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
-        sla = $sla; checks = $checks; accepted = @(Get-VdAccepted)
+        sla = $sla; checks = $checks; accepted = @(Get-VdAccepted); watch = $watchPatterns
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Write-VdLog ('Writing: the results file' + $(if ($script:VdFastJson) { '' } else { ' (slow writer: this server does not allow the fast one)' }))
@@ -293,13 +301,29 @@ try {
     Write-VdJsonFile $histPath $keep.ToArray()
     Write-VdTextFile (Join-Path $script:VdData 'history.js') ('window.VULNDASH_HISTORY = ' + (ConvertTo-VdJson $keep.ToArray()) + ';')
 
+    $cveGroups = @{}
+    foreach ($g in $res.groups) { foreach ($x in $g.c.Keys) { if (-not $cveGroups.ContainsKey($x)) { $cveGroups[$x] = New-Object System.Collections.ArrayList }; [void]$cveGroups[$x].Add($g.id) } }
+    $countFn = { param($cve) $u = @{}; foreach ($gid in $cveGroups[$cve]) { foreach ($di in $gDevs[$gid]) { $u[$di] = 1 } }; $u.Count }
+    $badSources = @($srcStatus | Where-Object { -not $_.ok } | ForEach-Object { "$($_.name) was not read: $($_.error)" })
+
+    # Alerts: what changed since the last run. Sent on to a SIEM when that is switched on.
+    try {
+        $newEvents = Update-VdEvents $vout $sum $fleetCves $fleetKev $countFn $watchKev $dueSet $badSources $cfg $useDemo
+        Write-VdLog "Alerts: $(@($newEvents).Count) new"
+        if ($cfg.Siem.Enabled -or $cfg.Siem.WriteFile) {
+            if ($useDemo) { Write-VdLog 'Alerts: not sent to the SIEM, because this run used demo data.' }
+            elseif (@($newEvents).Count) {
+                Step 'Sending alerts to the SIEM'
+                try { Write-VdLog ('Alerts: ' + (Send-VdSiemEvents $cfg $newEvents)) }
+                catch { Write-VdLog "Alerts not sent to the SIEM: $($_.Exception.Message)" 'WARN' }
+            }
+        }
+    } catch { Write-VdLog "Alerts not updated: $($_.Exception.Message)" 'WARN' }
+
     # Daily email: what changed since the last run.
     if ($cfg.Email.Enabled) {
         Step 'Sending the email summary'
         try {
-            $cveGroups = @{}
-            foreach ($g in $res.groups) { foreach ($x in $g.c.Keys) { if (-not $cveGroups.ContainsKey($x)) { $cveGroups[$x] = New-Object System.Collections.ArrayList }; [void]$cveGroups[$x].Add($g.id) } }
-            $countFn = { param($cve) $u = @{}; foreach ($gid in $cveGroups[$cve]) { foreach ($di in $gDevs[$gid]) { $u[$di] = 1 } }; $u.Count }
             $dg = Get-VdDigest $vout $sum $fleetCves $countFn $useDemo
             if ($dg.first) { Write-VdLog 'Email: first run with email on. The summary starts with the next run.' }
             elseif ($cfg.Email.SendWhen -eq 'Changes' -and -not $dg.newKev.Count -and -not $dg.newCve.Count) { Write-VdLog 'Email: no new vulnerabilities, so no email (Settings: only when something is new).' }
@@ -324,7 +348,6 @@ try {
     }
 
     # A source that was not read: the run finished, but its devices are missing from the results.
-    $badSources = @($srcStatus | Where-Object { -not $_.ok } | ForEach-Object { "$($_.name) was not read: $($_.error)" })
     if ($badSources.Count) { Send-VdProblemMail $cfg 'a source was not read' $badSources $useDemo }
 
     $secs = [int]((Get-Date) - $t0).TotalSeconds
@@ -337,6 +360,12 @@ try {
     Write-VdLog $err 'ERROR'
     Set-VdStatus @{ state = 'error'; phase = 'Failed'; error = $err; finished = (Get-VdIsoNow) }
     Send-VdProblemMail $cfg 'the run failed' @($err) ([bool]$useDemo)
+    try {
+        if ($cfg) {
+            $fe = Add-VdEvent 'run' 'High' "The run failed: $err" ([bool]$useDemo) ([int]$cfg.Alerts.KeepDays)
+            if (-not $useDemo -and ($cfg.Siem.Enabled -or $cfg.Siem.WriteFile)) { [void](Send-VdSiemEvents $cfg @($fe)) }
+        }
+    } catch { }
     $code = 1
 } finally {
     Remove-Item $lock -Force -ErrorAction SilentlyContinue
