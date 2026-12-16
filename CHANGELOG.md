@@ -2,6 +2,9 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.11.2
+- **Run now:** the page no longer says "Last run failed" for the first seconds of a new run. It showed that until the collector had started.
+
 ## 1.11.1
 - **VBScript detection script, one file per computer:** run it with a computer name, for example `Detect-CVE-2026-21001.vbs PC001`. It saves the result as `PC001.txt` next to the script and opens no window. This fits tools that start one script per computer.
 - `/out:C:\Results` saves in another folder. `/nofile` saves no file.

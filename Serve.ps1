@@ -214,6 +214,15 @@ function Get-VdRunState {
     }
     $st = Read-VdJsonFile (Join-Path $script:VdData 'status.json')
     if (-not $st) { $st = @{} }
+    # A run that was just started has no lock file yet: the collector writes it a few seconds after it starts.
+    # Until then, the process that the page started counts as the run.
+    if (-not $running -and $st['state'] -eq 'running' -and $st['pid']) {
+        $n = 0
+        if ([int]::TryParse([string]$st['pid'], [ref]$n)) {
+            $pr = Get-Process -Id $n -ErrorAction SilentlyContinue
+            if ($pr -and $pr.ProcessName -like 'powershell*') { $running = $true }
+        }
+    }
     $st['ok'] = $true
     $st['running'] = $running
     if (-not $running -and $st['state'] -eq 'running') { $st['state'] = 'error'; $st['error'] = 'The last run stopped before it finished. Check the log.' }

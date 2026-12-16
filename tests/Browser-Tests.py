@@ -186,6 +186,24 @@ def page_checks(p):
     else:
         check('the first vulnerability has a detection script', False)
 
+    # A run that the page just started must count as running before the collector writes its lock file.
+    sp = ROOT / 'data' / 'status.json'
+    lk = ROOT / 'data' / 'collect.lock'
+    if sp.exists() and not lk.exists():
+        keep = sp.read_bytes()
+        try:
+            fake = subprocess.Popen(['powershell', '-NoProfile', '-Command', 'Start-Sleep 40'])
+            pid = fake.pid
+            if pid:
+                st0 = json.loads(keep.decode('utf-8-sig'))
+                st0.update({'state': 'running', 'pid': pid, 'phase': 'Starting', 'error': None})
+                sp.write_text(json.dumps(st0), encoding='utf-8')
+                r = pg.evaluate("() => fetch('api/status').then(x => x.json())")
+                check('a run that just started shows as running, not failed', r.get('running') is True and r.get('state') == 'running')
+        finally:
+            sp.write_bytes(keep)
+            fake.kill()
+
     print('\nFix first')
     pg.goto(BASE + '#/plan', wait_until='domcontentloaded')
     pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)
