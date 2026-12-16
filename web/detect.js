@@ -260,3 +260,587 @@ process {
     }
 }
 `;
+
+/* The same check in VBScript, for computers where PowerShell is blocked. app.js fills in __CVE__, __TITLE__, __MADE__
+   and __RULES__ (VBScript statements, not JSON). No backticks and no dollar-brace in the template. */
+window.BWS_DETECT_VBS = String.raw`' Detect-__CVE__.vbs
+' Checks whether computers have __CVE__. Read-only: it changes nothing.
+'
+' __TITLE__
+'
+' Made by Bworld Secure on __MADE__. The rules come from that day's data.
+' For computers where PowerShell is blocked. It gives the same answers as the PowerShell script.
+' The script reads the Windows build, the installed programs and the installed updates.
+' It reads other computers through WMI. Run it as an administrator of the computers you check.
+'
+' How to run it:
+'   Double-click the file                                     checks this computer, shows one message
+'   cscript //nologo Detect-__CVE__.vbs                       checks this computer
+'   cscript //nologo Detect-__CVE__.vbs PC001 PC002           checks other computers
+'   cscript //nologo Detect-__CVE__.vbs /list:C:\Temp\computers.txt > C:\Temp\__CVE__.csv
+'
+' The output is CSV: ComputerName, CVE, Status, Details, Windows.
+' Status values:
+'   Vulnerable      The computer has the vulnerable version.
+'   Not vulnerable  The affected software is there, and it has the fix.
+'   Not affected    None of the affected software is on the computer.
+'   Check           The script cannot decide. Details says why.
+'   No connection   WMI failed. Details has the error.
+' Exit code, the worst result of all computers: 0 not vulnerable or not affected, 1 vulnerable, 2 check, 3 no connection.
+Option Explicit
+
+Const HKLM = &H80000002
+Const HKU = &H80000003
+Const UNINST = "SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+Const UNINST32 = "SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+
+Dim Cve, Pr, HasOs, RuleOf, RuleOn, RuleOk, ArN, ArR, DfP, DfV, RuleKb
+Cve = "__CVE__"
+Pr = "the affected product"
+HasOs = False
+Set RuleOf = CreateObject("Scripting.Dictionary")
+Set RuleOn = CreateObject("Scripting.Dictionary")
+Set RuleOk = CreateObject("Scripting.Dictionary")
+Set ArN = CreateObject("Scripting.Dictionary")
+Set ArR = CreateObject("Scripting.Dictionary")
+Set DfP = CreateObject("Scripting.Dictionary")
+Set DfV = CreateObject("Scripting.Dictionary")
+Set RuleKb = CreateObject("Scripting.Dictionary")
+
+' ---- Rules for this CVE, written by Bworld Secure.
+__RULES__
+' ---- End of the rules.
+
+Sub AddOf(fk, ubr)
+    RuleOf(fk) = ubr
+End Sub
+Sub AddOn(fk, a, b, c, d, e)
+    If Not RuleOn.Exists(fk) Then Set RuleOn(fk) = CreateObject("Scripting.Dictionary")
+    RuleOn(fk).Add RuleOn(fk).Count, Array(a, b, c, d, e)
+End Sub
+Sub AddOk(fk, kb)
+    RuleOk(fk) = kb
+End Sub
+Sub ArNew()
+    Dim i
+    i = ArN.Count
+    Set ArN(i) = CreateObject("Scripting.Dictionary")
+    Set ArR(i) = CreateObject("Scripting.Dictionary")
+End Sub
+Sub ArName(n)
+    ArN(ArN.Count - 1).Add ArN(ArN.Count - 1).Count, n
+End Sub
+Sub ArRange(a, b, c, d, e)
+    ArR(ArR.Count - 1).Add ArR(ArR.Count - 1).Count, Array(a, b, c, d, e)
+End Sub
+Sub DfNew(p)
+    Dim i
+    i = DfP.Count
+    DfP(i) = p
+    Set DfV(i) = CreateObject("Scripting.Dictionary")
+End Sub
+Sub DfVer(v)
+    DfV(DfV.Count - 1).Add DfV(DfV.Count - 1).Count, v
+End Sub
+Sub AddKb(kb)
+    RuleKb.Add RuleKb.Count, kb
+End Sub
+
+Dim NeedApps, NeedKbs
+NeedApps = (ArN.Count > 0) Or (DfP.Count > 0)
+NeedKbs = (RuleKb.Count > 0)
+
+' Same order as Bworld Secure: numbers compare as numbers, and letters sort below numbers (1.0beta < 1.0).
+Function Tokens(s)
+    Dim re
+    Set re = New RegExp
+    re.Global = True
+    re.Pattern = "\d+|[a-z]+"
+    Set Tokens = re.Execute(LCase(CStr(s)))
+End Function
+Function IsDigits(t)
+    IsDigits = False
+    If Len(t) > 0 Then IsDigits = (InStr("0123456789", Left(t, 1)) > 0)
+End Function
+Function TrimZero(t)
+    Dim s
+    s = t
+    Do While Len(s) > 1 And Left(s, 1) = "0"
+        s = Mid(s, 2)
+    Loop
+    If s = "" Then s = "0"
+    TrimZero = s
+End Function
+Function CompareVer(a, b)
+    Dim ma, mb, n, i, x, y, hx, hy, xn, yn, c
+    CompareVer = 0
+    Set ma = Tokens(a)
+    Set mb = Tokens(b)
+    n = ma.Count
+    If mb.Count > n Then n = mb.Count
+    For i = 0 To n - 1
+        hx = (i < ma.Count)
+        hy = (i < mb.Count)
+        x = ""
+        y = ""
+        If hx Then x = ma(i).Value
+        If hy Then y = mb(i).Value
+        xn = (Not hx) Or IsDigits(x)
+        yn = (Not hy) Or IsDigits(y)
+        If xn And yn Then
+            x = TrimZero(x)
+            y = TrimZero(y)
+            If Len(x) <> Len(y) Then
+                If Len(x) < Len(y) Then CompareVer = -1 Else CompareVer = 1
+                Exit Function
+            End If
+            c = StrComp(x, y, vbBinaryCompare)
+            If c <> 0 Then
+                CompareVer = c
+                Exit Function
+            End If
+        ElseIf xn Then
+            CompareVer = 1
+            Exit Function
+        ElseIf yn Then
+            CompareVer = -1
+            Exit Function
+        Else
+            c = StrComp(x, y, vbBinaryCompare)
+            If c <> 0 Then
+                CompareVer = c
+                Exit Function
+            End If
+        End If
+    Next
+End Function
+
+' A range from NVD: start including, start excluding, end including, end excluding, exact version.
+Function InRange(ver, r)
+    InRange = False
+    If r(0) <> "" Or r(1) <> "" Or r(2) <> "" Or r(3) <> "" Then
+        If r(0) <> "" Then
+            If CompareVer(ver, r(0)) < 0 Then Exit Function
+        End If
+        If r(1) <> "" Then
+            If CompareVer(ver, r(1)) <= 0 Then Exit Function
+        End If
+        If r(2) <> "" Then
+            If CompareVer(ver, r(2)) > 0 Then Exit Function
+        End If
+        If r(3) <> "" Then
+            If CompareVer(ver, r(3)) >= 0 Then Exit Function
+        End If
+        InRange = True
+        Exit Function
+    End If
+    If r(4) <> "" Then InRange = (CompareVer(ver, r(4)) = 0)
+End Function
+Function RangeText(r)
+    Dim s
+    s = ""
+    If r(0) <> "" Then
+        s = "from " & r(0)
+    ElseIf r(1) <> "" Then
+        s = "after " & r(1)
+    End If
+    If r(3) <> "" Then
+        If s <> "" Then s = s & " "
+        s = s & "before " & r(3)
+    ElseIf r(2) <> "" Then
+        If s <> "" Then s = s & " "
+        s = s & "up to " & r(2)
+    End If
+    If s = "" And r(4) <> "" Then s = "version " & r(4)
+    RangeText = s
+End Function
+
+' "7-Zip 23.01 (x64)" also matches "7-Zip 19.00 (x64)": numbers in a name can change between versions.
+Function NamePattern(n)
+    Dim re
+    Set re = New RegExp
+    re.Global = True
+    re.Pattern = "([\\\^\$\.\|\?\*\+\(\)\[\]\{\}])"
+    NamePattern = re.Replace(n, "\$1")
+    re.Pattern = "\d+"
+    NamePattern = "^" & re.Replace(NamePattern, "\d+") & "$"
+End Function
+Function NameMatches(pattern, n)
+    Dim re
+    Set re = New RegExp
+    re.IgnoreCase = True
+    re.Pattern = pattern
+    NameMatches = re.Test(n)
+End Function
+
+Function RegStr(reg, hive, key, name)
+    Dim v
+    v = Null
+    RegStr = ""
+    On Error Resume Next
+    reg.GetStringValue hive, key, name, v
+    On Error GoTo 0
+    If Not IsNull(v) Then RegStr = CStr(v)
+End Function
+Function RegDw(reg, hive, key, name)
+    Dim v, rc
+    v = Null
+    rc = 1
+    RegDw = Null
+    On Error Resume Next
+    rc = reg.GetDWORDValue(hive, key, name, v)
+    On Error GoTo 0
+    If rc = 0 And Not IsNull(v) Then RegDw = v
+End Function
+Function RegKeys(reg, hive, key)
+    Dim names
+    names = Null
+    On Error Resume Next
+    reg.EnumKey hive, key, names
+    On Error GoTo 0
+    If IsArray(names) Then RegKeys = names Else RegKeys = Array()
+End Function
+
+Function IsLocal(computer)
+    Dim net
+    Set net = CreateObject("WScript.Network")
+    IsLocal = (computer = "." Or LCase(computer) = "localhost" Or LCase(computer) = LCase(net.ComputerName))
+End Function
+
+Sub AddKbName(kbs, text)
+    Dim re, m
+    Set re = New RegExp
+    re.Global = True
+    re.IgnoreCase = True
+    re.Pattern = "\bKB(\d{6,8})\b"
+    For Each m In re.Execute(text)
+        kbs("KB" & m.SubMatches(0)) = 1
+    Next
+End Sub
+
+Dim FoundS(), FoundT(), FoundN
+Sub Found(s, t)
+    Dim i
+    For i = 0 To FoundN - 1
+        If FoundS(i) = s And FoundT(i) = t Then Exit Sub
+    Next
+    ReDim Preserve FoundS(FoundN)
+    ReDim Preserve FoundT(FoundN)
+    FoundS(FoundN) = s
+    FoundT(FoundN) = t
+    FoundN = FoundN + 1
+End Sub
+Function AppLabel(n, v)
+    If v <> "" And InStr(n, v) = 0 Then AppLabel = n & " " & v Else AppLabel = n
+End Function
+
+' Checks one computer. Returns Array(ComputerName, CVE, Status, Details, Windows).
+Function TestComputer(computer)
+    Dim reg, target, errText, local
+    Dim product, itype, ver, build, display, major, minor, ubr, key3, family, fk, full, how
+    Dim appN, appV, kbs, roots, r, sub1, kp, n, sids, sid, i, j, k
+    local = IsLocal(computer)
+    target = computer
+    If local Then target = "."
+
+    On Error Resume Next
+    Err.Clear
+    Set reg = GetObject("winmgmts:{impersonationLevel=impersonate}!\\" & target & "\root\default:StdRegProv")
+    If Err.Number <> 0 Then
+        errText = "WMI: " & Trim(Replace(Replace(Err.Description, vbCr, " "), vbLf, " "))
+        If Trim(Err.Description) = "" Then errText = "WMI: error " & Hex(Err.Number)
+        Err.Clear
+        On Error GoTo 0
+        TestComputer = Array(computer, Cve, "No connection", errText, "")
+        Exit Function
+    End If
+    On Error GoTo 0
+
+    k = "SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+    product = RegStr(reg, HKLM, k, "ProductName")
+    itype = RegStr(reg, HKLM, k, "InstallationType")
+    ver = RegStr(reg, HKLM, k, "CurrentVersion")
+    build = RegStr(reg, HKLM, k, "CurrentBuildNumber")
+    display = RegStr(reg, HKLM, k, "DisplayVersion")
+    major = RegDw(reg, HKLM, k, "CurrentMajorVersionNumber")
+    minor = RegDw(reg, HKLM, k, "CurrentMinorVersionNumber")
+    ubr = RegDw(reg, HKLM, k, "UBR")
+    If build = "" Then
+        TestComputer = Array(computer, Cve, "No connection", "WMI: the registry of the computer could not be read.", "")
+        Exit Function
+    End If
+    If Not IsNull(major) Then
+        key3 = major & "." & minor & "." & build
+    Else
+        key3 = ver & "." & build
+    End If
+    family = "client"
+    If LCase(Left(itype, 6)) = "server" Then family = "server"
+    fk = family & "|" & key3
+
+    ' Installed programs and updates, from the registry.
+    Set appN = CreateObject("Scripting.Dictionary")
+    Set appV = CreateObject("Scripting.Dictionary")
+    Set kbs = CreateObject("Scripting.Dictionary")
+    If NeedApps Or NeedKbs Then
+        Set roots = CreateObject("Scripting.Dictionary")
+        roots.Add 0, Array(HKLM, UNINST)
+        roots.Add 1, Array(HKLM, UNINST32)
+        If NeedApps Then
+            sids = RegKeys(reg, HKU, "")
+            For Each sid In sids
+                If sid <> "" And LCase(Right(sid, 8)) <> "_classes" Then roots.Add roots.Count, Array(HKU, sid & "\Software\Microsoft\Windows\CurrentVersion\Uninstall")
+            Next
+        End If
+        For i = 0 To roots.Count - 1
+            r = roots(i)
+            For Each sub1 In RegKeys(reg, r(0), r(1))
+                If sub1 <> "" Then
+                    kp = r(1) & "\" & sub1
+                    n = RegStr(reg, r(0), kp, "DisplayName")
+                    If n <> "" Then
+                        If NeedApps Then
+                            appN.Add appN.Count, n
+                            appV.Add appV.Count, RegStr(reg, r(0), kp, "DisplayVersion")
+                        End If
+                        If NeedKbs Then AddKbName kbs, n
+                    End If
+                End If
+            Next
+        Next
+    End If
+    If NeedKbs Then
+        Dim wmi, q, item, session, searcher, total, entry
+        On Error Resume Next
+        Set wmi = GetObject("winmgmts:{impersonationLevel=impersonate}!\\" & target & "\root\cimv2")
+        If Err.Number = 0 Then
+            Set q = wmi.ExecQuery("SELECT HotFixID FROM Win32_QuickFixEngineering")
+            For Each item In q
+                AddKbName kbs, CStr(item.HotFixID)
+            Next
+        End If
+        Err.Clear
+        If local Then
+            Set session = CreateObject("Microsoft.Update.Session")
+            Set searcher = session.CreateUpdateSearcher()
+            total = searcher.GetTotalHistoryCount()
+            If Err.Number = 0 And total > 0 Then
+                For Each entry In searcher.QueryHistory(0, total)
+                    If entry.ResultCode = 2 Then AddKbName kbs, CStr(entry.Title)
+                Next
+            End If
+            Err.Clear
+        End If
+        On Error GoTo 0
+    End If
+
+    FoundN = 0
+    Erase FoundS
+    Erase FoundT
+
+    ' Windows: compare the patch level (UBR) with the first build that has the fix (Microsoft),
+    ' or with the affected build ranges (NVD) for older CVEs.
+    how = " Install the latest cumulative update."
+    If RuleOk.Exists(fk) Then
+        If RuleOk(fk) <> "" Then how = " Install KB" & RuleOk(fk) & " (the latest cumulative update) or a later one."
+    End If
+    If (RuleOf.Exists(fk) Or RuleOn.Exists(fk)) And IsNull(ubr) Then
+        Found "C", "Windows did not report its patch level (UBR), so the build cannot be compared."
+    ElseIf RuleOf.Exists(fk) Then
+        full = key3 & "." & ubr
+        If CLng(ubr) < CLng(RuleOf(fk)) Then
+            Found "V", "Windows build " & full & " is older than " & key3 & "." & RuleOf(fk) & ", the first build with the fix." & how
+        Else
+            Found "OK", "Windows build " & full & " has the fix (" & key3 & "." & RuleOf(fk) & " or later)."
+        End If
+    ElseIf RuleOn.Exists(fk) Then
+        Dim hitR
+        full = key3 & "." & ubr
+        hitR = Empty
+        For j = 0 To RuleOn(fk).Count - 1
+            If IsEmpty(hitR) Then
+                If InRange(full, RuleOn(fk)(j)) Then hitR = RuleOn(fk)(j)
+            End If
+        Next
+        If Not IsEmpty(hitR) Then
+            Found "V", "Windows build " & full & " is in the affected range (" & RangeText(hitR) & ")." & how
+        Else
+            Found "OK", "Windows build " & full & " is outside the affected builds."
+        End If
+    ElseIf HasOs Then
+        Found "C", "No fix is listed for this Windows version (build " & key3 & "). An out-of-support version gets no fix and stays exposed. A newer version may not be affected."
+    End If
+
+    ' Apps: installed programs whose name matches, checked against the affected version ranges from NVD.
+    Dim decided, a, p, hit, label, inR, an, av
+    Set decided = CreateObject("Scripting.Dictionary")
+    For a = 0 To ArN.Count - 1
+        For i = 0 To appN.Count - 1
+            an = appN(i)
+            av = appV(i)
+            hit = False
+            For p = 0 To ArN(a).Count - 1
+                If Not hit Then hit = NameMatches(NamePattern(ArN(a)(p)), an)
+            Next
+            If hit Then
+                label = AppLabel(an, av)
+                If ArR(a).Count = 0 Then
+                    Found "C", label & " is installed. NVD gives no version range for this CVE. Check the vendor advisory."
+                ElseIf av = "" Then
+                    Found "C", an & " is installed, but it reports no version."
+                Else
+                    inR = Empty
+                    For j = 0 To ArR(a).Count - 1
+                        If IsEmpty(inR) Then
+                            If InRange(av, ArR(a)(j)) Then inR = ArR(a)(j)
+                        End If
+                    Next
+                    decided(an & "|" & av) = 1
+                    If Not IsEmpty(inR) Then
+                        Found "V", label & " is in the affected range (" & RangeText(inR) & "). Update it."
+                    Else
+                        Found "OK", label & " is outside the affected versions."
+                    End If
+                End If
+            End If
+        Next
+    Next
+
+    ' Defender: programs whose name has every word of the product name. Defender flagged these exact versions.
+    Dim words, w, miss, flagged, verList
+    For a = 0 To DfP.Count - 1
+        words = Split(Trim(DfP(a)), " ")
+        verList = ""
+        For j = 0 To DfV(a).Count - 1
+            If verList <> "" Then verList = verList & ", "
+            verList = verList & DfV(a)(j)
+        Next
+        For i = 0 To appN.Count - 1
+            an = appN(i)
+            av = appV(i)
+            miss = False
+            For Each w In words
+                If w <> "" Then
+                    If InStr(1, an, w, vbTextCompare) = 0 Then miss = True
+                End If
+            Next
+            If Not miss Then
+                label = AppLabel(an, av)
+                flagged = False
+                For j = 0 To DfV(a).Count - 1
+                    If LCase(DfV(a)(j)) = LCase(av) Then flagged = True
+                Next
+                If flagged Then
+                    Found "V", label & ": Defender reports this version as vulnerable. Update it."
+                ElseIf Not decided.Exists(an & "|" & av) Then
+                    Found "C", label & " is installed. Defender flagged other versions (" & verList & "). Check this computer in Defender."
+                End If
+            End If
+        Next
+    Next
+
+    ' Microsoft updates for Office, .NET, SQL and other products: is one of the KBs installed?
+    If RuleKb.Count > 0 Then
+        Dim have, list
+        have = ""
+        list = ""
+        For j = 0 To RuleKb.Count - 1
+            If list <> "" Then list = list & ", "
+            list = list & "KB" & RuleKb(j)
+            If kbs.Exists("KB" & RuleKb(j)) Then
+                If have <> "" Then have = have & ", "
+                have = have & "KB" & RuleKb(j)
+            End If
+        Next
+        If have <> "" Then
+            Found "OK", have & " is installed."
+        Else
+            Found "C", "None of these updates is installed: " & list & ". If " & Pr & " is on this computer, it is likely vulnerable. A later update can also include the fix."
+        End If
+    End If
+
+    Dim status, details, order, o
+    status = "Not affected"
+    details = ""
+    order = Array("V", "C", "OK")
+    For Each o In order
+        For i = 0 To FoundN - 1
+            If FoundS(i) = o Then
+                If details <> "" Then details = details & " | "
+                details = details & FoundT(i)
+            End If
+        Next
+    Next
+    For i = 0 To FoundN - 1
+        If FoundS(i) = "OK" And status = "Not affected" Then status = "Not vulnerable"
+    Next
+    For i = 0 To FoundN - 1
+        If FoundS(i) = "C" And status <> "Vulnerable" Then status = "Check"
+    Next
+    For i = 0 To FoundN - 1
+        If FoundS(i) = "V" Then status = "Vulnerable"
+    Next
+    If FoundN = 0 Then details = "None of the affected software was found."
+
+    Dim win
+    win = product & " " & display & " build " & key3
+    If Not IsNull(ubr) Then win = win & "." & ubr
+    Do While InStr(win, "  ") > 0
+        win = Replace(win, "  ", " ")
+    Loop
+    TestComputer = Array(computer, Cve, status, details, Trim(win))
+End Function
+
+Function Csv(v)
+    Csv = """" & Replace(CStr(v), """", """""") & """"
+End Function
+Function Code(status)
+    Code = 0
+    If status = "Vulnerable" Then Code = 1
+    If status = "Check" Then Code = 2
+    If status = "No connection" Then Code = 3
+End Function
+
+' ---- Main
+Dim names, arg, fso, file, line, res, worst, name, console, net0
+Set names = CreateObject("Scripting.Dictionary")
+For Each arg In WScript.Arguments.Unnamed
+    For Each name In Split(arg, ",")
+        If Trim(name) <> "" Then names.Add names.Count, Trim(name)
+    Next
+Next
+If WScript.Arguments.Named.Exists("list") Then
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    If Not fso.FileExists(WScript.Arguments.Named("list")) Then
+        WScript.Echo "The list file was not found: " & WScript.Arguments.Named("list")
+        WScript.Quit 3
+    End If
+    Set file = fso.OpenTextFile(WScript.Arguments.Named("list"), 1, False, -2)
+    Do While Not file.AtEndOfStream
+        line = Trim(file.ReadLine)
+        If line <> "" Then names.Add names.Count, line
+    Loop
+    file.Close
+End If
+If names.Count = 0 Then
+    Set net0 = CreateObject("WScript.Network")
+    names.Add 0, net0.ComputerName
+End If
+
+console = (InStr(LCase(WScript.FullName), "cscript") > 0)
+worst = 0
+If console Then
+    WScript.Echo "ComputerName,CVE,Status,Details,Windows"
+    For Each name In names.Items
+        res = TestComputer(name)
+        WScript.Echo Csv(res(0)) & "," & Csv(res(1)) & "," & Csv(res(2)) & "," & Csv(res(3)) & "," & Csv(res(4))
+        If Code(res(2)) > worst Then worst = Code(res(2))
+    Next
+Else
+    ' Started with a double-click: one message for the first computer, not one window per line.
+    res = TestComputer(names(0))
+    worst = Code(res(2))
+    MsgBox res(0) & vbCrLf & res(4) & vbCrLf & vbCrLf & Cve & ": " & res(2) & vbCrLf & vbCrLf & Replace(res(3), " | ", vbCrLf & vbCrLf), vbInformation, "Bworld Secure: " & Cve
+End If
+WScript.Quit worst
+`;

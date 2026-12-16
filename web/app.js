@@ -879,6 +879,45 @@
     document.body.appendChild(a); a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+  // The same rules as VBScript statements, for the .vbs version of the script.
+  const vbsStr = (s) => '"' + String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/"/g, '""') + '"';
+  function detectVbsRules(r) {
+    const L = [`Pr = ${vbsStr(r.pr)}`];
+    const five = (x) => [0, 1, 2, 3, 4].map((i) => vbsStr((x || [])[i])).join(', ');
+    if (r.of || r.on) L.push('HasOs = True');
+    for (const [fk, u] of Object.entries(r.of || {})) { const n = parseInt(u, 10); if (isFinite(n)) L.push(`AddOf ${vbsStr(fk)}, ${n}`); }
+    for (const [fk, rs] of Object.entries(r.on || {})) for (const x of [].concat(rs || [])) if (Array.isArray(x)) L.push(`AddOn ${vbsStr(fk)}, ${five(x)}`);
+    for (const [fk, kb] of Object.entries(r.ok || {})) L.push(`AddOk ${vbsStr(fk)}, ${vbsStr(kb)}`);
+    for (const a of r.ar || []) {
+      L.push('ArNew');
+      for (const n of a.n || []) L.push(`ArName ${vbsStr(n)}`);
+      for (const x of a.r || []) if (Array.isArray(x)) L.push(`ArRange ${five(x)}`);
+    }
+    for (const d of r.df || []) {
+      L.push(`DfNew ${vbsStr(d.p)}`);
+      for (const x of d.v || []) L.push(`DfVer ${vbsStr(x)}`);
+    }
+    for (const kb of r.kb || []) L.push(`AddKb ${vbsStr(kb)}`);
+    return L.join('\n');
+  }
+  function saveFile(name, blob) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  function detectDownloadVbs(v, rules) {
+    const clean = (s) => String(s == null ? '' : s).replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
+    const made = D.meta && D.meta.generated ? new Date(D.meta.generated).toLocaleString() : 'an unknown date';
+    const id = String(v.id).replace(/[^A-Za-z0-9-]/g, '_');
+    const text = window.BWS_DETECT_VBS.replace(/__RULES__/g, () => detectVbsRules(rules)).replace(/__CVE__/g, () => id)
+      .replace(/__TITLE__/g, () => clean(v.t) || id).replace(/__MADE__/g, () => clean(made)).replace(/\r?\n/g, '\r\n');
+    // Windows Script Host reads Unicode files only as UTF-16 with a byte order mark.
+    const buf = new Uint16Array(text.length + 1);
+    buf[0] = 0xFEFF;
+    for (let i = 0; i < text.length; i++) buf[i + 1] = text.charCodeAt(i);
+    saveFile(detectName(v).replace(/\.ps1$/, '.vbs'), new Blob([new Uint8Array(buf.buffer)], { type: 'text/plain' }));
+  }
   function detectHtml(v) {
     const rules = window.BWS_DETECT ? detectRules(v) : null;
     if (!rules) return '<h3 class="detect-h">Check a computer</h3><div class="muted">No detection script for this CVE. The script checks Windows computers, and this CVE has no Windows, app or update rule.</div>';
@@ -887,7 +926,10 @@
     return `<h3 class="detect-h">Check a computer</h3>
       <div class="help">A PowerShell script that checks ${esc(what.join(', '))} on the computers you name. It only reads. It uses WinRM, or WMI if WinRM is off. Run it as an administrator of those computers.</div>
       <div class="actions"><button class="ghost" id="cDetect" type="button">Download detection script</button></div>
-      <ol class="steps"><li>Unblock the download: ${cmd(`Unblock-File .\\${f}`)}</li><li>Check one computer: ${cmd(`.\\${f} PC001`)}</li><li>Check a list: ${cmd(`Get-Content computers.txt | .\\${f} | Format-Table`)}</li></ol>`;
+      <ol class="steps"><li>Unblock the download: ${cmd(`Unblock-File .\\${f}`)}</li><li>Check one computer: ${cmd(`.\\${f} PC001`)}</li><li>Check a list: ${cmd(`Get-Content computers.txt | .\\${f} | Format-Table`)}</li></ol>
+      ${window.BWS_DETECT_VBS ? `<div class="help">Where PowerShell is blocked, use the VBScript version. It runs the same checks through WMI and gives the same answers.</div>
+      <div class="actions"><button class="ghost" id="cDetectVbs" type="button">Download VBScript version</button></div>
+      <ol class="steps"><li>Check this computer: double-click the file, or run ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')}`)}</li><li>Check other computers: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} PC001 PC002`)}</li><li>Check a list: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} /list:computers.txt > results.csv`)}</li></ol>` : ''}`;
   }
 
   // SCCM deployment status of one KB: where it is deployed and why devices still miss it. Read-only.
@@ -1101,6 +1143,7 @@
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
+    if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));

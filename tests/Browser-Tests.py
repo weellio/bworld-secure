@@ -162,6 +162,25 @@ def page_checks(p):
     check('the ways name SCCM and Intune', found['sccm'] == found['ways'] and found['intune'] == found['ways'])
     check('no line says which tool patches a device', found['old'] == 0)
 
+    # The VBScript version of the detection script must download and run. It only reads this computer.
+    if pg.query_selector('#cDetectVbs') is not None:
+        with pg.expect_download() as dl:
+            pg.click('#cDetectVbs')
+        vdir = tempfile.mkdtemp(prefix='bws-vbs-')
+        vfile = os.path.join(vdir, dl.value.suggested_filename)
+        dl.value.save_as(vfile)
+        raw = open(vfile, 'rb').read()
+        text = raw.decode('utf-16')
+        check('the VBScript version downloads as a .vbs file', vfile.endswith('.vbs') and raw[:2] == b'\xff\xfe')
+        check('the VBScript version has its rules filled in', 'Option Explicit' in text and '__RULES__' not in text and '__CVE__' not in text and 'Pr = "' in text)
+        if shutil.which('cscript'):
+            r = subprocess.run(['cscript', '//nologo', vfile], capture_output=True, timeout=180)
+            out = r.stdout.decode('mbcs', 'replace')
+            check('the VBScript version runs and prints CSV (exit %d)' % r.returncode, out.startswith('ComputerName,CVE,Status,Details,Windows') and r.returncode in (0, 1, 2) and len(out.strip().splitlines()) == 2)
+        shutil.rmtree(vdir, ignore_errors=True)
+    else:
+        check('the first vulnerability has a detection script', False)
+
     print('\nFix first')
     pg.goto(BASE + '#/plan', wait_until='domcontentloaded')
     pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)

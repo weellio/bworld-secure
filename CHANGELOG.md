@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.11.0
+- **Detection script in VBScript:** each CVE page has a second button, **Download VBScript version**. Use it where PowerShell is blocked. It runs the same checks through WMI and gives the same answers.
+- Double-click the .vbs file to check this computer and see one message. Run it with cscript to check other computers or a list, with CSV output.
+- Its exit code is 0, 1, 2 or 3 for not vulnerable, vulnerable, check, or no connection.
+
 ## 1.10.0
 - New **Fix first** tab: the work list. Actions are ranked by the devices with a known exploited vulnerability they fix. Each action opens with its fix steps, every way to install it, **Show devices** and **Copy names**.
 - **Left after this step** shows how many devices still have a known exploited vulnerability after each step.
