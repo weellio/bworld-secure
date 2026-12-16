@@ -177,6 +177,11 @@ def page_checks(p):
             r = subprocess.run(['cscript', '//nologo', vfile], capture_output=True, timeout=180)
             out = r.stdout.decode('mbcs', 'replace')
             check('the VBScript version runs and prints CSV (exit %d)' % r.returncode, out.startswith('ComputerName,CVE,Status,Details,Windows') and r.returncode in (0, 1, 2) and len(out.strip().splitlines()) == 2)
+            # With a computer name and the windowed host it must save <name>.txt and open no window.
+            r = subprocess.run(['wscript', vfile, 'localhost', '/out:' + os.path.join(vdir, 'out')], capture_output=True, timeout=180)
+            saved = os.path.join(vdir, 'out', 'localhost.txt')
+            body = open(saved, 'rb').read().decode('utf-16') if os.path.exists(saved) else ''
+            check('with a computer name it saves <name>.txt', 'Status:' in body and 'Computer: localhost' in body)
         shutil.rmtree(vdir, ignore_errors=True)
     else:
         check('the first vulnerability has a detection script', False)

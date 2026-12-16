@@ -274,12 +274,14 @@ window.BWS_DETECT_VBS = String.raw`' Detect-__CVE__.vbs
 ' It reads other computers through WMI. Run it as an administrator of the computers you check.
 '
 ' How to run it:
-'   Double-click the file                                     checks this computer, shows one message
-'   cscript //nologo Detect-__CVE__.vbs                       checks this computer
-'   cscript //nologo Detect-__CVE__.vbs PC001 PC002           checks other computers
+'   Double-click the file                              checks this computer, shows one message
+'   Detect-__CVE__.vbs PC001                           checks PC001, saves PC001.txt, opens no window
+'   cscript //nologo Detect-__CVE__.vbs PC001 PC002    the same, and also prints CSV
 '   cscript //nologo Detect-__CVE__.vbs /list:C:\Temp\computers.txt > C:\Temp\__CVE__.csv
 '
-' The output is CSV: ComputerName, CVE, Status, Details, Windows.
+' With a computer name, the result is saved as <computer name>.txt in the folder of this script.
+' Add /out:C:\Results to save in another folder. Add /nofile to save no file.
+' The CSV columns are ComputerName, CVE, Status, Details, Windows.
 ' Status values:
 '   Vulnerable      The computer has the vulnerable version.
 '   Not vulnerable  The affected software is there, and it has the fix.
@@ -802,17 +804,18 @@ Function Code(status)
 End Function
 
 ' ---- Main
-Dim names, arg, fso, file, line, res, worst, name, console, net0
+Dim names, arg, fso, file, line, res, worst, name, console, net0, named, outDir, saveFiles
+Set fso = CreateObject("Scripting.FileSystemObject")
 Set names = CreateObject("Scripting.Dictionary")
+console = (InStr(LCase(WScript.FullName), "cscript") > 0)
 For Each arg In WScript.Arguments.Unnamed
     For Each name In Split(arg, ",")
         If Trim(name) <> "" Then names.Add names.Count, Trim(name)
     Next
 Next
 If WScript.Arguments.Named.Exists("list") Then
-    Set fso = CreateObject("Scripting.FileSystemObject")
     If Not fso.FileExists(WScript.Arguments.Named("list")) Then
-        WScript.Echo "The list file was not found: " & WScript.Arguments.Named("list")
+        If console Then WScript.Echo "The list file was not found: " & WScript.Arguments.Named("list")
         WScript.Quit 3
     End If
     Set file = fso.OpenTextFile(WScript.Arguments.Named("list"), 1, False, -2)
@@ -822,24 +825,70 @@ If WScript.Arguments.Named.Exists("list") Then
     Loop
     file.Close
 End If
-If names.Count = 0 Then
+named = (names.Count > 0)
+If Not named Then
     Set net0 = CreateObject("WScript.Network")
     names.Add 0, net0.ComputerName
 End If
 
-console = (InStr(LCase(WScript.FullName), "cscript") > 0)
+' With a computer name, the result is saved as <computer name>.txt, and no window opens.
+' The folder is the one of this script, or the one given with /out.
+outDir = fso.GetParentFolderName(WScript.ScriptFullName)
+If WScript.Arguments.Named.Exists("out") Then outDir = WScript.Arguments.Named("out")
+saveFiles = (named Or WScript.Arguments.Named.Exists("out")) And Not WScript.Arguments.Named.Exists("nofile")
+
+Function SafeCheck(computer)
+    Dim r, msg
+    On Error Resume Next
+    Err.Clear
+    r = TestComputer(computer)
+    If Err.Number <> 0 Or Not IsArray(r) Then
+        msg = Trim(Replace(Replace(Err.Description, vbCr, " "), vbLf, " "))
+        r = Array(computer, Cve, "Check", "The script stopped with an error: " & msg & " (" & Hex(Err.Number) & ")", "")
+        Err.Clear
+    End If
+    On Error GoTo 0
+    SafeCheck = r
+End Function
+Function FileName(computer)
+    Dim re
+    Set re = New RegExp
+    re.Global = True
+    re.Pattern = "[^A-Za-z0-9._-]"
+    FileName = re.Replace(computer, "_") & ".txt"
+End Function
+Function SaveResult(r)
+    Dim f
+    SaveResult = False
+    On Error Resume Next
+    Err.Clear
+    If Not fso.FolderExists(outDir) Then fso.CreateFolder outDir
+    Set f = fso.CreateTextFile(fso.BuildPath(outDir, FileName(r(0))), True, True)
+    If Err.Number = 0 Then
+        f.WriteLine "Computer: " & r(0)
+        f.WriteLine "CVE:      " & r(1)
+        f.WriteLine "Status:   " & r(2)
+        f.WriteLine "Windows:  " & r(4)
+        f.WriteLine "Details:  " & Replace(r(3), " | ", vbCrLf & "          ")
+        f.Close
+        SaveResult = (Err.Number = 0)
+    End If
+    Err.Clear
+    On Error GoTo 0
+End Function
+
 worst = 0
-If console Then
-    WScript.Echo "ComputerName,CVE,Status,Details,Windows"
-    For Each name In names.Items
-        res = TestComputer(name)
-        WScript.Echo Csv(res(0)) & "," & Csv(res(1)) & "," & Csv(res(2)) & "," & Csv(res(3)) & "," & Csv(res(4))
-        If Code(res(2)) > worst Then worst = Code(res(2))
-    Next
-Else
-    ' Started with a double-click: one message for the first computer, not one window per line.
-    res = TestComputer(names(0))
-    worst = Code(res(2))
+If console Then WScript.Echo "ComputerName,CVE,Status,Details,Windows"
+For Each name In names.Items
+    res = SafeCheck(name)
+    If Code(res(2)) > worst Then worst = Code(res(2))
+    If console Then WScript.Echo Csv(res(0)) & "," & Csv(res(1)) & "," & Csv(res(2)) & "," & Csv(res(3)) & "," & Csv(res(4))
+    If saveFiles Then
+        If Not SaveResult(res) And console Then WScript.StdErr.WriteLine "Could not save the result of " & res(0) & " in " & outDir
+    End If
+Next
+' Started with a double-click and no computer name: one message for this computer.
+If Not console And Not saveFiles Then
     MsgBox res(0) & vbCrLf & res(4) & vbCrLf & vbCrLf & Cve & ": " & res(2) & vbCrLf & vbCrLf & Replace(res(3), " | ", vbCrLf & vbCrLf), vbInformation, "Bworld Secure: " & Cve
 End If
 WScript.Quit worst

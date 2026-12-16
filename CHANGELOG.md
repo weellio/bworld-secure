@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.11.1
+- **VBScript detection script, one file per computer:** run it with a computer name, for example `Detect-CVE-2026-21001.vbs PC001`. It saves the result as `PC001.txt` next to the script and opens no window. This fits tools that start one script per computer.
+- `/out:C:\Results` saves in another folder. `/nofile` saves no file.
+- A script error no longer opens a window. The result file says what went wrong.
+
 ## 1.11.0
 - **Detection script in VBScript:** each CVE page has a second button, **Download VBScript version**. Use it where PowerShell is blocked. It runs the same checks through WMI and gives the same answers.
 - Double-click the .vbs file to check this computer and see one message. Run it with cscript to check other computers or a list, with CSV output.

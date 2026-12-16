@@ -266,10 +266,12 @@ The **Download VBScript version** button gives the same check as a .vbs file, fo
 |---|---|
 | This computer | Double-click the file. One message shows the result. |
 | This computer, as text | `cscript //nologo Detect-CVE-2026-21001.vbs` |
-| Other computers | `cscript //nologo Detect-CVE-2026-21001.vbs PC001 PC002` |
+| Another computer, from a tool that starts one script per computer | `Detect-CVE-2026-21001.vbs PC001` |
+| Other computers, as text | `cscript //nologo Detect-CVE-2026-21001.vbs PC001 PC002` |
 | A list | `cscript //nologo Detect-CVE-2026-21001.vbs /list:computers.txt > results.csv` |
 
-- The output is CSV: ComputerName, CVE, Status, Details, Windows.
+- With a computer name, the script saves the result as `<computer name>.txt` in its own folder and opens no window. Add `/out:C:\Results` for another folder, or `/nofile` to save no file.
+- With cscript, the output is also printed as CSV: ComputerName, CVE, Status, Details, Windows.
 - It reads other computers through WMI, as the account that runs it. It has no option for another account.
 - The exit code is the worst result: 0 not vulnerable or not affected, 1 vulnerable, 2 check, 3 no connection.
 - VBScript is an optional feature on new Windows 11 versions, and Microsoft plans to remove it. If the file does not start, VBScript is not installed on that computer.

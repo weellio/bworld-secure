@@ -929,7 +929,7 @@
       <ol class="steps"><li>Unblock the download: ${cmd(`Unblock-File .\\${f}`)}</li><li>Check one computer: ${cmd(`.\\${f} PC001`)}</li><li>Check a list: ${cmd(`Get-Content computers.txt | .\\${f} | Format-Table`)}</li></ol>
       ${window.BWS_DETECT_VBS ? `<div class="help">Where PowerShell is blocked, use the VBScript version. It runs the same checks through WMI and gives the same answers.</div>
       <div class="actions"><button class="ghost" id="cDetectVbs" type="button">Download VBScript version</button></div>
-      <ol class="steps"><li>Check this computer: double-click the file, or run ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')}`)}</li><li>Check other computers: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} PC001 PC002`)}</li><li>Check a list: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} /list:computers.txt > results.csv`)}</li></ol>` : ''}`;
+      <ol class="steps"><li>Check this computer: double-click the file, or run ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')}`)}</li><li>Check another computer: ${cmd(`${f.replace(/\.ps1$/, '.vbs')} PC001`)}. It saves the result as ${cmd('PC001.txt')} next to the script and opens no window. Add ${cmd('/out:C:\\Results')} for another folder.</li><li>Check a list: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} /list:computers.txt > results.csv`)}</li></ol>` : ''}`;
   }
 
   // SCCM deployment status of one KB: where it is deployed and why devices still miss it. Read-only.
