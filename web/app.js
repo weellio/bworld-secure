@@ -918,6 +918,99 @@
     for (let i = 0; i < text.length; i++) buf[i + 1] = text.charCodeAt(i);
     saveFile(detectName(v).replace(/\.ps1$/, '.vbs'), new Blob([new Uint8Array(buf.buffer)], { type: 'text/plain' }));
   }
+  // Result files of the VBScript version: one .txt per computer. The page reads them in the browser and groups them by fix.
+  let RESULTS = null;
+  const RES_ORDER = ['Vulnerable', 'Check', 'No connection', 'Not vulnerable', 'Not affected'];
+  function resultDecode(bytes) {
+    if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  function resultParse(text) {
+    const r = {}; let last = '';
+    for (const raw of String(text).split(/\r?\n/)) {
+      const m = /^(Computer|CVE|Status|Windows|Details):\s*(.*)$/.exec(raw);
+      if (m) { last = m[1]; r[last] = m[2].trim(); } else if (last === 'Details' && raw.trim()) r.Details += ' | ' + raw.trim();
+    }
+    return r.Computer && r.Status ? { c: r.Computer, cve: r.CVE || '', s: r.Status, w: r.Windows || '', d: r.Details || '' } : null;
+  }
+  function resultFix(status, details) {
+    if (status === 'Vulnerable') {
+      const out = [];
+      for (const part of String(details).split(' | ')) {
+        let s = ''; const p = part.indexOf('Install ');
+        if (p >= 0) s = part.slice(p);
+        else if (part.endsWith('Update it.')) { let q = part.indexOf(' is in the affected range'); if (q < 0) q = part.indexOf(': Defender reports'); if (q > 0) s = `Update ${part.slice(0, q)}.`; }
+        if (s && !out.includes(s)) out.push(s);
+      }
+      return out.join(' ') || 'See Details.';
+    }
+    if (status === 'Check') return 'Check by hand. Details says why.';
+    if (status === 'No connection') return 'Not checked. Fix the connection, then run the script again.';
+    return 'Nothing to do.';
+  }
+  async function resultsRead(v, files) {
+    const id = String(v.id).replace(/[^A-Za-z0-9-]/g, '_');
+    const seen = new Map(); let skipped = 0, other = 0;
+    for (const f of files) {
+      if (f.size > 262144) { skipped++; continue; }
+      let r = null;
+      try { r = resultParse(resultDecode(new Uint8Array(await f.arrayBuffer()))); } catch (e) { r = null; }
+      if (!r) { skipped++; continue; }
+      if (r.cve && r.cve !== id) { other++; continue; }
+      seen.set(r.c.toLowerCase(), r);
+    }
+    RESULTS = { id: v.id, rows: Array.from(seen.values()), skipped, other };
+  }
+  function resultsHtml(v) {
+    if (!RESULTS || RESULTS.id !== v.id) return '';
+    const R = RESULTS, notes = [];
+    if (R.other) notes.push(`${fmt(R.other)} ${R.other === 1 ? 'file is' : 'files are'} for another CVE and left out.`);
+    if (R.skipped) notes.push(`${fmt(R.skipped)} ${R.skipped === 1 ? 'file is' : 'files are'} not result files and left out.`);
+    if (!R.rows.length) return `<div class="muted">No result files for ${esc(v.id)} in the selection. ${esc(notes.join(' '))}</div>`;
+    const groups = new Map();
+    for (const r of R.rows) {
+      // Vulnerable computers group by the fix. Check and No connection group by the reason, because the next step differs.
+      const what = r.s === 'Vulnerable' ? resultFix(r.s, r.d) : (r.s === 'Check' || r.s === 'No connection') ? (r.d || resultFix(r.s, r.d)) : 'Nothing to do.';
+      const k = r.s + '\n' + what;
+      if (!groups.has(k)) groups.set(k, { s: r.s, what, names: [] });
+      groups.get(k).names.push(r.c);
+    }
+    const rank = (s) => { const i = RES_ORDER.indexOf(s); return i < 0 ? RES_ORDER.length : i; };
+    const list = Array.from(groups.values()).sort((a, b) => rank(a.s) - rank(b.s) || b.names.length - a.names.length);
+    const count = (s) => R.rows.filter((r) => r.s === s).length;
+    const chips = RES_ORDER.filter((s) => count(s)).map((s) => `<span class="chip">${esc(s)}: <b>${fmt(count(s))}</b></span>`).join(' ');
+    const body = list.map((g) => {
+      COPYLISTS.push(g.names.slice().sort());
+      return `<tr><td>${esc(g.s)}</td><td class="title">${esc(g.what).replace(/ \| /g, '<br>')}</td><td class="num">${fmt(g.names.length)}</td><td><button class="ghost small" type="button" data-copylist="${COPYLISTS.length - 1}">Copy names</button> <span class="copymsg muted"></span></td></tr>`;
+    }).join('');
+    return `<div class="res-sum">${fmt(R.rows.length)} computers. ${chips}</div>
+      ${notes.length ? `<div class="muted">${esc(notes.join(' '))}</div>` : ''}
+      <table class="data plan" id="cResTable"><thead><tr><th>Status</th><th>What to do</th><th class="num">Computers</th><th></th></tr></thead><tbody>${body}</tbody></table>
+      <div class="actions"><button class="ghost" id="cResCsv" type="button">Download as one file</button></div>`;
+  }
+  function resultsWire(v, view) {
+    const load = $('#cResLoad', view), inp = $('#cResFiles', view), out = $('#cResOut', view);
+    if (!load || !inp || !out) return;
+    const csv = () => {
+      const b = $('#cResCsv', out);
+      if (b) b.addEventListener('click', () => {
+        const rank = (s) => { const i = RES_ORDER.indexOf(s); return i < 0 ? RES_ORDER.length : i; };
+        const rows = RESULTS.rows.slice().sort((a, b2) => rank(a.s) - rank(b2.s) || a.c.localeCompare(b2.c));
+        csvDownload(`${String(v.id).replace(/[^A-Za-z0-9-]/g, '_')}-results-${new Date().toISOString().slice(0, 10)}.csv`,
+          ['Computer', 'CVE', 'Status', 'Fix', 'Windows', 'Details'], rows.map((r) => [r.c, r.cve, r.s, resultFix(r.s, r.d), r.w, r.d]));
+      });
+    };
+    csv();
+    load.addEventListener('click', () => inp.click());
+    inp.addEventListener('change', async () => {
+      if (!inp.files.length) return;
+      await resultsRead(v, Array.from(inp.files));
+      inp.value = '';
+      out.innerHTML = resultsHtml(v);
+      csv();
+    });
+  }
   function detectHtml(v) {
     const rules = window.BWS_DETECT ? detectRules(v) : null;
     if (!rules) return '<h3 class="detect-h">Check a computer</h3><div class="muted">No detection script for this CVE. The script checks Windows computers, and this CVE has no Windows, app or update rule.</div>';
@@ -929,7 +1022,11 @@
       <ol class="steps"><li>Unblock the download: ${cmd(`Unblock-File .\\${f}`)}</li><li>Check one computer: ${cmd(`.\\${f} PC001`)}</li><li>Check a list: ${cmd(`Get-Content computers.txt | .\\${f} | Format-Table`)}</li></ol>
       ${window.BWS_DETECT_VBS ? `<div class="help">Where PowerShell is blocked, use the VBScript version. It runs the same checks through WMI and gives the same answers.</div>
       <div class="actions"><button class="ghost" id="cDetectVbs" type="button">Download VBScript version</button></div>
-      <ol class="steps"><li>Check this computer: double-click the file, or run ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')}`)}</li><li>Check another computer: ${cmd(`${f.replace(/\.ps1$/, '.vbs')} PC001`)}. It saves the result as ${cmd('PC001.txt')} next to the script and opens no window. Add ${cmd('/out:C:\\Results')} for another folder.</li><li>Check a list: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} /list:computers.txt > results.csv`)}</li></ol>` : ''}`;
+      <ol class="steps"><li>Check this computer: double-click the file, or run ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')}`)}</li><li>Check another computer: ${cmd(`${f.replace(/\.ps1$/, '.vbs')} PC001`)}. It saves the result as ${cmd('PC001.txt')} next to the script and opens no window. Add ${cmd('/out:C:\\Results')} for another folder.</li><li>Check a list: ${cmd(`cscript //nologo ${f.replace(/\.ps1$/, '.vbs')} /list:computers.txt > results.csv`)}</li><li>All result files in one file: ${cmd(`${f.replace(/\.ps1$/, '.vbs')} /merge`)}. It saves ${cmd('All-results.csv')} next to them, with a Fix column.</li></ol>
+      <h3 class="detect-h">Read the results</h3>
+      <div class="help">Select all the .txt result files. The page lists the computers by what fixes them. The files stay on this computer.</div>
+      <div class="actions"><button class="ghost" id="cResLoad" type="button">Read result files</button><input id="cResFiles" type="file" multiple accept=".txt" hidden></div>
+      <div id="cResOut">${resultsHtml(v)}</div>` : ''}`;
   }
 
   // SCCM deployment status of one KB: where it is deployed and why devices still miss it. Read-only.
@@ -1144,6 +1241,7 @@
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
+    resultsWire(v, view);
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));

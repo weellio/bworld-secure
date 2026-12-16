@@ -272,6 +272,8 @@ The **Download VBScript version** button gives the same check as a .vbs file, fo
 
 - With a computer name, the script saves the result as `<computer name>.txt` in its own folder and opens no window. Add `/out:C:\Results` for another folder, or `/nofile` to save no file.
 - With cscript, the output is also printed as CSV: ComputerName, CVE, Status, Details, Windows.
+- `Detect-CVE-2026-21001.vbs /merge` puts every result file of the folder in one file, `All-results.csv`. Its columns are ComputerName, CVE, Status, Fix, Windows, Details. Vulnerable computers come first. `/merge:C:\Results` reads another folder.
+- **Read result files** on the CVE page reads the same .txt files in the browser. It lists the computers by what fixes them, with **Copy names** for each fix and **Download as one file**. The files are not sent anywhere.
 - It reads other computers through WMI, as the account that runs it. It has no option for another account.
 - The exit code is the worst result: 0 not vulnerable or not affected, 1 vulnerable, 2 check, 3 no connection.
 - VBScript is an optional feature on new Windows 11 versions, and Microsoft plans to remove it. If the file does not start, VBScript is not installed on that computer.

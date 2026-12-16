@@ -2,6 +2,10 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.12.0
+- **All results in one list:** each CVE page has a **Read result files** button. Select the .txt files the VBScript version saved. The page lists the computers by what fixes them, with **Copy names** for each fix and **Download as one file**.
+- **`/merge` in the VBScript version:** `Detect-CVE-2026-21001.vbs /merge` reads every result file next to the script and saves `All-results.csv`. It has a Fix column, and vulnerable computers come first. `/merge:C:\Results` reads another folder.
+
 ## 1.11.2
 - **Run now:** the page no longer says "Last run failed" for the first seconds of a new run. It showed that until the collector had started.
 

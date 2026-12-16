@@ -182,6 +182,35 @@ def page_checks(p):
             saved = os.path.join(vdir, 'out', 'localhost.txt')
             body = open(saved, 'rb').read().decode('utf-16') if os.path.exists(saved) else ''
             check('with a computer name it saves <name>.txt', 'Status:' in body and 'Computer: localhost' in body)
+            # /merge must put every result file of the folder in one CSV file, and skip other text files.
+            cve_id = os.path.basename(vfile)[len('Detect-'):-len('.vbs')]
+            odir = os.path.join(vdir, 'out')
+            fake = [('SRV-A', 'Vulnerable', 'Windows build 10.0.20348.1 is older than 10.0.20348.9, the first build with the fix. Install KB5000001 (the latest cumulative update) or a later one.'),
+                    ('SRV-B', 'Vulnerable', 'Windows build 10.0.20348.2 is older than 10.0.20348.9, the first build with the fix. Install KB5000001 (the latest cumulative update) or a later one.'),
+                    ('SRV-C', 'No connection', 'WMI: access is denied.')]
+            for n, st, de in fake:
+                open(os.path.join(odir, n + '.txt'), 'wb').write(('Computer: %s\r\nCVE:      %s\r\nStatus:   %s\r\nWindows:  Windows Server 2022\r\nDetails:  %s\r\n' % (n, cve_id, st, de)).encode('utf-16'))
+            open(os.path.join(odir, 'notes.txt'), 'w').write('not a result file')
+            r = subprocess.run(['cscript', '//nologo', vfile, '/merge:' + odir], capture_output=True, timeout=60)
+            merged = os.path.join(odir, 'All-results.csv')
+            mtext = open(merged, 'r').read() if os.path.exists(merged) else ''
+            mlines = mtext.strip().splitlines()
+            check('/merge saves one CSV with every result (%d lines)' % len(mlines), len(mlines) == 5 and mlines[0] == 'ComputerName,CVE,Status,Fix,Windows,Details' and any(l.startswith('"SRV-A"') and '"Install KB5000001 (the latest cumulative update) or a later one."' in l for l in mlines) and mlines[-1].startswith('"SRV-C"') and 'notes' not in mtext)
+            # The page reads the same files and groups the computers by fix.
+            if pg.query_selector('#cResFiles') is not None:
+                pg.set_input_files('#cResFiles', [os.path.join(odir, n) for n in os.listdir(odir) if n.endswith('.txt')])
+                pg.wait_for_selector('#cResTable', timeout=5000)
+                got = pg.evaluate("""() => {
+                    const rows = Array.from(document.querySelectorAll('#cResTable tbody tr')).map((tr) => Array.from(tr.cells).slice(0, 3).map((c) => c.textContent.trim()));
+                    return { rows, sum: document.querySelector('.res-sum').textContent };
+                }""")
+                first = got['rows'][0] if got['rows'] else ['', '', '']
+                check('the page groups result files by fix', first[0] == 'Vulnerable' and 'KB5000001' in first[1] and first[2] == '2' and '4 computers' in got['sum'])
+                with pg.expect_download() as dl2:
+                    pg.click('#cResCsv')
+                check('the results download as one CSV file', dl2.value.suggested_filename.endswith('.csv'))
+            else:
+                check('the page has a Read result files button', False)
         shutil.rmtree(vdir, ignore_errors=True)
     else:
         check('the first vulnerability has a detection script', False)

@@ -281,6 +281,12 @@ window.BWS_DETECT_VBS = String.raw`' Detect-__CVE__.vbs
 '
 ' With a computer name, the result is saved as <computer name>.txt in the folder of this script.
 ' Add /out:C:\Results to save in another folder. Add /nofile to save no file.
+'
+' All result files in one file:
+'   Detect-__CVE__.vbs /merge                          reads every result file next to this script
+'   Detect-__CVE__.vbs /merge:C:\Results               reads the result files of that folder
+' It saves All-results.csv in that folder, with the columns ComputerName, CVE, Status, Fix, Windows, Details.
+' Vulnerable computers come first. Fix says what to install.
 ' The CSV columns are ComputerName, CVE, Status, Details, Windows.
 ' Status values:
 '   Vulnerable      The computer has the vulnerable version.
@@ -876,6 +882,145 @@ Function SaveResult(r)
     Err.Clear
     On Error GoTo 0
 End Function
+
+' ---- /merge: every result file of a folder in one CSV file. It checks no computer.
+Function ReadText(path)
+    Dim t, head, mode
+    ReadText = ""
+    On Error Resume Next
+    Err.Clear
+    mode = 0
+    head = ""
+    Set t = fso.OpenTextFile(path, 1, False, 0)
+    If Err.Number = 0 Then
+        If Not t.AtEndOfStream Then head = t.Read(2)
+        t.Close
+        If Len(head) = 2 Then
+            If Asc(Left(head, 1)) = 255 And Asc(Right(head, 1)) = 254 Then mode = -1
+        End If
+        Set t = fso.OpenTextFile(path, 1, False, mode)
+        If Err.Number = 0 Then
+            If Not t.AtEndOfStream Then ReadText = t.ReadAll
+            t.Close
+        End If
+    End If
+    Err.Clear
+    On Error GoTo 0
+End Function
+Function ParseResult(text)
+    Dim ln, p, key, last, c, v, s, d, w
+    ParseResult = Empty
+    last = ""
+    c = "": v = "": s = "": d = "": w = ""
+    For Each ln In Split(Replace(text, vbCrLf, vbLf), vbLf)
+        key = ""
+        p = InStr(ln, ":")
+        If p > 1 And p < 10 Then key = Left(ln, p - 1)
+        Select Case key
+        Case "Computer"
+            c = Trim(Mid(ln, p + 1)): last = key
+        Case "CVE"
+            v = Trim(Mid(ln, p + 1)): last = key
+        Case "Status"
+            s = Trim(Mid(ln, p + 1)): last = key
+        Case "Windows"
+            w = Trim(Mid(ln, p + 1)): last = key
+        Case "Details"
+            d = Trim(Mid(ln, p + 1)): last = key
+        Case Else
+            If last = "Details" And Trim(ln) <> "" Then d = d & " | " & Trim(ln)
+        End Select
+    Next
+    If c <> "" And s <> "" Then ParseResult = Array(c, v, s, d, w)
+End Function
+' What to do for one result, taken from its status and details.
+Function FixOf(status, details)
+    Dim part, p, s, out
+    out = ""
+    Select Case status
+    Case "Vulnerable"
+        For Each part In Split(details, " | ")
+            s = ""
+            p = InStr(part, "Install ")
+            If p > 0 Then
+                s = Mid(part, p)
+            ElseIf Right(part, 10) = "Update it." Then
+                p = InStr(part, " is in the affected range")
+                If p = 0 Then p = InStr(part, ": Defender reports")
+                If p > 1 Then s = "Update " & Left(part, p - 1) & "."
+            End If
+            If s <> "" And InStr(out, s) = 0 Then
+                If out <> "" Then out = out & " "
+                out = out & s
+            End If
+        Next
+        If out = "" Then out = "See Details."
+    Case "Check"
+        out = "Check by hand. Details says why."
+    Case "No connection"
+        out = "Not checked. Fix the connection, then run the script again."
+    Case Else
+        out = "Nothing to do."
+    End Select
+    FixOf = out
+End Function
+Function Plain(v)
+    Dim i, ch, n, s
+    s = CStr(v)
+    Plain = ""
+    For i = 1 To Len(s)
+        ch = Mid(s, i, 1)
+        n = AscW(ch)
+        If n < 32 Or n > 126 Then ch = "?"
+        Plain = Plain & ch
+    Next
+End Function
+If WScript.Arguments.Named.Exists("merge") Then
+    Dim mDir, mPath, mFile, mRow, mRows, mOut, mOrder, mStatus, mCount, mMsg, mN
+    mDir = outDir
+    If WScript.Arguments.Named("merge") <> "" Then mDir = WScript.Arguments.Named("merge")
+    If Not fso.FolderExists(mDir) Then
+        mMsg = "The folder was not found: " & mDir
+        If console Then WScript.Echo mMsg Else MsgBox mMsg, vbExclamation, "Bworld Secure: " & Cve
+        WScript.Quit 3
+    End If
+    mPath = fso.BuildPath(mDir, "All-results.csv")
+    Set mRows = CreateObject("Scripting.Dictionary")
+    For Each mFile In fso.GetFolder(mDir).Files
+        If LCase(fso.GetExtensionName(mFile.Name)) = "txt" And mFile.Size < 262144 Then
+            mRow = ParseResult(ReadText(mFile.Path))
+            If IsArray(mRow) Then mRows.Add mRows.Count, mRow
+        End If
+    Next
+    mOrder = Array("Vulnerable", "Check", "No connection", "Not vulnerable", "Not affected")
+    mMsg = ""
+    On Error Resume Next
+    Err.Clear
+    Set mOut = fso.CreateTextFile(mPath, True, False)
+    If Err.Number <> 0 Then
+        On Error GoTo 0
+        mMsg = "Could not save " & mPath & ". Close the file if it is open in Excel."
+        If console Then WScript.Echo mMsg Else MsgBox mMsg, vbExclamation, "Bworld Secure: " & Cve
+        WScript.Quit 3
+    End If
+    On Error GoTo 0
+    mOut.WriteLine "ComputerName,CVE,Status,Fix,Windows,Details"
+    For Each mStatus In mOrder
+        mCount = 0
+        For Each mN In mRows.Keys
+            mRow = mRows(mN)
+            If mRow(2) = mStatus Then
+                mCount = mCount + 1
+                mOut.WriteLine Csv(Plain(mRow(0))) & "," & Csv(Plain(mRow(1))) & "," & Csv(Plain(mRow(2))) & "," & Csv(Plain(FixOf(mRow(2), mRow(3)))) & "," & Csv(Plain(mRow(4))) & "," & Csv(Plain(mRow(3)))
+            End If
+        Next
+        If mCount > 0 Then mMsg = mMsg & vbCrLf & mStatus & ": " & mCount
+    Next
+    mOut.Close
+    mMsg = mRows.Count & " results saved in " & mPath & mMsg
+    If console Then WScript.Echo mMsg Else MsgBox mMsg, vbInformation, "Bworld Secure: " & Cve
+    WScript.Quit 0
+End If
 
 worst = 0
 If console Then WScript.Echo "ComputerName,CVE,Status,Details,Windows"
