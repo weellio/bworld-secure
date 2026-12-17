@@ -4,7 +4,7 @@
   --ink: #191919; --ink-2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
   --border: rgba(11,11,11,0.10); --border-strong: rgba(11,11,11,0.18);
   --s1: #257de0; --s2: #f47230; --s3: #00b894;
-  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --none: #b8b8b8;
+  --good: #0aac23; --warning: #fbb315; --warn-ink: #8a5a00; --serious: #f18a59; --critical: #dc3c3d; --none: #b8b8b8;
   --good-ink: #006c10; --bad-ink: #b42324;
   --accent: #1757ac; --accent-wash: #e8f1fc;
   --radius: 6px;
@@ -17,7 +17,7 @@
     --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
     --border: rgba(255,255,255,0.10); --border-strong: rgba(255,255,255,0.18);
     --s1: #338ced; --s2: #e76624; --s3: #00a888; --none: #5a5a5a;
-    --good-ink: #53c556; --bad-ink: #ff7b7b; --accent: #6aabf1; --accent-wash: #16263b;
+    --good-ink: #53c556; --warn-ink: #f2c14e; --bad-ink: #ff7b7b; --accent: #6aabf1; --accent-wash: #16263b;
   }
 }
 :root[data-theme="dark"] {
@@ -26,7 +26,7 @@
   --ink: #efefef; --ink-2: #9c9c9c; --grid: #303030; --axis: #474747;
   --border: rgba(255,255,255,0.10); --border-strong: rgba(255,255,255,0.18);
   --s1: #338ced; --s2: #e76624; --s3: #00a888; --none: #5a5a5a;
-  --good-ink: #53c556; --bad-ink: #ff7b7b; --accent: #6aabf1; --accent-wash: #16263b;
+  --good-ink: #53c556; --warn-ink: #f2c14e; --bad-ink: #ff7b7b; --accent: #6aabf1; --accent-wash: #16263b;
 }
 
 * { box-sizing: border-box; }
@@ -155,6 +155,13 @@ b.bad { color: var(--critical); }
 .ok-text { color: var(--good-ink); font-weight: 600; }
 #apiTools td, #apiRecent td { vertical-align: top; }
 #apiTool { min-width: 300px; margin-left: 6px; }
+.live-bar { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 12px 0 4px; }
+.live-bar > div { height: 100%; background: var(--accent); transition: width .4s; }
+.live-row { cursor: pointer; }
+.live-row:hover td { background: var(--hover, rgba(127,127,127,.08)); }
+.live-detail > td { background: rgba(127,127,127,.06); padding: 10px 14px 14px; }
+.live-detail table { margin: 6px 0; }
+.warn-text { color: var(--warn-ink); font-weight: 600; }
 .bad-text { color: var(--critical); }
 #cdLibTable { margin-top: 10px; }
 #cdWhere { min-width: 190px; }

@@ -72,6 +72,7 @@ Everything stays in the program folder on the server.
 | `data\cache\` | Last good copy of each public feed | No |
 | `data\logs\` | Run logs, last 30 kept | Counts and errors |
 | `data\update\` | Backup copies from the last 3 updates | No |
+| `data\livescan.json` | The result of the last live check | Yes |
 | `data\api-keys.json` | Hashes of the API keys, and the secret for masked names | No |
 | `data\api-requests.log` | API and MCP requests | Device names, when someone asks for one device |
 | The read-only copy folder, when you turn it on | The page and a copy of `data\latest.js`, for other people | Yes |
@@ -100,6 +101,17 @@ An update check contacts GitHub, or your file share, only when you press the but
 - The page loads no script from the internet.
 
 The full list of protections is in [Security-Review.md](Security-Review.md).
+
+## The live check
+
+`LiveScan.ps1` is started by the page when you select **Check live**. It runs once and ends.
+
+1. It takes the device names from the page and keeps only those that are in the results.
+2. For each device, in its own thread: a ping (or port 135), then a WMI connection, then the reads.
+3. It compares the answer with each line of the inventory for that device: the Windows build, each missing update, each program with a vulnerability.
+4. It writes progress and results to `data\livescan.json`. The **Live check** tab reads that file.
+
+It reads only. The counts on the other tabs do not change.
 
 ## The API and MCP address
 
@@ -130,6 +142,7 @@ The guide is in [API.md](API.md).
 | `lib\Snapshot.ps1` | The read-only copy for other people |
 | `lib\Demo.ps1` | The made-up demo devices |
 | `Api.ps1` | The API and MCP listener |
+| `LiveScan.ps1`, `lib\LiveScan.ps1` | The live check: the question to a device and the comparison with the inventory |
 | `lib\Query.ps1`, `lib\ApiTools.ps1`, `lib\ApiAccess.ps1`, `lib\ApiSetup.ps1` | Answers for the API, the list of tools and MCP messages, keys and masked names, and the network setup |
 | `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |

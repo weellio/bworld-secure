@@ -90,6 +90,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
 | API | Lets your other tools and your AI assistant read the data: status, keys, examples to copy, and recent requests. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
+| Live check | Asks devices directly and compares the answers with the inventory: same, inventory is old, missed, or no answer. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the scheduled run. |
@@ -324,6 +325,40 @@ Each scan saves the full list of libraries of each project, with versions. When 
 - The scanner can save the same file: `Scan-Code.ps1 C:\Projects\my-app -Sbom C:\Temp\sbom`.
 - A result from a kit older than 1.15.0 has no library list. The project gets one at its next scan.
 
+## Live check
+
+The inventory in SCCM, Intune and Defender can be hours or days old. The live check asks the devices themselves.
+
+1. Open **Settings > Live check**, tick **Switch on the live check** and select **Save**.
+2. Open **Devices**, a vulnerability, or **Fix first**. Filter the list.
+3. Select **Check live**. The **Live check** tab shows the answers as they come in.
+
+| Result | Meaning |
+|---|---|
+| Same as the inventory | The device has the build and versions that the inventory says. The inventory is right. |
+| Inventory is old | The device is ahead of the inventory. Often the fix is installed and the source has not caught up. |
+| Missed | The device is on an older build or version than the inventory says. |
+| No answer | The device is off, not in DNS, or refused access. The row says which. |
+| Could not compare | The device answered, but a program was not found in its list, or it is not a Windows device. |
+
+Select a row to see each line: what the inventory says, what the device says, and the fixed version.
+
+The tab also shows **how right each source was**, such as "SCCM: 94 of 100 devices the same".
+
+| Question | Answer |
+|---|---|
+| What does it read? | The Windows build, the installed updates and the installed programs. Nothing else. |
+| Does it change a device? | No. It runs nothing on a device and starts no service. It reads the registry through WMI, so the Remote Registry service is not needed. |
+| How does it connect? | First a ping, or port 135 where ping is blocked. Then WMI (DCOM), as the account that runs Bworld Secure. |
+| What access does it need? | That account needs administrator rights on the devices. The firewall must allow WMI from the server. |
+| How fast is it? | 30 devices at once. A device that is off costs about 2 seconds. A device that answers takes a few seconds. |
+| How many devices? | 500 in one check by default. Change it in **Settings > Live check**. |
+| Does it change the counts? | No. The live result is shown beside the inventory. Counts and reports keep using the sources. |
+
+Tell your security team before a large check. One server that asks hundreds of devices over WMI can look like an attack to their tools.
+
+With demo data the devices do not exist, so the answers are made up. The page says so.
+
 ## API and MCP
 
 Your other tools and your AI assistant can read Bworld Secure data. It is off until you switch it on, and it is read-only.
@@ -452,6 +487,7 @@ Set the organization name, your name, the targets and the fix-time targets in **
 ## Security
 
 - **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
+- **Live check:** off by default. When you use it, the server connects to the devices you picked, over WMI, and only reads.
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
@@ -548,6 +584,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `Start Bworld Secure.cmd` | Starts the page and opens your browser |
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
+| `LiveScan.ps1` | One live check: asks the devices and compares the answers |
 | `Api.ps1` | The API and MCP address, when you switch it on. Read-only, on its own port. |
 | `lib\` | Feeds, SCCM, Intune, Defender, matching, alerts, support, read-only copy and demo code |
 | `web\` | The page |
@@ -562,6 +599,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\code-libs.tsv` | Every library and version, with the projects that use it |
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
+| `data\livescan.json` | The result of the last live check |
 | `data\api-keys.json` | The hashes of the API keys, and the secret for masked names. No key is stored. |
 | `data\api-requests.log` | Every API and MCP request: when, which key, from which address, and what was asked |
 | `data\digest.json` | Totals from the last email summary, to show what changed |
@@ -576,10 +614,10 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 
 | Test | Command | What it checks | Needs |
 |---|---|---|---|
-| Unit checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1` | Version compare, app name matching, version ranges, product names, device joining, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, and the API keys, masked names and MCP messages | Nothing |
+| Unit checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1` | Version compare, app name matching, version ranges, product names, device joining, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, the API keys, masked names and MCP messages, and the live check comparison | Nothing |
 | Repository checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-Repo.ps1` | Script syntax, plain ASCII, needed files, the version number, and that the page loads no file from another site | Nothing. Node.js adds a syntax check of the page scripts. |
 | Script analyzer | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Lint.ps1` | PSScriptAnalyzer errors | Installs PSScriptAnalyzer for your user |
-| Browser tests | `python tests\Browser-Tests.py` | Every tab, the Settings checks, the requests the page must refuse, the API and MCP address, and the read-only copy | Python, Playwright, and results in `data\` (it makes demo results when there are none) |
+| Browser tests | `python tests\Browser-Tests.py` | Every tab, the Settings checks, the requests the page must refuse, the API and MCP address, the Live check tab, and the read-only copy | Python, Playwright, and results in `data\` (it makes demo results when there are none) |
 
 GitHub runs all four on every change. The browser tests never save settings and never make a scheduled task. They make one API key, use it on this computer only, and remove it.
 
@@ -589,7 +627,11 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
-- The read-only copy has no Alerts tab, no Code tab and no API tab.
+- The read-only copy has no Alerts tab, no Code tab, no API tab and no Live check tab.
+- The live check reaches only Windows devices that the server can reach. Laptops off the network and devices managed only by Intune will often give no answer.
+- The live check compares what the inventory lists for a device. It does not search a device for software that the inventory never saw.
+- A missing update (KB) that a newer update replaced still shows as missing in the live check. The Windows build line is the reliable one.
+- A program installed for one user only is not in the list that the live check reads.
 - The API answers from the last run. It does not start a run, and it has no live view of SCCM, Intune or Defender.
 - MCP works with AI tools that can reach the address. A chat website in the cloud cannot reach a server inside your network.
 - Code scan reads the list of libraries in a project. It does not read your own code for mistakes, and it cannot tell whether the code uses the weak part of a library.

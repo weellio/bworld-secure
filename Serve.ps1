@@ -23,6 +23,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Query.ps1')
 . (Join-Path $PSScriptRoot 'lib\ApiAccess.ps1')
 . (Join-Path $PSScriptRoot 'lib\ApiTools.ps1')
+. (Join-Path $PSScriptRoot 'lib\LiveScan.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -83,7 +84,7 @@ $script:Choices = @{
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535)
-    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365); 'Api.Port' = @(1024, 65535); 'Api.RatePerMinute' = @(10, 6000) }
+    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365); 'Api.Port' = @(1024, 65535); 'Api.RatePerMinute' = @(10, 6000); 'Live.MaxDevices' = @(1, 5000); 'Live.Threads' = @(1, 64) }
 
 function Get-VdPublicConfig($Cfg) {
     $out = @{}; $set = @{}
@@ -333,7 +334,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
     if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -432,6 +433,20 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             # The real name behind a masked device name. Only on this computer, like the rest of the page.
             try { Send-VdJson $Ctx 200 @{ ok = $true; name = (Find-VdMaskedName ([string]$req.QueryString['id'])) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/livescan$' {
+            # The live check asks devices directly and compares the answers with the inventory. It only reads.
+            if ($method -eq 'GET') {
+                $s = Get-VdLiveStatus
+                $s['enabled'] = [bool]$Cfg.Live.Enabled; $s['max'] = [int]$Cfg.Live.MaxDevices
+                Send-VdJson $Ctx 200 $s; return
+            }
+            $b = Read-VdBody $Ctx
+            try {
+                if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 (Stop-VdLiveScan) }
+                else { Send-VdJson $Ctx 200 (Start-VdLiveScan $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['title'])) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
         '^/api/apibridge$' {

@@ -2,6 +2,15 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.18.0
+- **Live check:** ask devices directly whether the inventory is right. Filter a list on **Devices**, a vulnerability or **Fix first**, and select **Check live**.
+- Bworld Secure asks each device from this server, 30 at once: first whether it is online, then its Windows build, installed updates and installed programs.
+- The new **Live check** tab shows each device as **Same as the inventory**, **Inventory is old**, **Missed** or **No answer**, with what the inventory says beside what the device says.
+- It shows how often SCCM, Intune and Defender were right, and exports the result as CSV.
+- It only reads. It runs nothing on a device, changes no service and needs no Remote Registry service.
+- It is off until you switch it on in **Settings > Live check**. The account that runs Bworld Secure needs administrator rights on the devices.
+- The counts and reports do not change. The live result is shown beside the inventory.
+
 ## 1.17.0
 - **Real names or masked names, for each key:** switch a key in the key list on the **API** tab at any time. It works at once, and the tool keeps its key.
 - **More AI tools:** pick your tool on the **API** tab and copy its example: Claude Code, Claude Desktop, VS Code with GitHub Copilot, Cursor, Windsurf, Cline, Gemini CLI, LM Studio and Open WebUI.

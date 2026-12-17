@@ -109,6 +109,20 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 | The copy shows old results | Open **Settings > Read-only copy for other people**. The line under the button shows the last write and its error. |
 | A browser shows a blank page from the share | Open `Bworld Secure.html`, not a file inside `web`. Some browsers block scripts on a share that is not in the intranet zone. Ask for the share to be added to the intranet zone. |
 
+## Live check
+
+| What you see | What to do |
+|---|---|
+| No **Check live** result, and "switched off" | Tick **Switch on the live check** in **Settings > Live check**, and save. |
+| "Offline" | The device did not answer a ping or on port 135. It is off, or not on a network that the server can reach. |
+| "Not in DNS" | The name in the inventory does not resolve. The device may be renamed or removed. |
+| "No access" | The account that runs Bworld Secure is not an administrator of that device. |
+| "WMI blocked" | The device is online, but a firewall blocks WMI. Allow "Windows Management Instrumentation" inbound from the server. |
+| A program shows "Could not compare" | It is not in the installed programs list of the device. It may be removed, or installed for one user only. |
+| An update shows "Not in the installed updates list" | A newer update may have replaced it. Look at the Windows build line. |
+| "This list has more devices than one check takes" | Filter the list further, or raise the limit in **Settings > Live check**. |
+| The check stops early | Open the newest `live-*.log` in `data\logs`. |
+
 ## API and MCP
 
 | What you see | What to do |

@@ -96,6 +96,8 @@ def security_checks():
         ('GET cannot change the schedule', 'GET', '/api/schedule', {}, None, 'localhost', 405),
         ('GET cannot change the page task', 'GET', '/api/pagetask', {}, None, 'localhost', 405),
         ('GET cannot install an update', 'GET', '/api/update/install', {}, None, 'localhost', 405),
+        ('a live check cannot start without the app header', 'POST', '/api/livescan', {'Content-Type': 'application/json'}, '{"action":"start","names":["x"]}', 'localhost', 400),
+        ('the live check results file is not served', 'GET', '/data/livescan.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
         ('GET cannot make an API key', 'GET', '/api/apikeys', {}, None, 'localhost', 405),
         ('an API key cannot be made without the app header', 'POST', '/api/apikeys', {'Content-Type': 'application/json'}, '{"action":"create","name":"x y","areas":["vuln"]}', 'localhost', 400),
         ('the key file is not served', 'GET', '/data/api-keys.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
@@ -259,6 +261,62 @@ def api_checks(pg):
             pass
 
 
+def live_checks(pg):
+    """The Live check tab. The check itself runs on the demo results, where the answers are made up. No setting is saved."""
+    print('\nLive check')
+    data = ROOT / 'data'
+    keep = None
+    try:
+        if (data / 'livescan.json').exists():
+            keep = (data / 'livescan.json').read_bytes()
+        pg.goto(BASE + '#/devices', wait_until='domcontentloaded', timeout=8000)
+        pg.wait_for_selector('#dLive', timeout=8000)
+        check('the device list has a Check live button', pg.inner_text('#dLive') == 'Check live')
+        st = json.loads(raw('GET', '/api/livescan', {'Sec-Fetch-Site': 'same-origin'})[2].decode('utf-8-sig'))
+        if not st.get('enabled'):
+            r = pg.evaluate(POST, ['api/livescan', {'action': 'start', 'names': ['WS-10001']}])
+            check('a live check does not start while it is switched off', r.get('ok') is False and 'switched off' in r.get('error', ''))
+        names = pg.evaluate("() => window.VULNDASH.devices.slice(0, 60).map(d => d.n)")
+        (data / 'livescan-job.json').write_text(json.dumps({'names': names + ['not-in-the-results', 'bad name;x'], 'title': 'Browser test', 'by': 'test', 'threads': 30, 'demo': True}), encoding='utf-8')
+        r = subprocess.run(PS + [str(ROOT / 'LiveScan.ps1')], cwd=str(ROOT), capture_output=True, timeout=180)
+        res = json.loads((data / 'livescan.json').read_text(encoding='utf-8-sig'))
+        check('a live check of 60 demo devices finishes (%s, %d results)' % (res.get('state'), len(res.get('results', []))), r.returncode == 0 and res.get('state') == 'done' and len(res.get('results', [])) == 60)
+        check('names that are not in the results are left out', res.get('total') == 60)
+        check('the job file is removed after the check', not (data / 'livescan-job.json').exists())
+        pg.goto(BASE + '#/live', wait_until='domcontentloaded', timeout=8000)
+        pg.wait_for_selector('#liveTable tbody tr.live-row', timeout=8000)
+        check('the Live check tab lists the devices', pg.locator('#liveTable tbody tr.live-row').count() == 60)
+        tiles = pg.inner_text('.tiles')
+        check('the tab counts what agrees and what does not', 'Same as the inventory' in tiles and 'Inventory is old' in tiles and 'Missed' in tiles and 'No answer' in tiles)
+        check('the tab says how right each source was', pg.locator('#liveSrc tbody tr').count() >= 1 and '%' in pg.inner_text('#liveSrc'))
+        check('demo answers are marked as made up', 'made up' in pg.inner_text('#view'))
+        pg.select_option('#liveFilter', 'old')
+        pg.wait_for_function("() => document.querySelectorAll('#liveTable tbody tr.live-row').length < 60", timeout=8000)
+        n_old = pg.locator('#liveTable tbody tr.live-row').count()
+        check('the filter shows only devices where the inventory is old (%d)' % n_old, n_old >= 1 and all('Inventory is old' in t for t in pg.locator('#liveTable tbody tr.live-row').all_inner_texts()))
+        pg.locator('#liveTable tbody tr.live-row').first.click()
+        pg.wait_for_selector('.live-detail table tbody tr', timeout=8000)
+        check('a device opens with what the inventory says and what the device says', 'Inventory says' in pg.inner_text('.live-detail') and 'Device says' in pg.inner_text('.live-detail'))
+        with pg.expect_download() as dl:
+            pg.click('#liveCsv')
+        check('the live check downloads as CSV', dl.value.suggested_filename.startswith('live-check-'))
+    except Exception as ex:
+        check('the Live check tab works (%s)' % str(ex).splitlines()[0][:160], False)
+    finally:
+        for f in ('livescan-job.json', 'livescan.stop'):
+            try:
+                (data / f).unlink()
+            except Exception:
+                pass
+        try:
+            if keep is None:
+                (data / 'livescan.json').unlink()
+            else:
+                (data / 'livescan.json').write_bytes(keep)
+        except Exception:
+            pass
+
+
 POST = "(a) => fetch(a[0], {method:'POST', headers:{'Content-Type':'application/json','X-BworldSecure':'1'}, body: JSON.stringify(a[1])}).then(r => r.json())"
 
 
@@ -277,7 +335,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,api,devices,products,groups,coverage,report,settings')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,api,devices,products,groups,coverage,live,report,settings')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -434,6 +492,7 @@ def page_checks(p):
         check('the Code tab works (%s)' % str(ex).splitlines()[0][:120], False)
 
     api_checks(pg)
+    live_checks(pg)
 
     # A run that the page just started must count as running before the collector writes its lock file.
     sp = ROOT / 'data' / 'status.json'
@@ -523,6 +582,7 @@ def page_checks(p):
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
+    check('Live check settings are present', pg.query_selector('#cfg-Live-Enabled') is not None and pg.query_selector('#cfg-Live-MaxDevices') is not None and pg.query_selector('#cfg-Live-Threads') is not None)
     check('API and MCP settings are present, and the API is off until someone ticks it', pg.query_selector('#cfg-Api-Enabled') is not None and pg.query_selector('#cfg-Api-Port') is not None and pg.query_selector('#cfg-Api-Network') is not None and pg.query_selector('#cfg-Api-AllowedIps') is not None and pg.query_selector('#cfg-Api-WindowsGroup') is not None)
     check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('#cfg-Code-ApprovedHosts') is not None and pg.query_selector('[data-test="codekit"]') is not None)
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
@@ -574,7 +634,7 @@ def snapshot_checks(p):
         pg.goto(Path(out, 'Bworld Secure.html').as_uri(), wait_until='domcontentloaded', timeout=10000)
         pg.wait_for_selector('#vulnList tr[data-cve]')
         tabs = pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab)")
-        check('the copy has no Settings tab and no API tab', 'settings' not in tabs and 'api' not in tabs and 'vulns' in tabs)
+        check('the copy has no Settings tab, no API tab and no Live check tab', 'settings' not in tabs and 'api' not in tabs and 'live' not in tabs and 'vulns' in tabs)
         check('the copy says it is read-only', pg.inner_text('#runstate') == 'Read-only copy')
         pg.evaluate("() => { location.hash = '#/settings'; }")
         pg.wait_for_timeout(500)

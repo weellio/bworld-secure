@@ -67,6 +67,7 @@
     coverageList: 'notDefender',
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
+    live: { err: '', filter: 'all', q: '', open: {}, limit: 300 },
     api: { tool: 'claude', newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
   };
 
@@ -468,7 +469,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api')));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -484,7 +485,7 @@
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api' || r.tab === 'live') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -1129,6 +1130,8 @@
   }
   // One click handler for the buttons inside fix boxes and accepted-risk boxes.
   document.addEventListener('click', async (e) => {
+    const lv = e.target.closest('[data-livelist]');
+    if (lv) { liveStart(COPYLISTS[+lv.dataset.livelist] || [], lv.dataset.livetitle || 'Fix first'); return; }
     const cl = e.target.closest('[data-copylist]');
     if (cl) { copyNames(COPYLISTS[+cl.dataset.copylist] || [], $('.copymsg', cl.parentElement)); return; }
     const cp = e.target.closest('[data-copykb]');
@@ -1155,6 +1158,17 @@
     if (reopen && M.devices[+reopen]) openDevice(+reopen);
   });
 
+  // Live check: ask the devices of a list directly, to see whether the inventory is right.
+  const liveBtn = (id) => (SERVER && !SNAP ? `<button class="ghost" id="${id}" type="button" title="Asks each device in this list directly, from this server, and compares the answer with the inventory. It only reads.">Check live</button>` : '');
+  async function liveStart(names, title) {
+    const list = Array.from(new Set(names || []));
+    if (!list.length) return;
+    if (!confirm(`Check ${fmt(list.length)} ${list.length === 1 ? 'device' : 'devices'} live?\n\nBworld Secure asks each device directly from this server. It only reads: the Windows build, the installed updates and the installed programs.`)) return;
+    const r = await api('api/livescan', { action: 'start', names: list, title: title || '' });
+    state.live.err = r && r.ok ? '' : (r && r.error) || 'The live check did not start.';
+    state.live.open = {}; state.live.filter = 'all'; state.live.q = '';
+    if (location.hash === '#/live') render(); else location.hash = '#/live';
+  }
   const copyBtn = (id) => `<button class="ghost" id="${id}" type="button" title="Copies the device names in this list, one per line. Filter by Source first to copy only SCCM devices.">Copy computer names</button><span class="muted copymsg" id="${id}Msg" aria-live="polite"></span>`;
 
   function renderCve(view, id) {
@@ -1230,7 +1244,7 @@
       <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} affected devices</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
         ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
         ${moreHtml('cvedev', shown.length, rows.length)}
       </div>`;
@@ -1242,6 +1256,7 @@
     $$('.bars [data-m]', view).forEach((el) => { el.addEventListener('click', () => pick(el)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') pick(el); }); });
     $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
+    if ($('#cLive', view)) $('#cLive', view).addEventListener('click', () => liveStart(rows.map((r) => r.d.n), `${id}`));
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
@@ -1271,7 +1286,7 @@
       { k: 'risk', h: 'Priority', num: true, title: 'Sum of the weights of its CVEs', td: (d) => `<td class="num">${fmt(S[d.i].risk)}</td>` },
     ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
-      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} ${liveBtn('dLive')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${grp ? `<div class="chipbar"><span class="chip">${esc(groupKeyLabel(grp.k))}: <b>${esc(groupName(grp.v))}</b></span> <button class="ghost small" id="dGrpClear" type="button">Show all devices</button></div>` : ''}
       ${dset ? `<div class="chipbar"><span class="chip">Fix first: <b>${esc(dset.label)}</b></span> <button class="ghost small" id="dSetClear" type="button">Show all devices</button></div>` : ''}
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
@@ -1281,6 +1296,7 @@
     if (grp) $('#dGrpClear', view).addEventListener('click', () => { state.dgrp = null; rr(); });
     if (dset) $('#dSetClear', view).addEventListener('click', () => { state.dset = null; rr(); });
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
+    if ($('#dLive', view)) $('#dLive', view).addEventListener('click', () => liveStart(rows.map((d) => d.n), 'Devices list'));
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
@@ -1359,7 +1375,7 @@
     const mask = AGG.mask;
     COPYLISTS = []; PLANSETS = [];
     const reg = (label, ids) => { PLANSETS.push({ label, ids }); COPYLISTS.push(ids.map((i) => M.devices[i].n)); return PLANSETS.length - 1; };
-    const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>`; };
+    const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>${SERVER && !SNAP ? ` <button class="ghost small" type="button" data-livelist="${k}" data-livetitle="${esc(label)}">Check live</button>` : ''}`; };
 
     // The step at which each device loses its last known exploited CVE.
     const rank = new Map(); R.actions.forEach((a, i) => rank.set(a.key, i));
@@ -2000,6 +2016,11 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'ApprovedHosts', label: 'Approved places for code', type: 'textarea', help: 'Where company code may be pushed. One per line, with your organisation, such as github.com/contoso or dev.azure.com/contoso. Use * for any text. A project that is pushed anywhere else shows as not approved and raises an alert. Leave it empty for no check.' },
       { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
     ], tests: [['codekit', 'Write the kit now']] },
+    { sec: 'Live', title: 'Live check', fields: [
+      { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It only reads. The account that runs Bworld Secure needs administrator rights on the devices.' },
+      { k: 'MaxDevices', label: 'Most devices in one check', type: 'number', help: 'Default 500. A larger list is refused.' },
+      { k: 'Threads', label: 'Devices asked at the same time', type: 'number', help: 'Default 30. A lower number is slower and puts less load on the network.' },
+    ] , tests: [] },
     { sec: 'Api', title: 'API and MCP', fields: [
       { k: 'Enabled', label: 'Switch on the API and MCP address', type: 'bool', help: 'Lets other tools and AI assistants read Bworld Secure data with a key. Read-only. It runs on its own port, so this page and its Settings stay on this computer. Make the keys on the API tab.' },
       { k: 'Port', label: 'Port', type: 'number', help: 'Default 5529. It must differ from the port of this page.' },
@@ -2410,6 +2431,102 @@ body.rpt-doc{margin:28px;background:#fff}
     }
     if (btn) { const old = btn.dataset.label || btn.textContent; btn.dataset.label = old; btn.textContent = ok ? 'Copied' : 'Could not copy'; setTimeout(() => { btn.textContent = old; }, 1500); }
   }
+  let LIVE = null, liveTimer = null;
+  const LIVE_RES = { same: ['Same as the inventory', 'ok-text'], old: ['Inventory is old', 'warn-text'], missed: ['Missed', 'bad-text'], noanswer: ['No answer', 'muted'], na: ['Could not compare', 'muted'] };
+  const LIVE_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows' };
+  const liveItemRes = (it) => (it.res === 'same' ? ['Same', 'ok-text'] : it.res === 'newer' ? [it.done ? 'Fixed, inventory is old' : 'Newer than the inventory', 'warn-text'] : it.res === 'older' ? ['Older than the inventory', 'bad-text'] : ['Could not compare', 'muted']);
+  async function renderLive(view) {
+    if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The live check needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
+    if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
+    const load = async () => { try { LIVE = await fetch('api/livescan', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { LIVE = null; } };
+    if (!LIVE) view.innerHTML = '<div class="card empty">Loading...</div>';
+    await load();
+    if (route().tab !== 'live') return;
+    if (!LIVE || !LIVE.ok) { view.innerHTML = '<div class="card empty">Could not load the live check. Reload the page.</div>'; return; }
+    const st = state.live, L = LIVE;
+    const R = L.results || [];
+    const running = L.state === 'running';
+    const n = (k) => R.filter((r) => r.res === k).length;
+    const answered = R.filter((r) => r.status === 'ok').length;
+    const fixedDev = R.filter((r) => r.res === 'old' && (r.items || []).some((i) => i.res === 'newer' && i.done)).length;
+    const how = `<ol class="steps"><li>Open <b>Devices</b>, a vulnerability, or <b>Fix first</b>.</li><li>Filter the list to the devices you want to check.</li><li>Select <b>Check live</b>.</li></ol>`;
+    const intro = `<p>Asks devices directly, from this server, and compares each answer with what SCCM, Intune or Defender say. Use it to see whether the inventory is right, and to prove that a patch is on a device.</p>
+      <p>It only reads: the Windows build, the installed updates and the installed programs. It runs nothing on a device and changes nothing.</p>`;
+    if (!L.enabled && L.state === 'none') {
+      view.innerHTML = `<div class="card welcome"><h1>Live check</h1>${intro}<ol class="steps"><li>Open <a href="#/settings">Settings</a> and find <b>Live check</b>.</li><li>Tick <b>Switch on the live check</b> and select <b>Save</b>.</li><li>Open <b>Devices</b>, a vulnerability, or <b>Fix first</b>, filter the list, and select <b>Check live</b>.</li></ol>
+        <p class="muted">The account that runs Bworld Secure needs administrator rights on the devices. Tell your security team before a large check: one server that asks many devices can look like an attack to their tools.</p></div>`;
+      return;
+    }
+    // How often each source was right, of the devices that could be compared.
+    const srcAgg = new Map();
+    for (const r of R) { if (!['same', 'old', 'missed'].includes(r.res)) continue; for (const s of r.src || []) { const e = srcAgg.get(s) || { n: 0, same: 0, old: 0, missed: 0 }; e.n++; e[r.res]++; srcAgg.set(s, e); } }
+    const srcName = (s) => ({ sccm: 'SCCM', intune: 'Intune', defender: 'Defender' }[s] || s);
+    const srcRows = Array.from(srcAgg.entries()).sort((a, b) => b[1].n - a[1].n).map(([s, e]) => `<tr><td><b>${esc(srcName(s))}</b></td><td class="num">${fmt(e.n)}</td><td class="num">${fmt(e.same)}</td><td class="num">${fmt(e.old)}</td><td class="num">${fmt(e.missed)}</td><td class="num"><b>${Math.round((100 * e.same) / e.n)}%</b></td></tr>`).join('');
+    const q = st.q.trim().toLowerCase();
+    const rows = R.filter((r) => (st.filter === 'all' || r.res === st.filter || (st.filter === 'fixed' && (r.items || []).some((i) => i.res === 'newer' && i.done))) && (!q || `${r.n} ${r.os} ${(r.items || []).map((i) => i.what).join(' ')}`.toLowerCase().includes(q)))
+      .sort((a, b) => ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(a.res) - ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(b.res) || a.n.localeCompare(b.n));
+    const osItem = (r) => (r.items || []).find((i) => i.k === 'os');
+    const detail = (r) => {
+      const its = (r.items || []).map((i) => { const [l, c] = liveItemRes(i); return `<tr><td>${esc(i.what)}</td><td class="mono">${esc(i.inv)}</td><td class="mono">${esc(i.live)}</td><td class="mono">${esc(i.fix || '')}</td><td><b class="${c}">${l}</b><div class="muted">${esc(i.note || '')}</div></td><td class="num">${i.cves ? fmt(i.cves) : ''}${i.kev ? ` <span class="muted">(${fmt(i.kev)} known exploited)</span>` : ''}</td></tr>`; }).join('');
+      return `<tr class="live-detail"><td colspan="6">${r.why ? `<p>${esc(r.why)}</p>` : ''}${its ? `<table class="data"><thead><tr><th>What</th><th>Inventory says</th><th>Device says</th><th>Fixed in</th><th>Result</th><th class="num">Vulnerabilities</th></tr></thead><tbody>${its}</tbody></table>` : ''}
+        <p class="muted">${r.ip ? `Address ${esc(r.ip)}. ` : ''}${r.boot ? `Last restart ${esc(new Date(r.boot).toLocaleString())}. ` : ''}${r.ms ? `Took ${(r.ms / 1000).toFixed(1)} s. ` : ''}<a href="#/devices" data-livedev="${esc(r.n)}">Open the device</a></p></td></tr>`;
+    };
+    const body = rows.slice(0, st.limit).map((r) => {
+      const [l, c] = LIVE_RES[r.res] || LIVE_RES.na; const o = osItem(r);
+      const bits = (r.items || []).filter((i) => i.k !== 'os'); const diff = bits.filter((i) => i.res === 'newer' || i.res === 'older').length;
+      return `<tr class="live-row" data-live="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b>${r.srv ? ' <span class="chip">Server</span>' : ''}</td><td>${esc(LIVE_STATUS[r.status] || r.status)}</td><td><b class="${c}">${l}</b></td>
+        <td class="mono">${o ? `${esc(o.inv)}${o.live && o.live !== o.inv ? ` &rarr; <b>${esc(o.live)}</b>` : ''}` : ''}</td><td>${bits.length ? `${fmt(bits.length)} checked${diff ? `, <b>${fmt(diff)} differ</b>` : ''}` : ''}</td><td>${esc((r.src || []).map(srcName).join(', '))}</td></tr>${st.open[r.n] ? detail(r) : ''}`;
+    }).join('');
+    const pct = L.total ? Math.round((100 * (L.done || 0)) / L.total) : 0;
+    const stateLine = running ? `Checking: ${fmt(L.done || 0)} of ${fmt(L.total || 0)} devices` : L.state === 'done' ? `Finished ${esc(new Date(L.finished).toLocaleString())}` : L.state === 'stopped' ? `Stopped at ${fmt(L.done || 0)} of ${fmt(L.total || 0)} devices` : L.state === 'failed' ? 'The check failed' : 'No check yet';
+    const opt = (v, l) => `<option value="${v}" ${st.filter === v ? 'selected' : ''}>${l}</option>`;
+    view.innerHTML = `
+      ${L.demo && L.state !== 'none' ? '<div class="card warn-card"><b>Demo data.</b> These devices do not exist, so these answers are made up. With real sources, the answers come from the devices.</div>' : ''}
+      ${st.err ? `<div class="card warn-card" id="liveErr"><b>The live check did not start.</b> ${esc(st.err)}</div>` : ''}
+      ${L.state === 'failed' ? `<div class="card warn-card"><b>The live check failed.</b> ${esc(L.error || '')}</div>` : ''}
+      <div class="card">
+        <div class="card-head"><h1 style="margin:0">Live check</h1><span class="sub" id="liveState">${stateLine}${L.title ? `: ${esc(L.title)}` : ''}</span><span class="spacer"></span>${running ? '<button class="ghost" id="liveStop" type="button">Stop</button>' : ''}</div>
+        ${running ? `<div class="live-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div style="width:${pct}%"></div></div>` : ''}
+        ${L.state === 'none' ? `${intro}${how}` : `<p class="muted">To check another list: open <b>Devices</b>, a vulnerability, or <b>Fix first</b>, filter it, and select <b>Check live</b>. One check takes ${fmt(L.max || 0)} devices at most.</p>`}
+      </div>
+      ${L.state === 'none' ? '' : `
+      <div class="tiles" style="margin-top:16px">
+        <div class="tile"><div class="label">Devices that answered</div><div class="value">${fmt(answered)}</div><div class="delta">of ${fmt(R.length)} checked</div></div>
+        <div class="tile"><div class="label">Same as the inventory</div><div class="value">${fmt(n('same'))}</div><div class="delta">The inventory is right</div></div>
+        <div class="tile"><div class="label">Inventory is old</div><div class="value">${fmt(n('old'))}</div><div class="delta">${fmt(fixedDev)} with a fix that the inventory does not show</div></div>
+        <div class="tile"><div class="label">Missed</div><div class="value">${fmt(n('missed'))}</div><div class="delta">Older than the inventory says</div></div>
+        <div class="tile"><div class="label">No answer</div><div class="value">${fmt(n('noanswer'))}</div><div class="delta">Off, not found, or no access</div></div>
+      </div>
+      ${srcRows ? `<div class="card" style="margin-top:16px"><div class="card-head"><h2>How right was each source</h2><span class="sub">Of the devices that answered and could be compared.</span></div>
+        <table class="data" id="liveSrc"><thead><tr><th>Source</th><th class="num">Devices compared</th><th class="num">Same</th><th class="num">Inventory is old</th><th class="num">Missed</th><th class="num">Right</th></tr></thead><tbody>${srcRows}</tbody></table></div>` : ''}
+      <div class="card" style="margin-top:16px">
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} of ${fmt(R.length)}. Select a row for the details.</span><span class="spacer"></span>
+          <label class="muted">Show <select id="liveFilter">${opt('all', 'All')}${opt('missed', 'Missed')}${opt('old', 'Inventory is old')}${opt('fixed', 'Fixed, inventory is old')}${opt('same', 'Same as the inventory')}${opt('noanswer', 'No answer')}${opt('na', 'Could not compare')}</select></label>
+          <label class="muted">Search <input type="search" id="liveQ" value="${esc(st.q)}" placeholder="Name, Windows, product"></label>
+          <button class="ghost" id="liveCopy" type="button">Copy computer names</button><span class="muted copymsg" id="liveCopyMsg" aria-live="polite"></span>
+          <button class="ghost" id="liveCsv" type="button">Export CSV</button></div>
+        ${body ? `<table class="data" id="liveTable"><thead><tr><th>Device</th><th>Answer</th><th>Result</th><th>Windows build: inventory &rarr; device</th><th>Programs and updates</th><th>Source</th></tr></thead><tbody>${body}</tbody></table>` : `<div class="muted">${running ? 'Waiting for the first answers...' : 'No devices to show.'}</div>`}
+        ${rows.length > st.limit ? `<div class="actions"><button class="ghost" id="liveMore" type="button">Show more</button></div>` : ''}
+      </div>`}`;
+    const on = (sel, ev, fn) => { const el = $(sel, view); if (el) el.addEventListener(ev, fn); };
+    on('#liveStop', 'click', async () => { await api('api/livescan', { action: 'stop' }); });
+    on('#liveFilter', 'change', (e) => { st.filter = e.target.value; renderLive(view); });
+    on('#liveQ', 'change', (e) => { st.q = e.target.value; renderLive(view); });
+    on('#liveMore', 'click', () => { st.limit += 300; renderLive(view); });
+    on('#liveCopy', 'click', () => copyNames(rows.map((r) => r.n), $('#liveCopyMsg', view)));
+    on('#liveCsv', 'click', () => {
+      const out = [];
+      for (const r of rows) {
+        const base = [r.n, LIVE_STATUS[r.status] || r.status, (LIVE_RES[r.res] || LIVE_RES.na)[0], (r.src || []).map(srcName).join(' ')];
+        if (!(r.items || []).length) out.push([...base, '', '', '', '', '', r.why || '']);
+        for (const i of r.items || []) out.push([...base, i.what, i.inv, i.live, i.fix || '', liveItemRes(i)[0], i.note || '']);
+      }
+      csvDownload(`live-check-${today}.csv`, ['Device', 'Answer', 'Result', 'Source', 'What', 'Inventory says', 'Device says', 'Fixed in', 'Line result', 'Note'], out);
+    });
+    $$('.live-row', view).forEach((tr) => { const t = () => { st.open[tr.dataset.live] = !st.open[tr.dataset.live]; renderLive(view); }; tr.addEventListener('click', t); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); }); });
+    $$('[data-livedev]', view).forEach((a) => a.addEventListener('click', () => { state.dq = a.dataset.livedev; }));
+    if (running) liveTimer = setTimeout(() => { if (route().tab === 'live') renderLive(view); }, 1500);
+  }
   async function renderApi(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The API needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
     view.innerHTML = '<div class="card empty">Loading...</div>';
@@ -2774,6 +2891,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (r.tab === 'settings') { renderSettings(view); return; }
     if (r.tab === 'code') { renderCode(view); return; }
     if (r.tab === 'api') { renderApi(view); return; }
+    if (r.tab === 'live') { renderLive(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);

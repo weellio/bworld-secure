@@ -490,7 +490,7 @@ try {
             @{ n = 'WS-OLD'; g = @(0, 1); ls = $now.AddDays(-90).ToString('o'); srv = $false; os = 'Windows 10'; u = ''; own = ''; src = @('sccm') }
         )
         groups = @(
-            @{ k = 'app'; l = '7-Zip 23.01'; prod = '7-Zip'; v = '23.01'; fix = '24.09'; c = @('CVE-2099-1000'); p = @() }
+            @{ k = 'app'; l = '7-Zip 23.01'; prod = '7-Zip'; v = '23.01'; fix = 'Update to 24.09 or later'; c = @('CVE-2099-1000'); p = @() }
             @{ k = 'os'; l = 'Windows Server 2022'; prod = 'Windows Server 2022'; v = '10.0.20348.1'; fix = ''; kb = '5009999'; st = 'behind'; c = @('CVE-2099-2000'); p = @() }
         )
         vulns = @{
@@ -611,6 +611,53 @@ try {
     Assert-True  'bridge: refuses to send a key over plain HTTP to another computer' ($br.Contains("use an https:// address"))
     $bp = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $root 'web\mcp-bridge.ps1') + '"'), '-Url', 'http://server.example:5529/mcp', '-Key', 'bws_x') -WindowStyle Hidden -Wait -PassThru
     Assert-Equal 'bridge: ends with code 2 for such an address' 2 $bp.ExitCode
+
+    # ---- Live check: the comparison of a device answer with the inventory.
+    . (Join-Path $PSScriptRoot '..\lib\LiveScan.ps1')
+    $lm = Get-VdQueryModel
+    $li = [int]$lm.nameIdx['SRV-APP-01']
+    $ok = @{ n = 'SRV-APP-01'; status = 'ok'; why = ''; ip = '10.0.0.1'; ms = 100; os = 'Windows Server 2022'; boot = ''; kbs = @(); apps = @(@{ name = '7-Zip 23.01 (x64)'; ver = '23.01' }); build = '10.0.20348.1' }
+    $c1 = Compare-VdLiveDevice $lm $li $ok
+    Assert-Equal 'live: the same build and version agree with the inventory' 'same' $c1.res
+    Assert-Equal 'live: the Windows build and the program are both compared' 2 @($c1.items).Count
+    $f2 = $ok.Clone(); $f2.build = '10.0.20348.9'
+    $c2 = Compare-VdLiveDevice $lm $li $f2
+    Assert-True  'live: a newer build than the inventory means the inventory is old' ($c2.res -eq 'old' -and @($c2.items | Where-Object { $_.k -eq 'os' })[0].res -eq 'newer')
+    $f3 = $ok.Clone(); $f3.build = '10.0.20348.0'
+    Assert-Equal 'live: an older build than the inventory is a miss' 'missed' (Compare-VdLiveDevice $lm $li $f3).res
+    $f4 = $ok.Clone(); $f4.apps = @(@{ name = '7-Zip 24.09 (x64)'; ver = '24.09' })
+    $i4 = @((Compare-VdLiveDevice $lm $li $f4).items | Where-Object { $_.k -eq 'app' })[0]
+    Assert-True  'live: the fixed version on the device counts as fixed' ($i4.res -eq 'newer' -and $i4.done -eq $true -and $i4.fix -eq '24.09')
+    $f5 = $ok.Clone(); $f5.apps = @(@{ name = '7-Zip 23.50'; ver = '23.50' })
+    $i5 = @((Compare-VdLiveDevice $lm $li $f5).items | Where-Object { $_.k -eq 'app' })[0]
+    Assert-True  'live: newer but below the fix is not fixed' ($i5.res -eq 'newer' -and $i5.done -eq $false)
+    $f6 = $ok.Clone(); $f6.apps = @()
+    Assert-Equal 'live: a program that is not found cannot be compared' 'na' @((Compare-VdLiveDevice $lm $li $f6).items | Where-Object { $_.k -eq 'app' })[0].res
+    $f7 = $ok.Clone(); $f7.apps = @(@{ name = '7-Zip Extra Tools'; ver = '99.0' }, @{ name = '7-Zip'; ver = '23.01' })
+    Assert-Equal 'live: the exact program name wins over a longer one' 'same' @((Compare-VdLiveDevice $lm $li $f7).items | Where-Object { $_.k -eq 'app' })[0].res
+    $f8 = $ok.Clone(); $f8.build = '10.0.20348'
+    Assert-Equal 'live: a build without its last part cannot be compared' 'na' @((Compare-VdLiveDevice $lm $li $f8).items | Where-Object { $_.k -eq 'os' })[0].res
+    $c9 = Compare-VdLiveDevice $lm $li @{ n = 'SRV-APP-01'; status = 'offline'; why = 'No answer.'; ip = ''; ms = 2000; os = ''; boot = ''; kbs = @(); apps = @(); build = '' }
+    Assert-True  'live: a device that is off gives no answer and no lines' ($c9.res -eq 'noanswer' -and @($c9.items).Count -eq 0)
+    Assert-True  'live: the products to look for come from the device' (@(Get-VdLiveWanted $lm $li) -contains '7-Zip')
+    Assert-True  'live: plain computer names pass' ((Test-VdLiveName 'SRV-APP-01') -and (Test-VdLiveName 'pc1.corp.example'))
+    Assert-True  'live: names with spaces, paths or commands are refused' (-not ((Test-VdLiveName 'a b') -or (Test-VdLiveName '..\share') -or (Test-VdLiveName 'pc;calc') -or (Test-VdLiveName '-pc') -or (Test-VdLiveName '') -or (Test-VdLiveName 'pc/x')))
+    $dc2 = Get-VdDefaultConfig
+    Assert-True  'live: off in a new install' ($dc2.Live.Enabled -eq $false -and $dc2.Live.MaxDevices -eq 500 -and $dc2.Live.Threads -eq 30)
+    Assert-True  'live: a check does not start while it is switched off' ((Start-VdLiveScan $dc2 @('SRV-APP-01') 't').error -like '*switched off*')
+    $on = Get-VdDefaultConfig; $on.Live.Enabled = $true; $on.Live.MaxDevices = 1
+    Assert-True  'live: a list above the limit is refused' ((Start-VdLiveScan $on @('SRV-APP-01', 'WS-0002') 't').error -like '*at most*')
+    Assert-True  'live: names that are not in the results are refused' ((Start-VdLiveScan $on @('evil.example', 'x y') 't').error -like '*None of these*')
+    Assert-True  'live: nothing was started' (-not (Test-Path $script:VdLivePath))
+    $df = New-VdLiveDemoFacts $lm $li
+    Assert-True  'live: a demo answer has a status' ($df.status -in 'ok', 'offline', 'noaccess', 'notfound')
+    $src = $script:VdLiveProbe.ToString()
+    Assert-True  'live: the question to a device changes nothing' (-not ($src -match 'SetStringValue|SetDWORDValue|CreateKey|DeleteKey|DeleteValue|ChangeStartMode|StartService|Win32_Process.*Create|InvokeMethod\(''Create'))
+    # The real question, to this computer.
+    $me = & $script:VdLiveProbe $env:COMPUTERNAME @('Microsoft Edge') 30
+    Assert-True  "live: this computer answers with its Windows build ($($me.status) $($me.why))" ($me.status -eq 'ok' -and $me.build.Split('.').Count -eq 4)
+    $gone = & $script:VdLiveProbe 'no-such-host-bws-test.invalid' @() 10
+    Assert-True  'live: a name that does not exist is reported, with no long wait' ($gone.status -in 'notfound', 'offline' -and $gone.ms -lt 15000)
 
     # Removing a key.
     Remove-VdApiKey $k1.id

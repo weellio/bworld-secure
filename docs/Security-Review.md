@@ -11,6 +11,7 @@
 
 - Bworld Secure only reads data. It cannot change SCCM, Intune, Defender or any device.
 - It opens no network port by default. Its page answers only on the server itself (`localhost`).
+- An optional live check connects from the server to devices that an administrator picks, and only reads. It is off by default. See **Optional live check** below.
 - An optional read-only API can answer other tools. It is off by default, and it answers other computers only after an administrator turns that on. See **Optional API** below.
 - It installs nothing and deploys nothing. "Get the fix" shows download links and install steps; a person decides what to run.
 - It sends no data out. Outbound traffic is downloads of public vulnerability feeds and reads from our own Microsoft tenant.
@@ -39,6 +40,7 @@ Full details and the grant steps are in `Permission-Request.md`.
 | Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
 | Outbound HTTPS 443, only on request | `api.github.com` and `codeload.github.com`, when the update source is GitHub | Only when an administrator presses **Check for update** or **Update now**. Not used when updates come from a file share. |
 | Outbound SMTP, only if turned on | <SCCM server> to the mail server set in **Settings > Email summary** (usually an internal relay, port 25 or 587) | Off by default. TLS on by default. The email holds CVE IDs, titles and counts, no device or user names. |
+| Outbound to devices, only if turned on and only when an administrator starts a check | <SCCM server> to the picked devices: ICMP echo, TCP 135 and the dynamic RPC ports (WMI over DCOM) | Off by default. Windows sign-in (Kerberos or NTLM) as the run account, with packet privacy (encrypted). Read-only queries. A limit on list size and on devices asked at once. |
 | Outbound SQL | <SCCM server> to <SQL server>, TCP 1433 | Windows sign-in (Kerberos). The connection is encrypted by default, and the SQL server certificate is checked. |
 
 ## The local web page
@@ -57,6 +59,22 @@ The page is served by a small web server built into the script. It is protected 
 | Formulas hidden in names in CSV exports | Values that start with `=`, `+`, `-` or `@` are prefixed so Excel shows them as text. |
 | Bad settings | Every setting is checked for type, range or allowed values. Request bodies are limited to 1 MB. |
 | A damaged or broken update | Updates run only from the Settings button, never on a schedule. Every script in the update is parsed first; one error stops the update with no change. The old files are copied to `data\update\` first, and **Go back** restores them. A run in progress blocks the update. `config.json` and `data\` are never touched. |
+
+## Optional live check
+
+The live check asks devices directly, to verify the inventory. It is off by default and runs only when an administrator selects **Check live** on a list.
+
+| Control | Detail |
+|---|---|
+| What it reads | `Win32_OperatingSystem` (name, version, last restart), `Win32_QuickFixEngineering` (installed updates), and through `StdRegProv` the Windows build revision and the names and versions under the two `Uninstall` registry keys. |
+| What it changes | Nothing. The code calls only read methods (`GetDWORDValue`, `GetStringValue`, `EnumKey`). It starts no process and no service on a device, and it copies no file to a device. A unit check guards this. |
+| Which devices | Only devices that are in the results, and only names that are valid computer names. A name from the page is checked against the results on the server before anything is contacted. |
+| Identity | The account that runs Bworld Secure. No password is entered or stored for it. That account needs administrator rights on the devices. |
+| Limits | 500 devices in one check and 30 at once by default. One check at a time. A device that does not finish within 4 minutes is dropped. |
+| Who can start it | Only the page on the server itself. The API and MCP address cannot start it. |
+| Result | `data\livescan.json` holds the last result: device names, builds and program versions. It is covered by the folder lock. |
+
+**Detection tools.** One server that queries many devices over WMI in a short time matches the pattern of lateral movement. Tell the security operations team the server name and when checks will run, or ask for an exclusion for this server.
 
 ## Optional API
 
@@ -136,6 +154,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
 | Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. From GitHub, updates install published releases by default. The log records the commit and the SHA-256 of the zip file. This record shows which code was installed. It does not protect against a taken-over GitHub account. For that, review the release and sign the scripts with your own certificate. |
 | The read-only copy puts the results on a file share. | Medium, when turned on | Leave it off, or limit read access on the share to the people who may see device and user names. Review that access like any other internal report share. |
+| The run account needs administrator rights on the devices that the live check asks. | Medium, when used | Use a dedicated account for Bworld Secure. Limit its rights to the device groups you check. The same rights are needed by any remote inventory tool. |
 | The API, when it answers on the network, lets every holder of a key read results from another computer. | Medium, when turned on | Leave it off, or keep **Answer on the network** off. Otherwise: one key for each tool, masked names, an allowed address list, and a certificate from our own certificate authority. Review `data\api-requests.log`. |
 | An AI assistant sends what it reads to its provider. | Medium, when used | Use masked keys for assistants. Limit the key to the areas needed. Follow our rules for that provider. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
@@ -143,7 +162,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 
 ## Checks done
 
-- 267 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, API keys, masked names and MCP messages).
+- 289 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, API keys, masked names and MCP messages).
 - Web server checks:
   - Requests marked as from other sites are refused with 403.
   - A foreign host name (DNS rebinding) is refused with 403.
