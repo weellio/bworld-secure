@@ -43,6 +43,7 @@ The full first-run steps are in [docs/First-Run-Checklist.md](docs/First-Run-Che
 | [First-run checklist](docs/First-Run-Checklist.md) | The admin who installs it | Every step of the first run, with what a pass looks like |
 | [How it works](docs/How-It-Works.md) | Admins and developers | The steps of a run, what is stored, what leaves the server, the code layout |
 | [Troubleshooting](docs/Troubleshooting.md) | Anyone with a problem | What you see and what to do |
+| [API and MCP](docs/API.md) | Admins, and anyone who connects a tool or an AI assistant | Setup, keys, every question you can ask, and how it is kept safe |
 | [Permission request](docs/Permission-Request.md) | DBA, Entra admin, firewall team | The exact read-only access to grant, with rollback |
 | [Security review](docs/Security-Review.md) | Security team | Access, network, secrets, data at rest and remaining risks |
 | [Change request](docs/Change-Request.md) | Change board | A change request you can fill in |
@@ -87,6 +88,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Fix first | The work list: actions ranked by the devices with a known exploited CVE they fix, with fix steps and device lists. Below it, the devices that cannot get a fix now. |
 | Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
+| API | Lets your other tools and your AI assistant read the data: status, keys, examples to copy, and recent requests. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
@@ -322,6 +324,31 @@ Each scan saves the full list of libraries of each project, with versions. When 
 - The scanner can save the same file: `Scan-Code.ps1 C:\Projects\my-app -Sbom C:\Temp\sbom`.
 - A result from a kit older than 1.15.0 has no library list. The project gets one at its next scan.
 
+## API and MCP
+
+Your other tools and your AI assistant can read Bworld Secure data. It is off until you switch it on, and it is read-only.
+
+| Door | For | You get |
+|---|---|---|
+| API | Power BI, Excel, a SIEM, a ticket tool, your own scripts | A list, as JSON or CSV |
+| MCP | AI assistants, such as Claude or GitHub Copilot | An answer to a question in plain words |
+
+1. Open **Settings > API and MCP**, tick **Switch on the API and MCP address** and select **Save**.
+2. Open the **API** tab and select **Make a key**. Copy the key. It is shown once.
+3. Copy an example from the tab into your tool. The examples hold your address and your new key.
+
+Then ask your assistant, for example, *"What should we patch first this week?"* or *"Which servers still have a known exploited vulnerability?"*
+
+| Question | Answer |
+|---|---|
+| Who can connect? | Only programs on the Bworld Secure computer, until you tick **Answer on the network**. Then other computers connect over HTTPS. |
+| What can a key read? | Only what you tick: vulnerabilities and devices, alerts, code scan. |
+| Do names go to the AI? | Not by default. A key masks device names as `device-1a2b3c4d5e` and leaves out user names. You look up the real name on the **API** tab. |
+| Can it change anything? | No. There is no path that changes a setting, a device or a deployment. |
+| Where is the help for people who connect? | Open the API address in a browser. That page has the steps and examples, and holds no data. |
+
+The full guide is in [docs/API.md](docs/API.md).
+
 ## Data checks
 
 After each run, Bworld Secure checks its own data. A yellow box at the top of the page warns when:
@@ -423,7 +450,8 @@ Set the organization name, your name, the targets and the fix-time targets in **
 
 ## Security
 
-- **Network:** nothing listens on the network. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
+- **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
+- **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
 - **Secrets:** encrypted for the Windows account that saved them. Sign in as the run account to enter them. Another account must enter them again.
@@ -519,6 +547,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `Start Bworld Secure.cmd` | Starts the page and opens your browser |
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
+| `Api.ps1` | The API and MCP address, when you switch it on. Read-only, on its own port. |
 | `lib\` | Feeds, SCCM, Intune, Defender, matching, alerts, support, read-only copy and demo code |
 | `web\` | The page |
 | `config.json` | Settings, created on first save. Secrets are encrypted with Windows DPAPI for your account only. Only Administrators, SYSTEM and your account can open the file. |
@@ -532,6 +561,8 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\code-libs.tsv` | Every library and version, with the projects that use it |
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
+| `data\api-keys.json` | The hashes of the API keys, and the secret for masked names. No key is stored. |
+| `data\api-requests.log` | Every API and MCP request: when, which key, from which address, and what was asked |
 | `data\digest.json` | Totals from the last email summary, to show what changed |
 | `data\cache\` | Last good copy of each feed |
 | `data\logs\` | Run logs, last 30 kept |
@@ -544,12 +575,12 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 
 | Test | Command | What it checks | Needs |
 |---|---|---|---|
-| Unit checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1` | Version compare, app name matching, version ranges, product names, device joining, JSON, secret encryption, the cleaned run log, the read-only copy and update settings | Nothing |
+| Unit checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1` | Version compare, app name matching, version ranges, product names, device joining, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, and the API keys, masked names and MCP messages | Nothing |
 | Repository checks | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Check-Repo.ps1` | Script syntax, plain ASCII, needed files, the version number, and that the page loads no file from another site | Nothing. Node.js adds a syntax check of the page scripts. |
 | Script analyzer | `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-Lint.ps1` | PSScriptAnalyzer errors | Installs PSScriptAnalyzer for your user |
-| Browser tests | `python tests\Browser-Tests.py` | Every tab, the Settings checks, the requests the page must refuse, and the read-only copy | Python, Playwright, and results in `data\` (it makes demo results when there are none) |
+| Browser tests | `python tests\Browser-Tests.py` | Every tab, the Settings checks, the requests the page must refuse, the API and MCP address, and the read-only copy | Python, Playwright, and results in `data\` (it makes demo results when there are none) |
 
-GitHub runs all four on every change. The browser tests never save settings and never make a scheduled task.
+GitHub runs all four on every change. The browser tests never save settings and never make a scheduled task. They make one API key, use it on this computer only, and remove it.
 
 ## Limits
 
@@ -557,7 +588,9 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
-- The read-only copy has no Alerts tab and no Code tab.
+- The read-only copy has no Alerts tab, no Code tab and no API tab.
+- The API answers from the last run. It does not start a run, and it has no live view of SCCM, Intune or Defender.
+- MCP works with AI tools that can reach the address. A chat website in the cloud cannot reach a server inside your network.
 - Code scan reads the list of libraries in a project. It does not read your own code for mistakes, and it cannot tell whether the code uses the weak part of a library.
 - A project with no lock file is checked from the versions written in its project file. The installed versions can differ.
 - The search for passwords and keys knows the common kinds. It does not find every secret.

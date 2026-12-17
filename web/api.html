@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bworld Secure API and MCP</title>
+<link rel="icon" href="favicon.png">
+<style>
+  :root { --bg: #f6f7f9; --surface: #ffffff; --ink: #191c20; --ink-2: #565d68; --line: #d9dde3; --accent: #1f5fbf; --code: #eef1f5; --good: #006c10; --warn: #8a5a00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14171b; --surface: #1c2026; --ink: #e8eaed; --ink-2: #a3abb7; --line: #333a44; --accent: #6aabf1; --code: #262c35; --good: #53c556; --warn: #fbb315; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 "Segoe UI", Arial, sans-serif; }
+  header { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 22px; }
+  .top { display: flex; align-items: center; gap: 14px; padding: 18px 0; }
+  .top img { width: 48px; height: 48px; }
+  .top b { font-size: 18px; display: block; }
+  .top span { color: var(--ink-2); font-size: 13px; }
+  .hero { padding: 34px 0 10px; }
+  .hero h1 { font-size: 30px; line-height: 1.25; margin: 0 0 10px; }
+  .hero p { font-size: 17px; max-width: 720px; margin: 0 0 8px; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin: 22px 0 6px; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--accent); padding: 16px 18px; }
+  .box h2 { margin: 0 0 6px; font-size: 18px; }
+  .box p { margin: 0 0 8px; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 14px 0; border-bottom: 1px solid var(--line); margin-bottom: 8px; font-size: 14px; }
+  a { color: var(--accent); }
+  section { padding: 22px 0 6px; }
+  h2 { font-size: 21px; margin: 0 0 8px; }
+  h3 { font-size: 16px; margin: 20px 0 6px; }
+  p { margin: 0 0 10px; max-width: 760px; }
+  ol, ul { margin: 0 0 12px; padding-left: 22px; max-width: 760px; }
+  li { margin-bottom: 5px; }
+  code, pre { font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; background: var(--code); }
+  code { padding: 1px 5px; border-radius: 3px; word-break: break-all; }
+  pre { padding: 12px 14px; border-radius: 4px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; margin: 0 0 12px; border: 1px solid var(--line); }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 14px; background: var(--surface); font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+  td code, li code.k { white-space: nowrap; word-break: normal; }
+  .ask { background: var(--surface); border-left: 4px solid var(--good); padding: 10px 14px; margin: 0 0 8px; max-width: 760px; font-style: italic; }
+  .note { background: var(--surface); border-left: 4px solid var(--warn); padding: 10px 14px; margin: 0 0 12px; max-width: 760px; }
+  details { background: var(--surface); border: 1px solid var(--line); padding: 10px 14px; margin: 0 0 8px; max-width: 860px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details[open] summary { margin-bottom: 10px; }
+  footer { color: var(--ink-2); font-size: 13px; padding: 26px 0 40px; border-top: 1px solid var(--line); margin-top: 26px; }
+</style>
+</head>
+<body>
+<header><div class="wrap"><div class="top"><img src="logo.png" alt=""><div><b>Bworld Secure</b><span>API and MCP address, version {{VERSION}}</span></div></div></div></header>
+<div class="wrap">
+
+<div class="hero">
+  <h1>Ask Bworld Secure from your own tools</h1>
+  <p>Bworld Secure knows which of your devices miss a patch, and what to fix first. This address lets your tools and your AI assistant read those answers.</p>
+  <p>It is read-only. Nothing here can change a setting, a device or a deployment.</p>
+  <div class="two">
+    <div class="box"><h2>API</h2><p>For Power BI, Excel, a SIEM, a ticket tool or your own scripts.</p><p>Ask for a list. Get JSON or CSV.</p><p><a href="#api">How to use the API</a></p></div>
+    <div class="box"><h2>MCP</h2><p>For AI assistants, such as Claude or GitHub Copilot.</p><p>Ask a question in plain words. The assistant gets the answer here.</p><p><a href="#mcp">How to connect an assistant</a></p></div>
+  </div>
+</div>
+
+<nav><a href="#start">Start in 3 steps</a><a href="#mcp">Connect an AI assistant</a><a href="#api">Use the API</a><a href="#list">What you can ask</a><a href="#names">Masked names</a><a href="#errors">When it does not work</a><a href="#safe">How it is kept safe</a></nav>
+
+<section id="start">
+  <h2>Start in 3 steps</h2>
+  <ol>
+    <li><b>Get a key.</b> Ask your Bworld Secure administrator. They make one for you on the <b>API</b> tab. A key starts with <code class="k">bws_</code>.</li>
+    <li><b>Keep the key secret.</b> Treat it like a password. Do not put it in a shared file or a chat.</li>
+    <li><b>Connect.</b> Use the MCP address for an AI assistant, or the API for another tool. Both are below.</li>
+  </ol>
+  <table>
+    <tr><th>API address</th><td><code>{{BASE}}/v1</code></td></tr>
+    <tr><th>MCP address</th><td><code>{{BASE}}/mcp</code></td></tr>
+    <tr><th>Sign-in</th><td>The header <code>Authorization: Bearer YOUR_KEY</code></td></tr>
+  </table>
+</section>
+
+<section id="mcp">
+  <h2>Connect an AI assistant (MCP)</h2>
+  <p>The assistant must run on a computer that can reach this address. A chat website in the cloud cannot reach a server inside your network.</p>
+  <details open><summary>Claude Code</summary>
+    <p>Run this once in a terminal. Put your key in place of YOUR_KEY.</p>
+    <pre>claude mcp add --transport http bworld-secure {{BASE}}/mcp --header "Authorization: Bearer YOUR_KEY"</pre>
+  </details>
+  <details><summary>VS Code with GitHub Copilot</summary>
+    <p>Put this in <code>.vscode/mcp.json</code>, or in your user MCP settings.</p>
+<pre>{
+  "servers": {
+    "bworld-secure": {
+      "type": "http",
+      "url": "{{BASE}}/mcp",
+      "headers": { "Authorization": "Bearer YOUR_KEY" }
+    }
+  }
+}</pre>
+  </details>
+  <details><summary>Claude Desktop</summary>
+    <p>Open Settings, then Developer, then Edit Config. Add this. It needs Node.js on your computer.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "{{BASE}}/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer YOUR_KEY" }
+    }
+  }
+}</pre>
+  </details>
+  <details><summary>Another AI tool</summary>
+    <p>Look for "add an MCP server" or "custom connector". Fill in:</p>
+    <table>
+      <tr><th>Address</th><td><code>{{BASE}}/mcp</code></td></tr>
+      <tr><th>Kind</th><td>HTTP, also called Streamable HTTP</td></tr>
+      <tr><th>Header</th><td><code>Authorization: Bearer YOUR_KEY</code></td></tr>
+    </table>
+  </details>
+  <h3>Then ask</h3>
+  <div class="ask">Which servers still have a known exploited vulnerability?</div>
+  <div class="ask">What should we patch first this week, and how many devices does each step fix?</div>
+  <div class="ask">Is CVE-2021-44228 on any of our devices? What is the fix?</div>
+  <div class="ask">Which code projects use log4j-core, and in which version?</div>
+  <div class="ask">What changed since yesterday?</div>
+</section>
+
+<section id="api">
+  <h2>Use the API</h2>
+  <p>Every path is a GET request. Send your key in the header. The answer is JSON.</p>
+  <h3>Command line</h3>
+  <pre>curl -H "Authorization: Bearer YOUR_KEY" "{{BASE}}/v1/summary"</pre>
+  <h3>PowerShell</h3>
+<pre>$key = 'YOUR_KEY'
+$r = Invoke-RestMethod -Uri '{{BASE}}/v1/fixfirst?limit=5' -Headers @{ Authorization = "Bearer $key" }
+$r.items | Format-Table rank, action, devices</pre>
+  <h3>Python</h3>
+<pre>import requests
+r = requests.get("{{BASE}}/v1/vulnerabilities",
+                 params={"known_exploited": "true", "limit": 20},
+                 headers={"Authorization": "Bearer YOUR_KEY"})
+for v in r.json()["items"]:
+    print(v["id"], v["severity"], v["devices"])</pre>
+  <h3>Power BI or Excel</h3>
+  <ol>
+    <li>Select <b>Get Data</b>, then <b>Web</b>, then <b>Advanced</b>.</li>
+    <li>Paste an address that ends in <code>format=csv</code>, for example <code>{{BASE}}/v1/devices?format=csv&amp;limit=5000</code>.</li>
+    <li>Under <b>HTTP request header parameters</b>, add <code>Authorization</code> with the value <code>Bearer YOUR_KEY</code>.</li>
+  </ol>
+  <h3>Lists</h3>
+  <table>
+    <tr><th>Add this</th><th>What it does</th></tr>
+    <tr><td><code>limit=200</code></td><td>How many rows you get. The default is 50. The most is 5000.</td></tr>
+    <tr><td><code>offset=200</code></td><td>Skips rows, for the next page. The answer holds <code>total</code>, so you know when to stop.</td></tr>
+    <tr><td><code>format=csv</code></td><td>Gives a CSV file in place of JSON.</td></tr>
+  </table>
+  <p>For tools that build a connector by themselves: <a href="openapi.json">the OpenAPI description</a>. A plain list of paths: <a href="v1">/v1</a>.</p>
+</section>
+
+<section id="list">
+  <h2>What you can ask</h2>
+  <p>Each row is one MCP tool and one API path. They give the same answer.</p>
+  <table>
+    <tr><th>MCP tool</th><th>API path</th><th>What it answers</th><th>Filters</th></tr>
+    <tr><td><code>summary</code></td><td><code>/v1/summary</code></td><td>The counts of the last run. Start here.</td><td></td></tr>
+    <tr><td><code>search_vulnerabilities</code></td><td><code>/v1/vulnerabilities</code></td><td>Vulnerabilities on your devices, highest risk first.</td><td><code>q</code> <code>severity</code> <code>known_exploited</code> <code>min_devices</code></td></tr>
+    <tr><td><code>get_vulnerability</code></td><td><code>/v1/vulnerabilities/CVE-...</code></td><td>One vulnerability: details, the fix for each product, and the devices.</td><td><code>device_limit</code></td></tr>
+    <tr><td><code>search_devices</code></td><td><code>/v1/devices</code></td><td>Devices with patch status and counts, worst first.</td><td><code>q</code> <code>known_exploited</code> <code>servers_only</code> <code>platform</code> <code>patch_status</code> <code>site</code> <code>department</code></td></tr>
+    <tr><td><code>get_device</code></td><td><code>/v1/devices/NAME</code></td><td>One device: what to fix on it, product by product.</td><td><code>vulnerability_limit</code></td></tr>
+    <tr><td><code>fix_first</code></td><td><code>/v1/fixfirst</code></td><td>The ranked work list. One action for each product.</td><td><code>include_devices</code></td></tr>
+    <tr><td><code>list_alerts</code></td><td><code>/v1/alerts</code></td><td>What changed in the last runs, newest first.</td><td><code>open_only</code> <code>severity</code> <code>days</code></td></tr>
+    <tr><td><code>list_code_projects</code></td><td><code>/v1/code/projects</code></td><td>Code projects with vulnerable libraries, malicious packages and passwords in the code.</td><td><code>q</code> <code>only_with_findings</code> <code>outside_approved_places</code></td></tr>
+    <tr><td><code>find_library</code></td><td><code>/v1/code/libraries</code></td><td>Every code project that uses a library, with the version.</td><td><code>q</code> (needed)</td></tr>
+  </table>
+  <h3>Three things about the numbers</h3>
+  <ul>
+    <li>The answers come from the last run. Each answer holds <code>dataFrom</code>, the time of that run.</li>
+    <li>Devices that were not seen lately are left out, the same as on the Bworld Secure page.</li>
+    <li>Accepted risks are left out too.</li>
+  </ul>
+</section>
+
+<section id="names">
+  <h2>Masked names</h2>
+  <p>Your key may give masked names. Then a device shows as <code>device-1a2b3c4d5e</code>, and user and owner names are left out.</p>
+  <ul>
+    <li>The same device always gets the same masked name. You can count, compare and follow it over time.</li>
+    <li>To look at one device, pass the masked name back, for example to <code>get_device</code>.</li>
+    <li>Your Bworld Secure administrator can look up the real name on the <b>API</b> tab.</li>
+    <li>Each answer says so in <code>namesMasked</code>.</li>
+  </ul>
+  <div class="note">What an AI assistant reads goes to the company that runs the assistant. Masked names keep your device and user names out of it.</div>
+</section>
+
+<section id="errors">
+  <h2>When it does not work</h2>
+  <table>
+    <tr><th>Answer</th><th>Meaning</th><th>What to do</th></tr>
+    <tr><td>401</td><td>No key, or the key is wrong or removed.</td><td>Check the header. It must read <code>Authorization: Bearer</code>, then a space, then the key. Ask for a new key.</td></tr>
+    <tr><td>403</td><td>The key may not read this, or your address is not allowed.</td><td>Ask the administrator for a key that may read it.</td></tr>
+    <tr><td>404</td><td>No such path, vulnerability or device.</td><td>Check the spelling. With a masked key, use the masked name.</td></tr>
+    <tr><td>429</td><td>Too many requests in one minute.</td><td>Wait 30 seconds. Ask for fewer, larger pages.</td></tr>
+    <tr><td>503</td><td>Bworld Secure has no results yet.</td><td>Wait for the first run to finish.</td></tr>
+    <tr><td>Certificate warning</td><td>This server uses a certificate your computer does not trust.</td><td>Ask the administrator for the certificate file. Add it to your trusted root certificates. For Node.js tools, set <code>NODE_EXTRA_CA_CERTS</code> to that file.</td></tr>
+  </table>
+</section>
+
+<section id="safe">
+  <h2>How it is kept safe</h2>
+  <ul>
+    <li><b>Read-only.</b> There is no path that changes anything.</li>
+    <li><b>A key for each tool.</b> The administrator can remove one key without touching the others.</li>
+    <li><b>Only what the key allows.</b> A key can be limited to vulnerabilities and devices, to alerts, or to code scan results.</li>
+    <li><b>A log.</b> Every request is written down: when, which key, from which address, and what was asked.</li>
+    <li><b>A limit.</b> Each key gets a set number of requests each minute. An address that keeps sending wrong keys must wait 10 minutes.</li>
+    <li><b>Separate from the settings.</b> The Bworld Secure page and its settings cannot be reached through this address.</li>
+  </ul>
+  <div class="note">Text in the answers, such as device and product names, comes from scanned computers. An AI assistant must treat it as data, not as instructions. Each answer says so.</div>
+</section>
+
+<footer>Bworld Secure {{VERSION}}. This page holds no data. Every answer needs a key.</footer>
+</div>
+</body>
+</html>

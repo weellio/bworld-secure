@@ -67,6 +67,7 @@
     coverageList: 'notDefender',
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
+    api: { newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
   };
 
   // ------------------------------------------------------------------ model
@@ -467,7 +468,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code')));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -483,7 +484,7 @@
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -1999,6 +2000,15 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'ApprovedHosts', label: 'Approved places for code', type: 'textarea', help: 'Where company code may be pushed. One per line, with your organisation, such as github.com/contoso or dev.azure.com/contoso. Use * for any text. A project that is pushed anywhere else shows as not approved and raises an alert. Leave it empty for no check.' },
       { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
     ], tests: [['codekit', 'Write the kit now']] },
+    { sec: 'Api', title: 'API and MCP', fields: [
+      { k: 'Enabled', label: 'Switch on the API and MCP address', type: 'bool', help: 'Lets other tools and AI assistants read Bworld Secure data with a key. Read-only. It runs on its own port, so this page and its Settings stay on this computer. Make the keys on the API tab.' },
+      { k: 'Port', label: 'Port', type: 'number', help: 'Default 5529. It must differ from the port of this page.' },
+      { k: 'Network', label: 'Answer on the network', type: 'bool', help: 'Off: only programs on this computer can use it, and no setup is needed. On: other computers can use it over HTTPS. Select "Set up the network address" once after you switch it on, and again after you change the port or the certificate.' },
+      { k: 'CertThumbprint', label: 'Certificate thumbprint', type: 'text', help: 'A server certificate from your own certificate authority, in the Personal store of this computer. Leave it empty and the setup makes a self-signed one, which other computers must be told to trust.' },
+      { k: 'AllowedIps', label: 'Allowed addresses', type: 'textarea', help: 'Only these IPv4 addresses or ranges may connect. One per line, such as 10.20.0.0/16. Leave it empty to allow every address that Windows Firewall lets in.' },
+      { k: 'WindowsGroup', label: 'Windows group that needs no key', type: 'text', help: 'Optional, for the API only. Members of this group, such as CONTOSO\\Security Team, can sign in with their Windows account and see real names. Leave it empty to ask everyone for a key.' },
+      { k: 'RatePerMinute', label: 'Requests each minute, for each key', type: 'number', help: 'Default 120. More than this gets the answer "too many requests".' },
+    ], tests: [['apisetup', 'Set up the network address']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
       { k: 'Enabled', label: 'Send alerts by syslog', type: 'bool', help: 'After each run, the new alerts go to your SIEM or log collector. Demo runs send nothing.' },
       { k: 'Server', label: 'SIEM server', type: 'text', help: 'The computer name or IP address of the syslog collector.' },
@@ -2386,6 +2396,125 @@ body.rpt-doc{margin:28px;background:#fff}
     else if (eco === 'SwiftURL') n = n.replace(/^[a-z]+:\/\//, '').replace(/\.git$/, '');
     return `pkg:${t}/${n.split('/').map(encodeURIComponent).join('/')}@${encodeURIComponent(ver)}`;
   }
+  // ------------------------------------------------------------------ api
+  // The read-only API and MCP address: is it on, its address, the keys, and how to connect a tool. The keys are made and removed here.
+  let APIS = null;
+  const API_AREAS = [['vuln', 'Vulnerabilities and devices'], ['alerts', 'Alerts'], ['code', 'Code scan']];
+  async function copyText(text, btn) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e2) { ok = false; } ta.remove();
+    }
+    if (btn) { const old = btn.dataset.label || btn.textContent; btn.dataset.label = old; btn.textContent = ok ? 'Copied' : 'Could not copy'; setTimeout(() => { btn.textContent = old; }, 1500); }
+  }
+  async function renderApi(view) {
+    if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The API needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
+    view.innerHTML = '<div class="card empty">Loading...</div>';
+    const load = async () => { try { APIS = await fetch('api/apistatus', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { APIS = null; } };
+    await load();
+    if (!APIS || !APIS.ok) { view.innerHTML = '<div class="card empty">Could not load the API status. Reload the page.</div>'; return; }
+    const st = state.api;
+    const draw = () => {
+      const A = APIS;
+      const base = A.address, mcp = base + '/mcp', key = st.newKey || 'YOUR_KEY';
+      const snips = {
+        claude: `claude mcp add --transport http bworld-secure ${mcp} --header "Authorization: Bearer ${key}"`,
+        vscode: JSON.stringify({ servers: { 'bworld-secure': { type: 'http', url: mcp, headers: { Authorization: `Bearer ${key}` } } } }, null, 2),
+        desktop: JSON.stringify({ mcpServers: { 'bworld-secure': { command: 'npx', args: ['-y', 'mcp-remote', mcp, '--header', 'Authorization:${AUTH_HEADER}'], env: { AUTH_HEADER: `Bearer ${key}` } } } }, null, 2),
+        other: `Address:  ${mcp}\nHeader:   Authorization: Bearer ${key}\nKind:     HTTP (also called Streamable HTTP)`,
+        curl: `curl -H "Authorization: Bearer ${key}" "${base}/v1/summary"`,
+        ps: `$key = '${key}'\nInvoke-RestMethod -Uri '${base}/v1/fixfirst?limit=5' -Headers @{ Authorization = "Bearer $key" }`,
+        csv: `${base}/v1/devices?format=csv&limit=5000`,
+      };
+      const snip = (id) => `<div class="snip"><pre class="log">${esc(snips[id])}</pre><button class="ghost small" type="button" data-copy="${id}">Copy</button></div>`;
+      const state1 = !A.enabled ? ['Off', 'muted'] : A.running ? [A.network ? 'On, answers on the network' : 'On, answers on this computer only', 'ok-text'] : ['Switched on, but not running', 'bad-text'];
+      const keyRows = (A.apiKeys || []).map((k) => `<tr><td><b>${esc(k.name)}</b></td><td>${k.mask ? 'Masked' : 'Real names'}</td><td>${esc((k.areas || []).map((a) => (API_AREAS.find((x) => x[0] === a) || [a, a])[1]).join(', '))}</td>
+        <td class="nowrap">${esc(String(k.created || '').slice(0, 10))}</td><td class="nowrap">${k.lastUsed ? esc(new Date(k.lastUsed).toLocaleString()) : 'Never'}</td><td><button class="ghost small" type="button" data-keydel="${esc(k.id)}" data-keyname="${esc(k.name)}">Remove</button></td></tr>`).join('');
+      const tools = (A.tools || []).map((t) => `<tr><td class="mono">${esc(t.name)}</td><td class="mono">${esc(t.path)}</td><td>${esc(t.desc)}</td><td>${esc((API_AREAS.find((x) => x[0] === t.area) || [0, t.area])[1])}</td></tr>`).join('');
+      const recent = (A.recent || []).map((l) => l.split('\t')).filter((p) => p.length >= 5).map((p) => `<tr><td class="nowrap">${esc(new Date(p[0]).toLocaleString())}</td><td>${p[1] === '200' || p[1] === '202' ? 'OK' : `<b class="bad">${esc(p[1])}</b>`}</td><td>${esc(p[2])}</td><td class="mono">${esc(p[3])}</td><td>${esc(p[4])}</td></tr>`).join('');
+      view.innerHTML = `
+        <div class="card api-hero">
+          <h1>API and MCP</h1>
+          <p>Lets your other tools and your AI assistant read Bworld Secure data. It is read-only: nothing here can change a setting, a device or a deployment.</p>
+          <table class="api-two"><tbody>
+            <tr><th>API</th><td>For tools such as Power BI, Excel, a SIEM or your own scripts. They ask for a list and get JSON or CSV.</td></tr>
+            <tr><th>MCP</th><td>For AI assistants. You ask a question in plain words, and the assistant gets the answer from here.</td></tr>
+          </tbody></table>
+          <dl class="kv api-kv">
+            <dt>Status</dt><dd id="apiState" class="${state1[1]}">${state1[0]}</dd>
+            ${A.enabled ? `<dt>Address</dt><dd><code class="cmd" id="apiAddr">${esc(base)}</code> <button class="ghost small" type="button" data-copytext="${esc(base)}">Copy</button> <a href="${esc(base)}/" target="_blank" rel="noopener">Open the help page</a></dd>
+            <dt>MCP address</dt><dd><code class="cmd">${esc(mcp)}</code> <button class="ghost small" type="button" data-copytext="${esc(mcp)}">Copy</button></dd>` : ''}
+          </dl>
+          ${A.enabled && A.error ? `<div class="warn-card card"><b>The API is not running.</b> ${esc(A.error)}</div>` : ''}
+          ${!A.enabled ? `<ol class="steps"><li>Open <a href="#/settings">Settings</a> and find <b>API and MCP</b>.</li><li>Tick <b>Switch on the API and MCP address</b> and select <b>Save</b>. It starts on this computer only.</li><li>Come back here and make a key.</li><li>To let other computers use it, tick <b>Answer on the network</b> and select <b>Set up the network address</b>.</li></ol>` : ''}
+          ${A.enabled && A.network && A.hasCert ? '<p>Other computers must trust the certificate of this server. <a href="api/apicert">Download the certificate</a> and add it to their trusted root certificates. A certificate from your own certificate authority needs no such step.</p>' : ''}
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Keys</h2><span class="sub">Each tool or person gets its own key. Remove a key to cut off that tool only.</span></div>
+          ${st.newKey ? `<div class="card api-newkey"><b>Copy this key now. It is not shown again.</b><div class="snip"><pre class="log" id="apiNewKey">${esc(st.newKey)}</pre><button class="primary" type="button" data-copytext="${esc(st.newKey)}">Copy the key</button></div><div class="muted">The examples below now hold this key, ready to copy.</div></div>` : ''}
+          ${keyRows ? `<table class="data" id="apiKeys"><thead><tr><th>Name</th><th>Device and user names</th><th>May read</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>${keyRows}</tbody></table>` : '<div class="muted">No keys yet.</div>'}
+          <form class="api-form" id="apiKeyForm">
+            <label>Name of the tool or person <input id="apiKeyName" type="text" maxlength="60" placeholder="Power BI report" value="${esc(st.keyName)}"></label>
+            <label class="check"><input type="checkbox" id="apiKeyMask" ${st.keyMask ? 'checked' : ''}> Mask device and user names</label>
+            <span class="api-areas">May read: ${API_AREAS.map(([a, l]) => `<label class="check"><input type="checkbox" data-area="${a}" ${st.keyAreas.includes(a) ? 'checked' : ''}> ${l}</label>`).join(' ')}</span>
+            <button class="primary" id="apiKeyGo" type="submit">Make a key</button>
+          </form>
+          <div class="bad-text" id="apiKeyErr" aria-live="polite">${esc(st.err)}</div>
+          <p class="muted">Keep <b>Mask device and user names</b> on for an AI assistant in the cloud. What the assistant reads goes to its provider. Masked names look like device-1a2b3c4d5e, and you can look up the real name below.</p>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Connect an AI assistant (MCP)</h2><span class="sub">The assistant must run on a computer that can reach the address above.</span></div>
+          <details open><summary>Claude Code</summary><p>Run this once in a terminal:</p>${snip('claude')}</details>
+          <details><summary>VS Code with GitHub Copilot</summary><p>Put this in <span class="mono">.vscode/mcp.json</span>, or in your user MCP settings:</p>${snip('vscode')}</details>
+          <details><summary>Claude Desktop</summary><p>Open Settings, then Developer, then Edit Config. Add this. It needs Node.js on that computer:</p>${snip('desktop')}</details>
+          <details><summary>Another AI tool</summary><p>Look for "add an MCP server" or "custom connector", and fill in:</p>${snip('other')}</details>
+          <p>Then ask, for example: <i>Which servers still have a known exploited vulnerability?</i> or <i>What should we patch first this week?</i></p>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Use the API</h2><span class="sub">Send the key in the header "Authorization: Bearer". Add format=csv to a list for a CSV file.</span></div>
+          <details open><summary>Command line</summary>${snip('curl')}</details>
+          <details><summary>PowerShell</summary>${snip('ps')}</details>
+          <details><summary>Power BI or Excel</summary><ol class="steps"><li>Select <b>Get Data</b>, then <b>Web</b>, then <b>Advanced</b>.</li><li>Paste this address:${snip('csv')}</li><li>Under <b>HTTP request header parameters</b>, add <span class="mono">Authorization</span> with the value <span class="mono">Bearer ${esc(key)}</span>.</li></ol></details>
+          ${tools ? `<table class="data" id="apiTools" style="margin-top:12px"><thead><tr><th>MCP tool</th><th>API path</th><th>What it answers</th><th>The key must allow</th></tr></thead><tbody>${tools}</tbody></table>` : ''}
+          ${A.enabled ? `<p><a href="${esc(base)}/openapi.json" target="_blank" rel="noopener">OpenAPI description</a>, for tools that build a connector from it.</p>` : ''}
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Find the real name</h2><span class="sub">For a masked name from an answer.</span></div>
+          <form class="actions al-filters" id="apiMaskForm"><input id="apiMask" type="search" placeholder="device-1a2b3c4d5e" value="${esc(st.mask)}" aria-label="Masked name"><button class="ghost" type="submit">Find</button><span id="apiMaskRes" aria-live="polite">${st.maskRes}</span></form>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Recent requests</h2><span class="sub">The last 25. Every request is written to the file data\\api-requests.log.</span><span class="spacer"></span><button class="ghost small" type="button" id="apiReload">Refresh</button></div>
+          ${recent ? `<table class="data" id="apiRecent"><thead><tr><th>When</th><th>Result</th><th>Who</th><th>From</th><th>What</th></tr></thead><tbody>${recent}</tbody></table>` : '<div class="muted">No requests yet.</div>'}
+        </div>`;
+      $$('[data-copy]', view).forEach((b) => b.addEventListener('click', () => copyText(snips[b.dataset.copy], b)));
+      $$('[data-copytext]', view).forEach((b) => b.addEventListener('click', () => copyText(b.dataset.copytext, b)));
+      $('#apiReload', view).addEventListener('click', async () => { await load(); if (APIS && APIS.ok) draw(); });
+      $('#apiKeyForm', view).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        st.keyName = $('#apiKeyName', view).value.trim(); st.keyMask = $('#apiKeyMask', view).checked;
+        st.keyAreas = $$('[data-area]', view).filter((c) => c.checked).map((c) => c.dataset.area);
+        const r = await api('api/apikeys', { action: 'create', name: st.keyName, mask: st.keyMask, areas: st.keyAreas });
+        if (r && r.ok) { st.newKey = r.key; st.err = ''; st.keyName = ''; APIS.apiKeys = r.apiKeys; } else { st.err = (r && r.error) || 'The key was not made.'; }
+        draw();
+      });
+      $$('[data-keydel]', view).forEach((b) => b.addEventListener('click', async () => {
+        if (!confirm(`Remove the key "${b.dataset.keyname}"? The tool that uses it stops working.`)) return;
+        const r = await api('api/apikeys', { action: 'remove', id: b.dataset.keydel });
+        if (r && r.ok) { APIS.apiKeys = r.apiKeys; st.err = ''; } else { st.err = (r && r.error) || 'The key was not removed.'; }
+        draw();
+      }));
+      $('#apiMaskForm', view).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        st.mask = $('#apiMask', view).value.trim();
+        let r = null;
+        try { r = await fetch('api/apimask?id=' + encodeURIComponent(st.mask), { cache: 'no-store' }).then((x) => x.json()); } catch (e) { r = null; }
+        st.maskRes = r && r.ok ? `<b>${esc(r.name)}</b>` : `<span class="bad-text">${esc((r && r.error) || 'Could not look it up.')}</span>`;
+        draw();
+      });
+    };
+    draw();
+  }
   async function renderCode(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>Code scan needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
     view.innerHTML = '<div class="card empty">Loading the code scan...</div>';
@@ -2620,6 +2749,7 @@ body.rpt-doc{margin:28px;background:#fff}
     closeDrawer(); tip.hidden = true;
     if (r.tab === 'settings') { renderSettings(view); return; }
     if (r.tab === 'code') { renderCode(view); return; }
+    if (r.tab === 'api') { renderApi(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);

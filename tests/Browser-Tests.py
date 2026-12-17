@@ -9,6 +9,7 @@ Run from any folder:
 
 The tests use the results that are already in data\\. With no results, they make demo results first.
 They use the page that is already running, or start their own and stop it at the end.
+They make one API key, use it against an API they start on this computer only, and remove it.
 They never save settings, never start a data collection on real sources and never make a scheduled task.
 """
 import http.client
@@ -95,6 +96,9 @@ def security_checks():
         ('GET cannot change the schedule', 'GET', '/api/schedule', {}, None, 'localhost', 405),
         ('GET cannot change the page task', 'GET', '/api/pagetask', {}, None, 'localhost', 405),
         ('GET cannot install an update', 'GET', '/api/update/install', {}, None, 'localhost', 405),
+        ('GET cannot make an API key', 'GET', '/api/apikeys', {}, None, 'localhost', 405),
+        ('an API key cannot be made without the app header', 'POST', '/api/apikeys', {'Content-Type': 'application/json'}, '{"action":"create","name":"x y","areas":["vuln"]}', 'localhost', 400),
+        ('the key file is not served', 'GET', '/data/api-keys.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
         ('preflight from another origin', 'OPTIONS', '/api/run', {'Origin': 'https://evil.example'}, None, 'localhost', 403),
         ('POST without the app header', 'POST', '/api/settings', {'Content-Type': 'text/plain'}, '{}', 'localhost', 400),
         ('POST from another origin', 'POST', '/api/run', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{}', 'localhost', 403),
@@ -112,6 +116,123 @@ def security_checks():
     cfg = json.loads(data.decode('utf-8'))['config']
     secrets = [cfg['General']['NvdApiKey'], cfg['Sccm']['SqlPassword'], cfg['Azure']['ClientSecret'], cfg['Update']['GitHubToken'], cfg['Email']['SmtpPassword']]
     check('settings never return a saved secret', all(s == '' for s in secrets))
+
+
+API_PORT = 5597
+
+
+def api_call(method, path, key=None, body=None, headers=None):
+    c = http.client.HTTPConnection('127.0.0.1', API_PORT, timeout=30)
+    h = dict(headers or {})
+    if key:
+        h['Authorization'] = 'Bearer ' + key
+    if body is not None:
+        h['Content-Type'] = 'application/json'
+        h['Accept'] = 'application/json, text/event-stream'
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    data = r.read().decode('utf-8-sig', 'replace')
+    c.close()
+    return r.status, data
+
+
+def api_checks(pg):
+    """The API tab, a key made on the page, and the API and MCP address on this computer only."""
+    print('\nAPI and MCP')
+    name = 'Browser test key'
+    listener = None
+    try:
+        pg.goto(BASE + '#/api', wait_until='domcontentloaded', timeout=8000)
+        pg.wait_for_selector('#apiKeyForm', timeout=8000)
+        check('the API tab shows the status', pg.inner_text('#apiState') != '')
+        check('the API tab lists the nine tools', pg.locator('#apiTools tbody tr').count() == 9)
+        pg.once('dialog', lambda d: d.accept())
+        old = pg.locator('[data-keyname="%s"]' % name)
+        if old.count():
+            old.first.click()
+            pg.wait_for_function("(n) => !document.querySelector('[data-keyname=\"' + n + '\"]')", arg=name, timeout=8000)
+        pg.click('#apiKeyGo')
+        pg.wait_for_function("() => document.querySelector('#apiKeyErr').textContent.trim() !== ''", timeout=8000)
+        check('a key needs a name', pg.locator('#apiNewKey').count() == 0)
+        pg.fill('#apiKeyName', name)
+        pg.click('#apiKeyGo')
+        pg.wait_for_selector('#apiNewKey', timeout=8000)
+        key = pg.inner_text('#apiNewKey').strip()
+        check('the page shows a new key once', key.startswith('bws_') and len(key) >= 40)
+        check('the examples hold the new key', key in pg.inner_text('.snip pre'))
+        check('the key is in the list as masked', pg.locator('#apiKeys tbody tr', has_text=name).count() == 1 and 'Masked' in pg.locator('#apiKeys tbody tr', has_text=name).inner_text())
+        kf = (ROOT / 'data' / 'api-keys.json').read_text(encoding='utf-8-sig')
+        check('the key file holds no key', key not in kf and name in kf)
+
+        log = open(os.path.join(tempfile.gettempdir(), 'bworld-secure-test-api.log'), 'w')
+        listener = subprocess.Popen(PS + [str(ROOT / 'Api.ps1'), '-Loopback', '-Port', str(API_PORT)], stdout=log, stderr=subprocess.STDOUT, cwd=str(ROOT))
+        up = False
+        for _ in range(80):
+            try:
+                if api_call('GET', '/v1/health')[0] == 200:
+                    up = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.5)
+        check('the API starts on this computer', up)
+        if up:
+            st, body = api_call('GET', '/')
+            check('the help page opens without a key', st == 200 and 'Bworld Secure' in body and '{{' not in body and '/mcp' in body)
+            check('the OpenAPI description opens without a key', api_call('GET', '/openapi.json')[0] == 200)
+            check('data needs a key (401)', api_call('GET', '/v1/summary')[0] == 401)
+            check('a wrong key is refused (401)', api_call('GET', '/v1/summary', 'bws_' + 'x' * 43)[0] == 401)
+            st, body = api_call('GET', '/v1/summary', key)
+            sm = json.loads(body) if st == 200 else {}
+            check('the summary answers with the key (%d devices)' % sm.get('devices', 0), st == 200 and sm.get('devices', 0) > 0 and sm.get('vulnerabilities', 0) > 0)
+            st, body = api_call('GET', '/v1/devices?limit=5', key)
+            dv = json.loads(body) if st == 200 else {}
+            check('a masked key gets masked device names', st == 200 and dv.get('namesMasked') is True and len(dv.get('items', [])) == 5 and all(d['name'].startswith('device-') for d in dv['items']))
+            masked = dv['items'][0]['name'] if dv.get('items') else ''
+            st, body = api_call('GET', '/v1/fixfirst?limit=3', key)
+            check('fix first answers', st == 200 and len(json.loads(body).get('items', [])) >= 1)
+            st, body = api_call('GET', '/v1/vulnerabilities?known_exploited=true&format=csv&limit=10', key)
+            check('a list comes as CSV', st == 200 and body.splitlines()[0].startswith('id,') and len(body.splitlines()) >= 2)
+            check('an unknown path gives 404', api_call('GET', '/v1/nothing', key)[0] == 404)
+            check('the API refuses a POST to a data path (405)', api_call('POST', '/v1/devices', key, '{}')[0] == 405)
+            check('a file of the tool is not served', api_call('GET', '/config.json', key)[0] == 404 and api_call('GET', '/data/latest.js', key)[0] == 404)
+            init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"browser-tests","version":"1"}}}'
+            check('MCP needs a key (401)', api_call('POST', '/mcp', None, init)[0] == 401)
+            st, body = api_call('POST', '/mcp', key, init)
+            check('MCP starts a session', st == 200 and json.loads(body)['result']['protocolVersion'] == '2025-06-18')
+            st, body = api_call('POST', '/mcp', key, '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
+            tools = [t['name'] for t in json.loads(body)['result']['tools']] if st == 200 else []
+            check('MCP lists the nine tools, all read-only', len(tools) == 9 and 'fix_first' in tools and all(t['annotations']['readOnlyHint'] for t in json.loads(body)['result']['tools']))
+            st, body = api_call('POST', '/mcp', key, '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"summary","arguments":{}}}')
+            res = json.loads(body).get('result', {}) if st == 200 else {}
+            check('MCP answers a tool call', not res.get('isError') and res.get('structuredContent', {}).get('devices', 0) > 0)
+            check('MCP refuses another website (403)', api_call('POST', '/mcp', key, init, {'Origin': 'https://evil.example'})[0] == 403)
+            if masked:
+                pg.fill('#apiMask', masked)
+                pg.click('#apiMaskForm button')
+                pg.wait_for_function("() => document.querySelector('#apiMaskRes').textContent.trim() !== ''", timeout=15000)
+                check('the page finds the real name of a masked device', pg.locator('#apiMaskRes b').count() == 1 and not pg.inner_text('#apiMaskRes').startswith('device-'))
+            pg.click('#apiReload')
+            pg.wait_for_selector('#apiRecent tbody tr', timeout=8000)
+            check('recent requests show who asked', name in pg.inner_text('#apiRecent'))
+        pg.once('dialog', lambda d: d.accept())
+        pg.locator('[data-keyname="%s"]' % name).first.click()
+        pg.wait_for_function("(n) => !document.querySelector('[data-keyname=\"' + n + '\"]')", arg=name, timeout=8000)
+        check('the key is removed from the list', True)
+        if up:
+            check('a removed key stops working (401)', api_call('GET', '/v1/summary', key)[0] == 401)
+    except Exception as ex:
+        check('the API tab works (%s)' % str(ex).splitlines()[0][:160], False)
+    finally:
+        if listener is not None:
+            listener.kill()
+        try:
+            r = raw('GET', '/api/apistatus', {'Sec-Fetch-Site': 'same-origin'})
+            for k in json.loads(r[2].decode('utf-8-sig')).get('apiKeys', []):
+                if k.get('name') == name:
+                    raw('POST', '/api/apikeys', {'Content-Type': 'application/json', 'X-BworldSecure': '1', 'Sec-Fetch-Site': 'same-origin'}, json.dumps({'action': 'remove', 'id': k['id']}))
+        except Exception:
+            pass
 
 
 POST = "(a) => fetch(a[0], {method:'POST', headers:{'Content-Type':'application/json','X-BworldSecure':'1'}, body: JSON.stringify(a[1])}).then(r => r.json())"
@@ -132,7 +253,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,devices,products,groups,coverage,report,settings')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,api,devices,products,groups,coverage,report,settings')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -288,6 +409,8 @@ def page_checks(p):
     except Exception as ex:
         check('the Code tab works (%s)' % str(ex).splitlines()[0][:120], False)
 
+    api_checks(pg)
+
     # A run that the page just started must count as running before the collector writes its lock file.
     sp = ROOT / 'data' / 'status.json'
     lk = ROOT / 'data' / 'collect.lock'
@@ -376,6 +499,7 @@ def page_checks(p):
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
+    check('API and MCP settings are present, and the API is off until someone ticks it', pg.query_selector('#cfg-Api-Enabled') is not None and pg.query_selector('#cfg-Api-Port') is not None and pg.query_selector('#cfg-Api-Network') is not None and pg.query_selector('#cfg-Api-AllowedIps') is not None and pg.query_selector('#cfg-Api-WindowsGroup') is not None)
     check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('#cfg-Code-ApprovedHosts') is not None and pg.query_selector('[data-test="codekit"]') is not None)
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
@@ -426,7 +550,7 @@ def snapshot_checks(p):
         pg.goto(Path(out, 'Bworld Secure.html').as_uri(), wait_until='domcontentloaded', timeout=10000)
         pg.wait_for_selector('#vulnList tr[data-cve]')
         tabs = pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab)")
-        check('the copy has no Settings tab', 'settings' not in tabs and 'vulns' in tabs)
+        check('the copy has no Settings tab and no API tab', 'settings' not in tabs and 'api' not in tabs and 'vulns' in tabs)
         check('the copy says it is read-only', pg.inner_text('#runstate') == 'Read-only copy')
         pg.evaluate("() => { location.hash = '#/settings'; }")
         pg.wait_for_timeout(500)

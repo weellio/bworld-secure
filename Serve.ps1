@@ -20,6 +20,9 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Snapshot.ps1')
 . (Join-Path $PSScriptRoot 'lib\Events.ps1')
 . (Join-Path $PSScriptRoot 'lib\CodePack.ps1')
+. (Join-Path $PSScriptRoot 'lib\Query.ps1')
+. (Join-Path $PSScriptRoot 'lib\ApiAccess.ps1')
+. (Join-Path $PSScriptRoot 'lib\ApiTools.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -80,7 +83,7 @@ $script:Choices = @{
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535)
-    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365) }
+    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365); 'Api.Port' = @(1024, 65535); 'Api.RatePerMinute' = @(10, 6000) }
 
 function Get-VdPublicConfig($Cfg) {
     $out = @{}; $set = @{}
@@ -133,10 +136,12 @@ function Merge-VdPostedConfig($Saved, $Posted) {
             if ($name -eq 'Code.Folders') { $why = Test-VdCodeFoldersText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Code.ApprovedHosts') { $why = Test-VdCodeHostsText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Alerts.Watch') { $why = Test-VdWatchText $s; if ($why) { [void]$errors.Add($why); continue } }
+            if ($name -eq 'Api.AllowedIps') { $why = Test-VdIpRulesText $s; if ($why) { [void]$errors.Add($why); continue } }
+            if ($name -eq 'Api.WindowsGroup' -and $s -and $s -notmatch '^[^"<>|*?/\x00-\x1f]{1,256}$') { [void]$errors.Add('The Windows group must be a group name, such as CONTOSO\Security Team.'); continue }
             if ($name -eq 'Siem.Server' -and $s -and $s -notmatch '^[A-Za-z0-9._:-]{1,253}$') { [void]$errors.Add('The SIEM server must be a computer name or an IP address.'); continue }
             if ($name -eq 'Snapshot.Path' -and $s) { $why = Test-VdSnapshotPath $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
-            if ($name -eq 'Azure.CertThumbprint' -or $name -eq 'Update.SigningThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
+            if ($name -in 'Azure.CertThumbprint', 'Update.SigningThumbprint', 'Api.CertThumbprint') { $s = ($s -replace '[^0-9A-Fa-f]', '').ToUpperInvariant() }
             if ($name -eq 'General.AppMappings') {
                 $badLines = @(($s -split '\r?\n') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*(.+?)\s*=>\s*([^:\s]+:[^:\s]+)\s*$' })
                 if ($badLines.Count) { [void]$errors.Add("App name mappings: each line must look like 'Name contains => vendor:product'. Check: $($badLines[0].Trim())"); continue }
@@ -146,6 +151,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
         }
     }
     if ($cfg.Snapshot.Enabled -and -not $cfg.Snapshot.Path) { [void]$errors.Add('Fill in the folder for the read-only copy, or switch it off.') }
+    if ([int]$cfg.Api.Port -eq [int]$cfg.Web.Port) { [void]$errors.Add('The API port must differ from the port of the page.') }
     if ($cfg.Siem.Enabled -and -not $cfg.Siem.Server) { [void]$errors.Add('Fill in the SIEM server, or switch off Send alerts by syslog.') }
     return @{ cfg = $cfg; errors = $errors }
 }
@@ -269,6 +275,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'snapshot' { return Publish-VdSnapshot $Cfg }
         'siem'     { return Send-VdSiemTest $Cfg }
         'codekit'  { return Publish-VdCodeKit $Cfg }
+        'apisetup' { $msg = Invoke-VdApiSetup $Cfg; $saved = Get-VdConfig; if ($saved.Api.Enabled) { Start-VdApi $saved }; return $msg }
         'email'    { return Send-VdMail $Cfg 'Bworld Secure test email' '<p style="font-family:Segoe UI,Arial,sans-serif">This is a test from Bworld Secure. The daily summary will look like this message: same sender, same people.</p>' }
         'nvd' {
             $h = @{}; $key = Get-VdSecret $Cfg 'General' 'NvdApiKey'
@@ -325,8 +332,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -355,6 +362,11 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 catch { $notes += "The daily run time was saved, but the task was not changed: $($_.Exception.Message)" }
             }
             if ($m.cfg.Web.Port -ne $Cfg.Web.Port) { $script:Rebind = $true; $notes += "The page moves to http://localhost:$($m.cfg.Web.Port)/ ." }
+            # The API is its own process. Start it again when its settings changed, so they take effect.
+            if ((ConvertTo-VdJson $m.cfg.Api) -ne (ConvertTo-VdJson $Cfg.Api)) {
+                try { Start-VdApi $m.cfg; $notes += $(if ($m.cfg.Api.Enabled) { "The API and MCP address is $(Get-VdApiAddress $m.cfg) . See the API tab." } else { 'The API and MCP address is off.' }) }
+                catch { $notes += "The API was not started: $($_.Exception.Message)" }
+            }
             Write-VdLog 'Settings saved'
             Send-VdJson $Ctx 200 @{ ok = $true; notes = $notes; reload = $script:Rebind; port = $m.cfg.Web.Port }
             return
@@ -382,7 +394,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
         '^/api/pagetask$' {
             $b = Read-VdBody $Ctx
             try {
-                if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 @{ ok = $true; message = 'Bworld Secure is stopping. Start it again with "Start Bworld Secure.cmd".' }; Write-VdLog 'Stopped from the Settings page'; $script:Stop = $true; return }
+                if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 @{ ok = $true; message = 'Bworld Secure is stopping. Start it again with "Start Bworld Secure.cmd".' }; Write-VdLog 'Stopped from the Settings page'; $script:Stop = $true; Stop-VdApi; return }
                 Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdPageTask ([string]$b['action'] -eq 'on') ([string]$b['password'])) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
@@ -395,6 +407,36 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 else { [void](Add-VdAccepted ([string]$b['kind']) ([string]$b['key']) ([string]$b['reason']) ([string]$b['until'])) }
                 Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/apistatus$' {
+            $s = Get-VdApiStatus $Cfg
+            $s['tools'] = @(foreach ($t in $script:VdApiTools) { @{ name = $t.name; path = $t.path; area = $t.area; desc = $t.desc } })
+            Send-VdJson $Ctx 200 $s
+            return
+        }
+        '^/api/apikeys$' {
+            # Makes or removes a key for the API and the MCP address. A new key is returned once and never kept.
+            $b = Read-VdBody $Ctx
+            try {
+                if ([string]$b['action'] -eq 'remove') { Remove-VdApiKey ([string]$b['id']); Send-VdJson $Ctx 200 @{ ok = $true; apiKeys = @(Get-VdApiKeyList) } }
+                else {
+                    $k = New-VdApiKey ([string]$b['name']) ([bool]$b['mask']) @(foreach ($a in $b['areas']) { [string]$a })
+                    Send-VdJson $Ctx 200 @{ ok = $true; key = $k.key; apiKeys = @(Get-VdApiKeyList) }
+                }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/apimask$' {
+            # The real name behind a masked device name. Only on this computer, like the rest of the page.
+            try { Send-VdJson $Ctx 200 @{ ok = $true; name = (Find-VdMaskedName ([string]$req.QueryString['id'])) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/apicert$' {
+            if (-not (Test-Path $script:VdApiCertPath)) { Send-VdError $Ctx 404 'No certificate was made here.'; return }
+            $Ctx.Response.AddHeader('Content-Disposition', 'attachment; filename="bworld-secure-api.cer"')
+            Send-VdBytes $Ctx 200 'application/x-x509-ca-cert' ([IO.File]::ReadAllBytes($script:VdApiCertPath)) -NoCache
             return
         }
         '^/api/events$' {
@@ -453,6 +495,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
 # ---------------------------------------------------------------- listener loop (localhost only)
 $opened = $false
 $portWarned = $false
+$apiStarted = $false
 # Already running, for example without a window? Then only open the browser.
 if ($Open) {
     $p0 = [int](Get-VdConfig).Web.Port
@@ -478,6 +521,8 @@ while ($true) {
         continue
     }
     $portWarned = $false
+    # The read-only API and MCP address run as a second process, on their own port.
+    if (-not $apiStarted) { $apiStarted = $true; try { Start-VdApi $cfg } catch { Write-VdLog "The API was not started: $($_.Exception.Message)" 'WARN' } }
     Write-VdLog $(if ($Background) { "Bworld Secure is open at http://localhost:$port/ (no window). Stop it in Settings > This page." } else { "Bworld Secure is open at http://localhost:$port/ . Keep this window open. Close it to stop Bworld Secure." })
     if ($Open -and -not $opened) { Start-Process "http://localhost:$port/"; $opened = $true }
     $script:Rebind = $false
@@ -494,10 +539,11 @@ while ($true) {
     }
     Start-Sleep -Milliseconds 300
     $listener.Stop(); $listener.Close()
-    if ($script:Stop) { exit 0 }
+    if ($script:Stop) { Stop-VdApi; exit 0 }
     if ($script:Restart) { break }
 }
 
 # After an update, run the new Serve.ps1 in this same window. It loads the new scripts.
 Write-VdLog "Restarting Bworld Secure..."
+Stop-VdApi
 & $PSCommandPath -Background:$Background

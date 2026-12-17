@@ -109,6 +109,21 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 | The copy shows old results | Open **Settings > Read-only copy for other people**. The line under the button shows the last write and its error. |
 | A browser shows a blank page from the share | Open `Bworld Secure.html`, not a file inside `web`. Some browsers block scripts on a share that is not in the intranet zone. Ask for the share to be added to the intranet zone. |
 
+## API and MCP
+
+| What you see | What to do |
+|---|---|
+| The **API** tab says "Off" | Tick **Switch on the API and MCP address** in **Settings > API and MCP**, and save. |
+| "Switched on, but not running" | Read the message on the tab. The port is in use, or the network setup was not run. Pick another port, or select **Set up the network address**. |
+| 401 from a tool | The key is wrong or removed. The header must read `Authorization: Bearer`, a space, then the key. |
+| 403 from a tool | The key may not read that area, or the address is not in **Allowed addresses**. |
+| A certificate warning on another computer | Download the certificate on the **API** tab and add it to the trusted root certificates of that computer. Or use a certificate from your own certificate authority. |
+| Another computer gets no answer | Tick **Answer on the network**, save, and run the setup. Then check the firewalls between the two computers. |
+| The AI assistant shows names such as device-1a2b3c4d5e | The key masks names. Paste the name under **Find the real name** on the **API** tab. |
+| The numbers differ from another tool | The API answers from the last run. Look at `dataFrom` in the answer. |
+
+More in [API.md](API.md).
+
 ## Detection scripts
 
 | What you see | What to do |

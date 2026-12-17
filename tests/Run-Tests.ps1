@@ -472,6 +472,140 @@ try {
     } finally { $script:VdData = $savedData2 }
 } finally { Remove-Item $cs -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---------------------------------------------------------------- API and MCP
+Write-Host 'API and MCP'
+$as = Join-Path ([IO.Path]::GetTempPath()) ("bws-api-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $as -Force | Out-Null
+$savedData3 = $script:VdData
+try {
+    $script:VdData = $as
+    . (Join-Path $PSScriptRoot '..\lib\Query.ps1')
+    . (Join-Path $PSScriptRoot '..\lib\ApiAccess.ps1')
+    . (Join-Path $PSScriptRoot '..\lib\ApiTools.ps1')
+    $now = (Get-Date).ToUniversalTime()
+    $fx = @{
+        devices = @(
+            @{ n = 'SRV-APP-01'; g = @(0, 1); ls = $now.ToString('o'); srv = $true; os = 'Windows Server 2022'; u = 'CONTOSO\admin1'; own = 'Dana Fox'; src = @('sccm') }
+            @{ n = 'WS-0002'; g = @(0); ls = $now.ToString('o'); srv = $false; os = 'Windows 11'; u = 'CONTOSO\user2'; own = 'Sam Lee'; src = @('intune') }
+            @{ n = 'WS-OLD'; g = @(0, 1); ls = $now.AddDays(-90).ToString('o'); srv = $false; os = 'Windows 10'; u = ''; own = ''; src = @('sccm') }
+        )
+        groups = @(
+            @{ k = 'app'; l = '7-Zip 23.01'; prod = '7-Zip'; v = '23.01'; fix = '24.09'; c = @('CVE-2099-1000'); p = @() }
+            @{ k = 'os'; l = 'Windows Server 2022'; prod = 'Windows Server 2022'; v = '10.0.20348.1'; fix = ''; kb = '5009999'; st = 'behind'; c = @('CVE-2099-2000'); p = @() }
+        )
+        vulns = @{
+            'CVE-2099-1000' = @{ t = '7-Zip flaw'; sev = 'High'; cvss = 7.8; epss = 0.1; pct = 0.9; kev = $null; x = $false; kb = @(); prod = '7-Zip'; pub = '2099-01-01T00:00:00'; desc = 'A test flaw.' }
+            'CVE-2099-2000' = @{ t = 'Windows flaw'; sev = 'Critical'; cvss = 9.8; epss = 0.5; pct = 0.99; kev = @{ d = '2099-02-01'; r = 'Known'; act = 'Apply updates' }; x = $true; kb = @('5009999'); prod = 'Windows Server 2022'; pub = '2099-01-15T00:00:00'; desc = '' }
+        }
+        meta = @{ generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); demo = $true; staleDays = 30; summary = @{ devices = 2; cves = 2 } }
+    }
+    [IO.File]::WriteAllText("$as\latest.js", 'window.VULNDASH = ' + (ConvertTo-VdJson $fx) + ';')
+
+    # Keys: only a hash is saved, and a removed key stops working.
+    $k1 = New-VdApiKey 'Unit test all' $false @('vuln', 'alerts', 'code')
+    $k2 = New-VdApiKey 'Unit test masked' $true @('vuln')
+    $raw = [IO.File]::ReadAllText("$as\api-keys.json")
+    Assert-True  'keys: a key starts with bws_ and is long' ($k1.key -clike 'bws_*' -and $k1.key.Length -ge 40)
+    Assert-True  'keys: the file holds the hash, never the key' ($raw.Contains((Get-VdApiKeyHash $k1.key)) -and -not $raw.Contains($k1.key))
+    Assert-Equal 'keys: the file lists both keys' 2 @((ConvertFrom-VdJson $raw)['list']).Count
+    Assert-Equal 'keys: a valid key is known by name' 'Unit test all' (Test-VdApiKey $k1.key).name
+    Assert-True  'keys: a wrong key is refused' ($null -eq (Test-VdApiKey ($k1.key + 'x')))
+    Assert-True  'keys: an empty key is refused' ($null -eq (Test-VdApiKey ''))
+    $dup = ''; try { New-VdApiKey 'Unit test all' $false @('vuln') | Out-Null } catch { $dup = $_.Exception.Message }
+    Assert-True  'keys: the same name twice is refused' ($dup -like '*exists already*')
+    $bad = ''; try { New-VdApiKey '<script>' $false @('vuln') | Out-Null } catch { $bad = $_.Exception.Message }
+    Assert-True  'keys: a name with markup is refused' ([bool]$bad)
+    $none = ''; try { New-VdApiKey 'No areas' $false @('everything') | Out-Null } catch { $none = $_.Exception.Message }
+    Assert-True  'keys: a key that may read nothing is refused' ([bool]$none)
+    Assert-True  'keys: the list for the page has no hash' (-not (ConvertTo-VdJson @{ apiKeys = @(Get-VdApiKeyList) }).Contains((Get-VdApiKeyHash $k1.key)))
+    $all = @{ name = 'key: all'; mask = $false; areas = @('vuln', 'alerts', 'code') }
+    $msk = @{ name = 'key: masked'; mask = $true; areas = @('vuln') }
+
+    # The data: stale devices are left out, counts agree.
+    $sm = Invoke-VdApiTool 'summary' @{} $all
+    Assert-Equal 'summary: answers' 200 $sm.status
+    Assert-True  'summary: says the data is demo data, with the device count' ($sm.data.demoData -eq $true -and $sm.data.devices -eq 2)
+    $dv = Invoke-VdApiTool 'search_devices' @{} $all
+    Assert-Equal 'devices: the device not seen for 90 days is left out' 2 $dv.data.total
+    $vl = Invoke-VdApiTool 'search_vulnerabilities' @{ known_exploited = 'true' } $all
+    Assert-True  'vulnerabilities: the known exploited filter gives one CVE on one device' ($vl.data.total -eq 1 -and $vl.data.items[0].id -eq 'CVE-2099-2000' -and $vl.data.items[0].devices -eq 1)
+    $one = Invoke-VdApiTool 'get_vulnerability' @{ id = 'cve-2099-1000' } $all
+    Assert-True  'vulnerability: found in any letter case, with its two devices' ($one.status -eq 200 -and @($one.data.deviceNames).Count -eq 2 -and @($one.data.deviceNames) -contains 'WS-0002')
+    Assert-Equal 'vulnerability: an unknown id gives 404' 404 (Invoke-VdApiTool 'get_vulnerability' @{ id = 'CVE-1999-0001' } $all).status
+    Assert-Equal 'a missing needed value gives 400' 400 (Invoke-VdApiTool 'get_vulnerability' @{} $all).status
+    Assert-Equal 'a limit that is not a number gives 400' 400 (Invoke-VdApiTool 'search_devices' @{ limit = 'many' } $all).status
+    Assert-Equal 'an unknown tool gives 404' 404 (Invoke-VdApiTool 'delete_everything' @{} $all).status
+    Assert-Equal 'a key without the code area gets 403 on a code tool' 403 (Invoke-VdApiTool 'find_library' @{ q = 'lodash' } $msk).status
+    $ff = Invoke-VdApiTool 'fix_first' @{} $all
+    Assert-True  'fix first: the action with a known exploited CVE is first' ($ff.status -eq 200 -and @($ff.data.items).Count -ge 1 -and $ff.data.items[0].knownExploitedVulnerabilities -eq 1 -and $ff.data.items[0].devices -eq 1)
+
+    # Masked names.
+    $mdv = Invoke-VdApiTool 'search_devices' @{} $msk
+    $mj = ConvertTo-VdJson $mdv.data
+    Assert-True  'masked: names look like device- plus ten characters' (@($mdv.data.items | Where-Object { $_.name -cmatch '^device-[0-9a-f]{10}$' }).Count -eq 2 -and $mdv.data.namesMasked -eq $true)
+    Assert-True  'masked: no real name, user or owner in the answer' (-not ($mj -match 'SRV-APP-01|WS-0002|CONTOSO|Dana Fox|Sam Lee'))
+    $mn = Get-VdMaskName 'SRV-APP-01'
+    Assert-Equal 'masked: the same device always gets the same name' $mn (Get-VdMaskName 'srv-app-01')
+    Assert-Equal 'masked: the administrator can look up the real name' 'SRV-APP-01' (Find-VdMaskedName $mn)
+    Assert-Equal 'masked: a masked name works to ask for the device' 200 (Invoke-VdApiTool 'get_device' @{ name = $mn } $msk).status
+    Assert-Equal 'masked: a real name gives nothing to a masked key' 404 (Invoke-VdApiTool 'get_device' @{ name = 'SRV-APP-01' } $msk).status
+    Assert-True  'masked: a masked vulnerability answer has no real name' (-not ((ConvertTo-VdJson (Invoke-VdApiTool 'get_vulnerability' @{ id = 'CVE-2099-1000' } $msk).data) -match 'SRV-APP-01|WS-0002|CONTOSO'))
+
+    # Every tool only reads, and every tool has a path.
+    Assert-Equal 'tools: nine tools' 9 @($script:VdApiTools).Count
+    Assert-True  'tools: every tool has a name, an area, a path and a description' (@($script:VdApiTools | Where-Object { $_.name -cmatch '^[a-z_]+$' -and $script:VdApiAreas -contains $_.area -and $_.path -like '/v1/*' -and $_.desc }).Count -eq 9)
+    Assert-True  'tools: no tool name sounds like a change' (@($script:VdApiTools | Where-Object { $_.name -match 'set|add|delete|remove|update|create|write|run' }).Count -eq 0)
+    $hit = Resolve-VdApiPath '/v1/vulnerabilities/CVE-2099-1000' @{}
+    Assert-True  'paths: an id in the path reaches the right tool' ($hit -and $hit.tool.name -eq 'get_vulnerability')
+    Assert-True  'paths: an unknown path reaches nothing' ($null -eq (Resolve-VdApiPath '/v1/secrets' @{}))
+    $oa = ConvertTo-VdJson (Get-VdOpenApi 'https://server.example:5529')
+    Assert-True  'OpenAPI: lists the paths and the key' ($oa.Contains('/v1/vulnerabilities') -and $oa.Contains('/v1/fixfirst') -and $oa -match 'bearer')
+
+    # MCP.
+    $init = Invoke-VdMcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' $all
+    $ij = ConvertFrom-VdJson $init.body
+    Assert-True  'MCP: initialize answers with the version asked for' ($init.status -eq 200 -and $ij['result']['protocolVersion'] -eq '2025-06-18' -and $ij['result']['serverInfo']['name'])
+    $init2 = ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' $all).body
+    Assert-Equal 'MCP: an unknown version gets the newest one' $script:VdMcpVersions[0] $init2['result']['protocolVersion']
+    Assert-Equal 'MCP: a notification gets 202' 202 (Invoke-VdMcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' $all).status
+    Assert-Equal 'MCP: the tool list has every tool for a full key' 9 @((ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $all).body)['result']['tools']).Count
+    $tl = @((ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $msk).body)['result']['tools'])
+    Assert-True  'MCP: a key sees only the tools of its areas' ($tl.Count -gt 0 -and $tl.Count -lt 9 -and @($tl | Where-Object { $_['name'] -eq 'find_library' }).Count -eq 0)
+    Assert-True  'MCP: every tool says it only reads' (@($tl | Where-Object { $_['annotations'] -and $_['annotations']['readOnlyHint'] -eq $true -and $_['inputSchema']['type'] -eq 'object' }).Count -eq $tl.Count)
+    $call = ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_devices","arguments":{"limit":1}}}' $all).body
+    Assert-True  'MCP: a tool call gives text and structured content' ($call['result']['content'][0]['type'] -eq 'text' -and $call['result']['structuredContent']['count'] -eq 1 -and -not $call['result']['isError'])
+    $deny = ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"find_library","arguments":{"q":"x"}}}' $msk).body
+    Assert-True  'MCP: a tool outside the key areas gives an error result' ($deny['result']['isError'] -eq $true)
+    Assert-Equal 'MCP: an unknown method gives -32601' -32601 (ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":5,"method":"resources/write"}' $all).body)['error']['code']
+    Assert-Equal 'MCP: text that is not JSON gives -32700' -32700 (ConvertFrom-VdJson (Invoke-VdMcp '{not json' $all).body)['error']['code']
+    Assert-Equal 'MCP: ping answers' 5 (ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":5,"method":"ping"}' $all).body)['id']
+
+    # CSV.
+    $csv = ConvertTo-VdApiCsv @(@{ name = '=cmd|x'; note = 'a "b", c'; n = 3; ok = $true })
+    Assert-True  'CSV: a cell that starts like a formula gets a quote mark in front' ($csv.Contains("'=cmd|x"))
+    Assert-True  'CSV: quotes and commas are wrapped' ($csv.Contains('"a ""b"", c"'))
+    Assert-True  'CSV: true is Yes' ($csv.Contains("`nYes,") -or $csv.Contains(',Yes'))
+
+    # Allowed addresses.
+    $rules = @(ConvertTo-VdIpRules "10.20.0.0/16`n192.168.5.7")
+    Assert-True  'addresses: inside a range passes' (Test-VdIpAllowed ([Net.IPAddress]::Parse('10.20.99.1')) $rules)
+    Assert-True  'addresses: one address passes' (Test-VdIpAllowed ([Net.IPAddress]::Parse('192.168.5.7')) $rules)
+    Assert-True  'addresses: outside every range is refused' (-not (Test-VdIpAllowed ([Net.IPAddress]::Parse('10.21.0.1')) $rules))
+    Assert-True  'addresses: an IPv6 address is refused when a list is set' (-not (Test-VdIpAllowed ([Net.IPAddress]::Parse('fd00::1')) $rules))
+    Assert-True  'addresses: this computer always passes' (Test-VdIpAllowed ([Net.IPAddress]::Parse('127.0.0.1')) $rules)
+    Assert-True  'addresses: an empty list allows all' (Test-VdIpAllowed ([Net.IPAddress]::Parse('8.8.8.8')) @())
+    Assert-True  'addresses: a wrong line is reported' ([bool](Test-VdIpRulesText "10.20.0.0/16`nnot-an-address"))
+    Assert-True  'addresses: a good list passes the check' ($null -eq (Test-VdIpRulesText "10.20.0.0/16`n10.1.2.3"))
+
+    # Removing a key.
+    Remove-VdApiKey $k1.id
+    Assert-True  'keys: a removed key stops working' ($null -eq (Test-VdApiKey $k1.key))
+    Assert-Equal 'keys: the other key still works' 'Unit test masked' (Test-VdApiKey $k2.key).name
+    # The API is off until someone switches it on.
+    $dc = Get-VdDefaultConfig
+    Assert-True  'settings: the API is off and not on the network in a new install' ($dc.Api.Enabled -eq $false -and $dc.Api.Network -eq $false)
+} finally { $script:VdData = $savedData3; $script:VdQModel = $null; $script:VdApiStore = $null; Remove-Item $as -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

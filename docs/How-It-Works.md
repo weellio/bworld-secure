@@ -72,6 +72,8 @@ Everything stays in the program folder on the server.
 | `data\cache\` | Last good copy of each public feed | No |
 | `data\logs\` | Run logs, last 30 kept | Counts and errors |
 | `data\update\` | Backup copies from the last 3 updates | No |
+| `data\api-keys.json` | Hashes of the API keys, and the secret for masked names | No |
+| `data\api-requests.log` | API and MCP requests | Device names, when someone asks for one device |
 | The read-only copy folder, when you turn it on | The page and a copy of `data\latest.js`, for other people | Yes |
 
 On start, Bworld Secure locks its folder to SYSTEM, Administrators and the account that runs it.
@@ -83,6 +85,7 @@ The read-only copy is the one place where results are stored outside the program
 - Requests to the public feeds. They carry no device data.
 - Sign-in and read requests to Microsoft Graph and Defender, when those sources are on.
 - The email summary, when you turn it on. It holds counts and CVE numbers.
+- Answers of the API, when you switch it on, to the tools that hold a key.
 - Nothing else. There is no telemetry and no call home.
 
 An update check contacts GitHub, or your file share, only when you press the button. From GitHub it reads the newest published release, then the exact commit, and installs that commit.
@@ -97,6 +100,17 @@ An update check contacts GitHub, or your file share, only when you press the but
 - The page loads no script from the internet.
 
 The full list of protections is in [Security-Review.md](Security-Review.md).
+
+## The API and MCP address
+
+`Api.ps1` is a second, separate listener. `Serve.ps1` starts it when **Settings > API and MCP** is switched on, and stops it when the page stops.
+
+- It reads `data\latest.js`, the alerts and the code scan results. It writes only its own log and key use.
+- It listens on `http://127.0.0.1:5529/`, or on `https://+:5529/` when **Answer on the network** is on.
+- It answers the same questions two ways: API paths under `/v1/`, and MCP messages on `/mcp`.
+- It leaves out stale devices and accepted risks, so its counts match the page.
+
+The guide is in [API.md](API.md).
 
 ## The code
 
@@ -115,6 +129,8 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 | `lib\Support.ps1` | The cleaned run log for support |
 | `lib\Snapshot.ps1` | The read-only copy for other people |
 | `lib\Demo.ps1` | The made-up demo devices |
+| `Api.ps1` | The API and MCP listener |
+| `lib\Query.ps1`, `lib\ApiTools.ps1`, `lib\ApiAccess.ps1`, `lib\ApiSetup.ps1` | Answers for the API, the list of tools and MCP messages, keys and masked names, and the network setup |
 | `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |
 | `tests\Check-Repo.ps1`, `tests\Invoke-Lint.ps1` | Script syntax, plain ASCII, needed files, and PSScriptAnalyzer |

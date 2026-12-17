@@ -2,6 +2,16 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.16.0
+- **API:** your other tools can now read Bworld Secure data as JSON or CSV: Power BI, Excel, a SIEM, a ticket tool or your own scripts. Switch it on in **Settings > API and MCP**.
+- **MCP:** an AI assistant, such as Claude or GitHub Copilot, can connect and answer questions in plain words. For example: "What should we patch first this week?"
+- **New API tab:** status, keys, examples to copy for each tool, the list of questions, and recent requests.
+- **Help page for people who connect:** open the API address in a browser. It has the steps and examples with your address filled in.
+- It is off by default and read-only. It runs on its own port, so the page and its Settings stay on this computer.
+- Each tool gets its own key. A key reads only what you tick, and masks device and user names unless you untick it.
+- Other computers can connect only after you tick **Answer on the network** and run the one-time setup. That address uses HTTPS.
+- The full guide is in `docs\API.md`.
+
 ## 1.15.0
 - **Code pushed outside the company:** name your approved places in **Settings > Code scan**, such as `github.com/contoso`. The **Code** tab marks every project that is pushed anywhere else, with a count, a filter, and a high alert for each new one.
 - The scanner now reads every place a project is pushed to, not only the first.

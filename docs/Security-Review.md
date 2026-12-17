@@ -10,7 +10,8 @@
 ## Summary
 
 - Bworld Secure only reads data. It cannot change SCCM, Intune, Defender or any device.
-- It opens no network port. Its page answers only on the server itself (`localhost`).
+- It opens no network port by default. Its page answers only on the server itself (`localhost`).
+- An optional read-only API can answer other tools. It is off by default, and it answers other computers only after an administrator turns that on. See **Optional API** below.
 - It installs nothing and deploys nothing. "Get the fix" shows download links and install steps; a person decides what to run.
 - It sends no data out. Outbound traffic is downloads of public vulnerability feeds and reads from our own Microsoft tenant.
 - Secrets are encrypted so that only the run account can read them.
@@ -34,6 +35,7 @@ Full details and the grant steps are in `Permission-Request.md`.
 | Direction | What | Controls |
 |---|---|---|
 | Inbound | None | The web listener is bound to `localhost` and `127.0.0.1` only. The code also rejects any request that does not come from this computer. No firewall rule is added. |
+| Inbound HTTPS, only if turned on | Other computers to <SCCM server>, TCP 5529 (the port can be changed) | Off by default. Needs two settings and a one-time setup with administrator rights. Read-only, a key for each caller, optional list of allowed addresses. The setup adds one firewall rule, "Bworld Secure API". |
 | Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
 | Outbound HTTPS 443, only on request | `api.github.com` and `codeload.github.com`, when the update source is GitHub | Only when an administrator presses **Check for update** or **Update now**. Not used when updates come from a file share. |
 | Outbound SMTP, only if turned on | <SCCM server> to the mail server set in **Settings > Email summary** (usually an internal relay, port 25 or 587) | Off by default. TLS on by default. The email holds CVE IDs, titles and counts, no device or user names. |
@@ -55,6 +57,24 @@ The page is served by a small web server built into the script. It is protected 
 | Formulas hidden in names in CSV exports | Values that start with `=`, `+`, `-` or `@` are prefixed so Excel shows them as text. |
 | Bad settings | Every setting is checked for type, range or allowed values. Request bodies are limited to 1 MB. |
 | A damaged or broken update | Updates run only from the Settings button, never on a schedule. Every script in the update is parsed first; one error stops the update with no change. The old files are copied to `data\update\` first, and **Go back** restores them. A run in progress blocks the update. `config.json` and `data\` are never touched. |
+
+## Optional API
+
+The API and MCP address lets other tools and AI assistants read results. It is off by default. The full guide is in [API.md](API.md).
+
+| Control | Detail |
+|---|---|
+| Separate process and port | `Api.ps1` runs as its own process. The page, its Settings and its actions stay on `localhost` and cannot be reached through the API port. |
+| Read-only | The API accepts GET, and POST only for MCP messages. No path changes a setting, a file, a device or a deployment. It serves no file from disk except its own help page and logo. |
+| Scope | With **Answer on the network** off, it listens on `127.0.0.1` only. With it on, it listens on HTTPS only. |
+| Sign-in | A key for each caller, 256 random bits. Only the SHA-256 hash is stored. Optional: Windows sign-in (Negotiate) for members of one named group. |
+| Least access | Each key is limited to the areas the administrator ticks. Device names are masked and user names left out unless the administrator unticks it. |
+| Abuse limits | A rate limit for each caller. An address that sends 20 wrong keys waits 10 minutes. Requests over 1 MB are refused. Optional list of allowed IPv4 ranges. |
+| Browsers | No CORS headers are sent, so a page from another site cannot read an answer. MCP requests with a foreign `Origin` are refused. |
+| Audit | Every request is logged with the time, result, key name, address and what was asked. Keys are never logged. |
+| Setup | The network setup runs once, after a Windows prompt for administrator rights: a URL reservation, a certificate binding and one firewall rule. With no certificate given, it makes a self-signed one for 2 years. |
+
+**AI assistants.** What an assistant reads is sent to its provider, unless the assistant runs on our own computers. Masked names keep device and user names out of that. Text in answers, such as device or project names, comes from scanned computers and could be written to look like an instruction. Each answer marks it as data, and no tool can change anything.
 
 ## Secrets
 
@@ -78,12 +98,13 @@ The page task changes nothing about who can reach the page. It still listens on 
 
 ## Compiled helper
 
-A run compiles two small C# helpers with `Add-Type`. The source of both is in the scripts and can be read there.
+A run compiles two small C# helpers with `Add-Type`. The source of both is in the scripts and can be read there. The optional API compiles a third one, only when a Windows group is set.
 
 - `lib\Common.ps1`: about 80 lines that turn data into JSON text. It opens no files and no network connections.
 - `lib\Intune.ps1`: about 90 lines that read the Intune app inventory file, which Bworld Secure downloaded into `data\cache`. It reads that one file and opens no network connections.
+- `Api.ps1`: about 15 lines that decide which API requests must use Windows sign-in. It opens no files and no network connections.
 
-Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Secure uses its PowerShell code for both. The run is slower and the result is the same.
+Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Secure uses its PowerShell code for the first two. The run is slower and the result is the same. The API then works with keys only.
 
 ## Data at rest
 
@@ -114,12 +135,14 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 | The results file is a map of where we are vulnerable. | Medium | Folder lock (above). Run Bworld Secure only on the SCCM server. Treat exports as internal. |
 | Whoever can change the update source can change the code that runs here, once an administrator presses **Update now**. | Low | Use a file share that only the SCCM admin team can write to, or the private GitHub repository with a read-only token. Review what changed before you press the button. From GitHub, updates install published releases by default. The log records the commit and the SHA-256 of the zip file. This record shows which code was installed. It does not protect against a taken-over GitHub account. For that, review the release and sign the scripts with your own certificate. |
 | The read-only copy puts the results on a file share. | Medium, when turned on | Leave it off, or limit read access on the share to the people who may see device and user names. Review that access like any other internal report share. |
+| The API, when it answers on the network, lets every holder of a key read results from another computer. | Medium, when turned on | Leave it off, or keep **Answer on the network** off. Otherwise: one key for each tool, masked names, an allowed address list, and a certificate from our own certificate authority. Review `data\api-requests.log`. |
+| An AI assistant sends what it reads to its provider. | Medium, when used | Use masked keys for assistants. Limit the key to the areas needed. Follow our rules for that provider. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
 | Not yet tested against our live SCCM, Intune and Defender. | n/a | Run the first-run checklist under change control before relying on the numbers. |
 
 ## Checks done
 
-- 118 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings).
+- 261 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, API keys, masked names and MCP messages).
 - Web server checks:
   - Requests marked as from other sites are refused with 403.
   - A foreign host name (DNS rebinding) is refused with 403.

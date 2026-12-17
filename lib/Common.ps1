@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.15.0'
+$script:VdVersion = '1.16.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -207,6 +207,7 @@ function Get-VdDefaultConfig {
         Snapshot = @{ Enabled = $false; Path = '' }
         Alerts   = @{ Watch = ''; SpikeDevices = 25; EpssPct = 50; KeepDays = 90 }
         Code     = @{ Enabled = $false; KitPath = ''; Folders = ''; ApprovedHosts = ''; KeepDays = 90 }
+        Api      = @{ Enabled = $false; Port = 5529; Network = $false; CertThumbprint = ''; WindowsGroup = ''; AllowedIps = ''; RatePerMinute = 120 }
         Siem     = @{ Enabled = $false; Server = ''; Port = 514; Protocol = 'UDP'; Format = 'CEF'; MinSeverity = 'Low'; WriteFile = $false }
     }
 }
