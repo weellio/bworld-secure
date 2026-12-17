@@ -135,6 +135,15 @@ function Add-VdEvent([string]$Kind, [string]$Sev, [string]$Title, [bool]$Demo, [
     return $e
 }
 
+# Several alerts at once, from another part of the run.
+function Add-VdEvents($Events, [bool]$Demo, [int]$KeepDays) {
+    if (-not @($Events).Count) { return }
+    $all = New-Object System.Collections.ArrayList
+    foreach ($e in @($Events)) { [void]$all.Add($e) }
+    foreach ($x in (Get-VdEvents $Demo)) { [void]$all.Add($x) }
+    Save-VdEvents $all $Demo $KeepDays
+}
+
 # Marks alerts as handled, or not handled. $Ids = alert ids.
 function Set-VdEventAck([string[]]$Ids, [bool]$Ack, [bool]$Demo, [int]$KeepDays) {
     $want = @{}; foreach ($i in @($Ids)) { if ($i -match '^[0-9a-f]{12}$') { $want[$i] = 1 } }

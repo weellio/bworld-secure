@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.14.0
+- New **Code scan**: checks the code projects on company computers for vulnerable libraries, known malicious packages, and passwords or keys left in the code. It covers npm, Python, .NET, Java, Go, Rust, PHP, Ruby, Dart, Elixir, Swift and GitHub Actions.
+- **A kit to hand out:** each run writes a scanner and the library advisories to a shared folder. People start `Scan my code.cmd`, pick a folder, and get a report with every fix and a ready request for an AI coding assistant. The scanner sends nothing to the internet.
+- **Every computer:** run `Scan-Code.ps1 -Discover -Quiet` with your deployment tool. It finds the projects on that computer.
+- New **Code** tab: every project with its computer, owner, where the code is kept, and what to fix. CSV download.
+- A new malicious package, or a library with a known exploited CVE, raises a critical alert.
+- Off by default. Switch it on in **Settings > Code scan**.
+
 ## 1.13.0
 - New **Alerts** tab: each run adds what changed, by severity. New known exploited CVEs, CVEs that became known exploited, new critical CVEs, CVEs likely to be exploited, a rise in exposed devices, items past due, and sources that were not read.
 - **Mark as handled** takes an alert off the open count and records who did it. The tab shows the number of open critical and high alerts.

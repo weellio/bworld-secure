@@ -86,6 +86,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
 | Fix first | The work list: actions ranked by the devices with a known exploited CVE they fix, with fix steps and device lists. Below it, the devices that cannot get a fix now. |
 | Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
+| Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
@@ -262,6 +263,41 @@ Bworld Secure can send each new alert to your SIEM or log collector. Fill in **S
 - In CEF, the CVE is in `cs1`, the device in `dhost` and the device count in `cnt`.
 - Syslog is not encrypted. Use it inside your own network.
 - Demo runs send nothing. A failed send is written to the run log and does not stop the run.
+
+## Code scan
+
+Code scan checks the code projects that people make on company computers. It reads the list of libraries in each project and reports:
+
+| Finding | Meaning |
+|---|---|
+| Vulnerable library | The project uses a library version with a known vulnerability. The report gives the version to update to. |
+| Known exploited | That vulnerability is on the CISA list of vulnerabilities used in real attacks. |
+| Malicious package | The project uses a package that is known malware. Remove it and change every password and key that computer used. |
+| Password or key in the code | A password, token or private key is written in a file. The value itself is never saved. |
+
+It covers npm, Python, .NET (NuGet), Java (Maven and Gradle), Go, Rust, PHP, Ruby, Dart, Elixir, Swift and GitHub Actions. People do not need to know which one they use.
+
+### Set it up
+
+1. Open **Settings > Code scan**. Switch it on.
+2. Fill in **Kit folder** with a shared folder, such as `\\server\share\CodeScan`.
+3. Select **Run now**. The run downloads the public library advisories from OSV and writes the kit. The first run downloads about 350 MB and takes several minutes longer.
+4. Give people Read on the kit folder, and Modify on its `results` folder only. Then nobody can change the scanner that other people run.
+
+### Three ways to scan
+
+| Who | How |
+|---|---|
+| One person, their own projects | Open the kit folder and start `Scan my code.cmd`. Pick a project folder. A report opens with every fix, and a ready request for an AI coding assistant. |
+| Every computer | Run `powershell -ExecutionPolicy Bypass -File "\\server\share\CodeScan\Scan-Code.ps1" -Discover -Quiet` with your deployment tool. It finds the projects on that computer. |
+| Company repositories | List their folders in **Company code folders**. The server scans them in each run. |
+
+The results come back into the kit's `results` folder. The next run reads them, and the **Code** tab shows every project: computer, owner, where the code is kept, and what to fix. A new malicious package or a library with a known exploited CVE also raises a critical alert.
+
+- The scanner is read-only. It changes nothing in a project and sends nothing to the internet.
+- The scanner needs only the kit folder. It works on a computer with no internet access.
+- A project is a folder with a `.git` folder or a library list, such as `package.json`, `requirements.txt` or a `.csproj` file.
+- **Where the code is kept** shows the Git host of each project, for example `github.com`, or that the project has no source control.
 
 ## Data checks
 
@@ -467,6 +503,9 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\history.json` | Daily totals for the trend line |
 | `data\age.json` | When each CVE was first found and fixed, for due dates and time to fix |
 | `data\accepted.json` | Accepted risks |
+| `codescan\` | The code scanner that goes into the kit |
+| `data\codepack\` | Library advisories, made from the OSV downloads in `data\cache\osv\` |
+| `data\code.json` | Code scan results for the Code tab |
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
 | `data\digest.json` | Totals from the last email summary, to show what changed |
@@ -494,7 +533,10 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
-- The read-only copy has no Alerts tab.
+- The read-only copy has no Alerts tab and no Code tab.
+- Code scan reads the list of libraries in a project. It does not read your own code for mistakes, and it cannot tell whether the code uses the weak part of a library.
+- A project with no lock file is checked from the versions written in its project file. The installed versions can differ.
+- The search for passwords and keys knows the common kinds. It does not find every secret.
 - To stop Bworld Secure, close its PowerShell window. If it runs without a window, select **Stop Bworld Secure now** in Settings.
 
 ## Help and contributing

@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.13.0'
+$script:VdVersion = '1.14.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -206,6 +206,7 @@ function Get-VdDefaultConfig {
         Update   = @{ Source = 'weellio/bworld-secure'; Channel = 'Release'; Branch = 'main'; GitHubToken = ''; SigningThumbprint = '' }
         Snapshot = @{ Enabled = $false; Path = '' }
         Alerts   = @{ Watch = ''; SpikeDevices = 25; EpssPct = 50; KeepDays = 90 }
+        Code     = @{ Enabled = $false; KitPath = ''; Folders = ''; KeepDays = 90 }
         Siem     = @{ Enabled = $false; Server = ''; Port = 514; Protocol = 'UDP'; Format = 'CEF'; MinSeverity = 'Low'; WriteFile = $false }
     }
 }

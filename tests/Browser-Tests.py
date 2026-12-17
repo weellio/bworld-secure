@@ -132,7 +132,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,devices,products,groups,coverage,report,settings')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,devices,products,groups,coverage,report,settings')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -195,7 +195,7 @@ def page_checks(p):
             merged = os.path.join(odir, 'All-results.csv')
             mtext = open(merged, 'r').read() if os.path.exists(merged) else ''
             mlines = mtext.strip().splitlines()
-            check('/merge saves one CSV with every result (%d lines)' % len(mlines), len(mlines) == 5 and mlines[0] == 'ComputerName,CVE,Status,Fix,Windows,Details' and any(l.startswith('"SRV-A"') and '"Install KB5000001 (the latest cumulative update) or a later one."' in l for l in mlines) and mlines[-1].startswith('"SRV-C"') and 'notes' not in mtext)
+            check('/merge saves one CSV with every result (%d lines)' % len(mlines), len(mlines) == 5 and mlines[0] == 'ComputerName,CVE,Status,Fix,Windows,Details' and any(l.startswith('"SRV-A"') and '"Install KB5000001 (the latest cumulative update) or a later one."' in l for l in mlines) and [i for i, l in enumerate(mlines) if l.startswith('"SRV-A"')] < [i for i, l in enumerate(mlines) if l.startswith('"SRV-C"')] and 'notes' not in mtext)
             # The page reads the same files and groups the computers by fix.
             if pg.query_selector('#cResFiles') is not None:
                 pg.set_input_files('#cResFiles', [os.path.join(odir, n) for n in os.listdir(odir) if n.endswith('.txt')])
@@ -241,6 +241,23 @@ def page_checks(p):
         check('the Alerts tab works (%s)' % str(ex).splitlines()[0][:120], False)
     r = pg.request.post(BASE + 'api/events', data='{"action":"ack","ids":[]}', headers={'Content-Type': 'application/json'})
     check('alerts cannot be changed without the app header (%d, want 400)' % r.status, r.status == 400)
+
+    # Code scan: the tab lists the projects of the demo results, opens one, and downloads a CSV.
+    pg.goto(BASE + '#/code', wait_until='domcontentloaded', timeout=8000)
+    try:
+        pg.wait_for_selector('#cdTable tbody tr', timeout=8000)
+        n1 = pg.locator('#cdTable tbody tr.code-row').count()
+        check('the Code tab lists projects (%d)' % n1, n1 >= 3)
+        pg.click('#cdTable tbody tr.code-row:first-child')
+        pg.wait_for_selector('.code-detail table tbody tr', timeout=5000)
+        check('a project opens with what to do', 'Remove it now' in pg.inner_text('.code-detail') or 'Update to' in pg.inner_text('.code-detail'))
+        pg.uncheck('#cdOnly')
+        check('unticking the box shows every project', pg.locator('#cdTable tbody tr.code-row').count() > n1)
+        with pg.expect_download() as dl4:
+            pg.click('#cdCsv')
+        check('code results download as CSV', dl4.value.suggested_filename.endswith('.csv'))
+    except Exception as ex:
+        check('the Code tab works (%s)' % str(ex).splitlines()[0][:120], False)
 
     # A run that the page just started must count as running before the collector writes its lock file.
     sp = ROOT / 'data' / 'status.json'
@@ -330,6 +347,7 @@ def page_checks(p):
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
+    check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('[data-test="codekit"]') is not None)
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.

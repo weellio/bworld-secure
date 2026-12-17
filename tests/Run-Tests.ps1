@@ -375,6 +375,72 @@ try {
     $script:VdData = $savedData
 }
 
+# ---------------------------------------------------------------- code scan
+Write-Host 'Code scan'
+. (Join-Path $PSScriptRoot '..\lib\CodePack.ps1')
+Assert-Equal 'package key: PyPI names are normalized' 'my-pkg-name' (ConvertTo-VdPackageKey 'PyPI' 'My_Pkg.Name')
+Assert-Equal 'package key: other names are lower case' 'newtonsoft.json' (ConvertTo-VdPackageKey 'NuGet' 'Newtonsoft.Json')
+$osv = ConvertFrom-VdJson '{"id":"GHSA-aaaa-bbbb-cccc","aliases":["CVE-2099-0001"],"summary":"Bad\tthing","database_specific":{"severity":"MODERATE"},"affected":[{"package":{"name":"Left_Pad","ecosystem":"PyPI"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"1.2.0"},{"introduced":"2.0.0"},{"last_affected":"2.1.0"}]},{"type":"GIT","events":[{"introduced":"abc"}]}]},{"package":{"name":"other","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}'
+$orows = ConvertTo-VdOsvRows $osv 'PyPI' @{ 'CVE-2099-0001' = 1 }
+Assert-Equal 'advisory rows: only the asked ecosystem' 1 $orows.Count
+$orow = $orows['left-pad|CVE-2099-0001']
+Assert-Equal 'advisory rows: ranges' '0~1.2.0~;2.0.0~~2.1.0' (@($orow.ranges) -join ';')
+Assert-True  'advisory rows: severity, known exploited and a clean summary' ($orow.sev -eq 'Medium' -and $orow.kev -eq 1 -and $orow.sum -eq 'Bad thing')
+Assert-Equal 'a withdrawn advisory gives no rows' 0 (ConvertTo-VdOsvRows (ConvertFrom-VdJson '{"id":"GHSA-x","withdrawn":"2024-01-01T00:00:00Z","affected":[{"package":{"name":"a","ecosystem":"npm"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}') 'npm' @{}).Count
+Assert-True  'kit folder inside the tool folder is refused' ([bool](Test-VdKitPath (Join-Path $script:VdRoot 'kit')))
+Assert-True  'kit folder: a relative path is refused' ([bool](Test-VdKitPath 'kit'))
+Assert-True  'kit folder: a share passes' ($null -eq (Test-VdKitPath '\\server\share\CodeScan'))
+Assert-True  'company code folders: a relative path is refused' ([bool](Test-VdCodeFoldersText "D:\Repos`nrepos"))
+$cs = Join-Path ([IO.Path]::GetTempPath()) ('bws-code-' + [Guid]::NewGuid().ToString('N'))
+try {
+    foreach ($d in 'pack', 'work\js\.git', 'work\py', 'work\net\src', 'work\java', 'results') { New-Item -ItemType Directory -Path (Join-Path $cs $d) -Force | Out-Null }
+    $nl = "`n"; $tb = "`t"
+    [IO.File]::WriteAllText("$cs\pack\index.json", '{"made":"2026-01-01T00:00:00Z"}')
+    [IO.File]::WriteAllText("$cs\pack\npm.tsv", ("lodash${tb}GHSA-1${tb}CVE-2099-0002${tb}High${tb}1${tb}0~4.17.21~${tb}Bad lodash$nl" + "evil-pkg${tb}MAL-1${tb}${tb}Malware${tb}0${tb}0~~${tb}Malicious package$nl" + "pre${tb}GHSA-2${tb}${tb}Low${tb}0${tb}0~1.0.0~${tb}Pre$nl" + "newer${tb}GHSA-3${tb}${tb}Low${tb}0${tb}0~1.9.0~${tb}Newer$nl" + "exact${tb}MAL-2${tb}${tb}Malware${tb}0${tb}=3.3.6${tb}Malicious package$nl"))
+    [IO.File]::WriteAllText("$cs\pack\pypi.tsv", ("my-lib${tb}GHSA-4${tb}CVE-2099-0003${tb}Critical${tb}0${tb}0~2.0~${tb}Bad lib$nl" + "post${tb}GHSA-5${tb}${tb}Low${tb}0${tb}0~2.0.0~${tb}Post$nl"))
+    [IO.File]::WriteAllText("$cs\pack\nuget.tsv", "some.package${tb}GHSA-6${tb}CVE-2099-0004${tb}High${tb}0${tb}3.0.0~3.1.1~${tb}Bad package$nl")
+    [IO.File]::WriteAllText("$cs\pack\maven.tsv", "com.example:lib${tb}GHSA-7${tb}CVE-2099-0005${tb}High${tb}0${tb}0~32.0.0-android~${tb}Bad jar$nl")
+    [IO.File]::WriteAllText("$cs\work\js\package-lock.json", '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/lodash":{"version":"4.17.15"},"node_modules/a/node_modules/evil-pkg":{"version":"1.0.0"},"node_modules/pre":{"version":"1.0.0-rc.1"},"node_modules/newer":{"version":"1.10.0"},"node_modules/exact":{"version":"3.3.7"},"node_modules/fine":{"version":"1.0.0"}}}')
+    [IO.File]::WriteAllText("$cs\work\js\.git\config", "[remote ""origin""]`n`turl = https://someone:" + 'tok' + "123@git.example.com/team/js.git`n")
+    $fakeKey = 'AKIA' + 'ABCDEFGHIJKLMNOP'
+    [IO.File]::WriteAllText("$cs\work\js\config.js", "const a = 1;`nconst key = ""$fakeKey"";`nconst password = ""your-password-here-example"";`n")
+    [IO.File]::WriteAllText("$cs\work\py\requirements.txt", "My_Lib==1.9.9`npost==2.0.0.post1`nunpinned`n")
+    [IO.File]::WriteAllText("$cs\work\net\src\Api.csproj", '<Project><ItemGroup><PackageReference Include="Some.Package" Version="3.1.0" /><PackageReference Include="Fine.Package" Version="1.0.0" /></ItemGroup></Project>')
+    [IO.File]::WriteAllText("$cs\work\java\pom.xml", '<project><properties><lib.version>31.1-jre</lib.version></properties><dependencies><dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>${lib.version}</version></dependency></dependencies></project>')
+    $scan = & (Join-Path $PSScriptRoot '..\codescan\Scan-Code.ps1') -Path "$cs\work" -Pack "$cs\pack" -Out "$cs\results" -Quiet -PassThru
+    $byName = @{}; foreach ($p in $scan.projects) { $byName[$p.name] = $p }
+    Assert-Equal 'scan: four projects found under one folder' 4 @($scan.projects).Count
+    $js = $byName['js']; $jsf = @{}; foreach ($f in $js.findings) { $jsf[$f.pkg] = $f }
+    Assert-True  'scan: a vulnerable npm library is found with its fix' ($jsf['lodash'].fix -eq '4.17.21' -and $jsf['lodash'].kev -eq 1 -and $jsf['lodash'].cve -eq 'CVE-2099-0002')
+    Assert-True  'scan: a malicious package inside another package is found' ($jsf['evil-pkg'].t -eq 'malware')
+    Assert-True  'scan: a pre-release is older than its release' ($null -ne $jsf['pre'])
+    Assert-True  'scan: 1.10.0 is newer than 1.9.0' ($null -eq $jsf['newer'])
+    Assert-True  'scan: a malicious version is matched exactly' ($null -eq $jsf['exact'])
+    Assert-True  'scan: a key in the code is found without its value' ($jsf['AWS access key'].line -eq 2 -and -not ((ConvertTo-VdJson $scan).Contains($fakeKey)))
+    Assert-Equal 'scan: a placeholder password is not reported' 1 @($js.findings | Where-Object { $_.t -eq 'secret' }).Count
+    Assert-Equal 'scan: the git address loses its sign-in' 'git.example.com/team/js' $js.remote
+    $py = $byName['py']
+    Assert-True  'scan: a Python name is matched in any spelling' (@($py.findings | Where-Object { $_.pkg -eq 'My_Lib' -and $_.sev -eq 'Critical' }).Count -eq 1)
+    Assert-True  'scan: a post release is not older than its release' (@($py.findings | Where-Object { $_.pkg -eq 'post' }).Count -eq 0)
+    Assert-True  'scan: a NuGet library inside its range is found' (@($byName['net\src'].findings | Where-Object { $_.pkg -eq 'Some.Package' -and $_.fix -eq '3.1.1' }).Count -eq 1)
+    Assert-True  'scan: a Maven version from a property is found' (@($byName['java'].findings | Where-Object { $_.pkg -eq 'com.example:lib' }).Count -eq 1)
+    $rf = @(Get-ChildItem "$cs\results" -Filter '*.json')
+    Assert-Equal 'scan: one result file is saved' 1 $rf.Count
+    $back = @(Get-VdCodeResults "$cs\results" 90)
+    Assert-True  'results: the saved file is read back' ($back.Count -eq 1 -and @($back[0].projects).Count -eq 4)
+    [IO.File]::WriteAllText("$cs\results\bad.json", '{"computer":"<script>x</script>","at":"2026-12-01T00:00:00Z","projects":[{"name":"p","path":"c:\\p","findings":[{"t":"hack","sev":"x"},{"t":"vuln","sev":"<b>","pkg":"a","cve":"not-a-cve","line":"abc"}]}]}')
+    [IO.File]::WriteAllText("$cs\results\junk.json", 'not json')
+    $bad = @(Get-VdCodeResults "$cs\results" 3650 | Where-Object { $_.computer -like '*script*' })
+    Assert-True  'results: unknown finding kinds are dropped and values are cleaned' ($bad.Count -eq 1 -and @($bad[0].projects[0].findings).Count -eq 1 -and $bad[0].projects[0].findings[0].sev -eq 'Unknown' -and $bad[0].projects[0].findings[0].cve -eq '')
+    $savedData2 = $script:VdData; $script:VdData = $cs
+    try {
+        . (Join-Path $PSScriptRoot '..\lib\Events.ps1')
+        $ca = Get-VdCodeAlerts $back $false
+        Assert-Equal 'code alerts: one for the known exploited library, one for the malicious package' 2 @($ca).Count
+        Assert-Equal 'code alerts: nothing new on the next run' 0 @(Get-VdCodeAlerts $back $false).Count
+    } finally { $script:VdData = $savedData2 }
+} finally { Remove-Item $cs -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

@@ -65,6 +65,7 @@
     limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
+    code: { q: '', only: true, open: null, limit: 200 },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
   };
 
@@ -466,7 +467,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts')));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -482,7 +483,7 @@
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings' || r.tab === 'alerts') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -1991,6 +1992,12 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'EpssPct', label: 'High alert from this chance of exploitation (%)', type: 'number', help: 'A new CVE with an EPSS score at or above this gets a high alert. Default 50. Use 0 for no alert.' },
       { k: 'KeepDays', label: 'Keep alerts for (days)', type: 'number', help: 'Default 90.' },
     ], tests: [] },
+    { sec: 'Code', title: 'Code scan', fields: [
+      { k: 'Enabled', label: 'Check the libraries in code projects', type: 'bool', help: 'Each run downloads the public library advisories (OSV), about 350 MB the first time, and reads the results that came back. The first run takes several minutes longer.' },
+      { k: 'KitPath', label: 'Kit folder', type: 'text', help: 'A shared folder, such as \\\\server\\share\\CodeScan. Each run writes the scanner and the advisory files there. People start "Scan my code.cmd" in it, and their results come back into its results folder. Give people Read on the folder and Modify on the results folder only.' },
+      { k: 'Folders', label: 'Company code folders', type: 'textarea', help: 'Folders with company repositories that this server can read. One full path per line. They are scanned in each run.' },
+      { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
+    ], tests: [['codekit', 'Write the kit now']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
       { k: 'Enabled', label: 'Send alerts by syslog', type: 'bool', help: 'After each run, the new alerts go to your SIEM or log collector. Demo runs send nothing.' },
       { k: 'Server', label: 'SIEM server', type: 'text', help: 'The computer name or IP address of the syslog collector.' },
@@ -2321,11 +2328,130 @@ body.rpt-doc{margin:28px;background:#fff}
     }
   }
 
+  // ------------------------------------------------------------------ code
+  // Results of the code scan: the libraries in people's projects against library advisories. The server only passes the file on.
+  let CODE = null;
+  const CODE_SEV = ['Malware', 'Critical', 'High', 'Medium', 'Low', 'Unknown'];
+  function codeModel() {
+    const projects = [];
+    for (const s of CODE.sets || []) {
+      for (const p of s.projects || []) {
+        const fs = p.findings || [];
+        const m = /\\Users\\([^\\]+)\\/i.exec(p.path || '');
+        const c = { mal: 0, kev: 0, Critical: 0, High: 0, other: 0, sec: 0, vuln: 0 };
+        const libs = new Map();
+        for (const f of fs) {
+          if (f.t === 'secret') { c.sec++; continue; }
+          const k = `${f.eco}|${f.pkg}|${f.ver}`;
+          let L = libs.get(k);
+          if (!L) { L = { eco: f.eco, pkg: f.pkg, ver: f.ver, file: f.file, n: 0, kev: 0, mal: false, sev: 'Unknown', fix: '', nofix: false, ids: [] }; libs.set(k, L); }
+          L.n++; L.ids.push(f.cve || f.id);
+          if (f.t === 'malware') { L.mal = true; L.sev = 'Malware'; continue; }
+          if (f.kev) L.kev++;
+          if (CODE_SEV.indexOf(f.sev) < CODE_SEV.indexOf(L.sev)) L.sev = f.sev;
+          if (f.fix) { if (!L.fix || verCmp(f.fix, L.fix) > 0) L.fix = f.fix; } else L.nofix = true;
+        }
+        for (const L of libs.values()) { if (L.mal) c.mal++; else { c.vuln++; if (L.kev) c.kev++; if (L.sev === 'Critical' || L.sev === 'High') c[L.sev]++; else c.other++; } }
+        const host = p.remote ? String(p.remote).split('/')[0] : '';
+        projects.push({ computer: s.computer || '', user: s.user || '', owner: m ? m[1] : (s.user || ''), name: p.name || '(no name)', path: p.path || '', remote: p.remote || '', host, git: !!p.git, deps: p.deps || 0,
+          ecos: p.ecos || [], at: p.at || s.at, c, libs: Array.from(libs.values()), secrets: fs.filter((f) => f.t === 'secret'), risk: c.mal * 1000 + c.kev * 100 + c.Critical * 10 + c.High * 3 + c.sec * 5 + c.other });
+      }
+    }
+    projects.sort((a, b) => b.risk - a.risk || a.name.localeCompare(b.name));
+    return projects;
+  }
+  // Compares two version texts well enough to pick the higher fixed version.
+  function verCmp(a, b) {
+    const t = (v) => String(v).toLowerCase().replace(/^v/, '').match(/\d+|[a-z]+/g) || [];
+    const x = t(a), y = t(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const p = x[i], q = y[i];
+      if (p === undefined) return /^\d/.test(q) ? -1 : 1;
+      if (q === undefined) return /^\d/.test(p) ? 1 : -1;
+      const pn = /^\d/.test(p), qn = /^\d/.test(q);
+      if (pn && qn) { if (+p !== +q) return +p < +q ? -1 : 1; } else if (pn !== qn) return pn ? 1 : -1; else if (p !== q) return p < q ? -1 : 1;
+    }
+    return 0;
+  }
+  async function renderCode(view) {
+    if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>Code scan needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
+    view.innerHTML = '<div class="card empty">Loading the code scan...</div>';
+    try { CODE = await fetch('api/code', { cache: 'no-store' }).then((r) => r.json()); } catch (e) { CODE = null; }
+    if (!CODE) { view.innerHTML = '<div class="card empty">Could not load the code scan. Reload the page.</div>'; return; }
+    const howto = `<ol class="steps"><li>Open <a href="#/settings">Settings</a> and find <b>Code scan</b>. Switch it on and fill in the kit folder, a shared folder that people can read.</li>
+      <li>Select <b>Run now</b>. The run downloads the library advisories and writes the kit.</li>
+      <li>People open the kit folder and start <b>Scan my code.cmd</b>. They pick their project folder and get a report with the fixes.</li>
+      <li>To check every computer, run ${cmd('powershell -ExecutionPolicy Bypass -File "\\\\server\\share\\CodeScan\\Scan-Code.ps1" -Discover -Quiet')} with your deployment tool. It finds the projects on that computer.</li>
+      <li>The results come back with the next run and show on this page.</li></ol>`;
+    if (CODE.none) { view.innerHTML = `<div class="card welcome"><h1>Code scan</h1><p>Checks the libraries in your people's own code projects for known vulnerabilities, malicious packages, and passwords left in the code.</p>${howto}</div>`; return; }
+    const P = codeModel();
+    const st = state.code;
+    const draw = () => {
+      const q = st.q.trim().toLowerCase();
+      const rows = P.filter((p) => (!st.only || p.risk > 0) && (!q || `${p.name} ${p.computer} ${p.owner} ${p.remote} ${p.libs.map((l) => l.pkg).join(' ')}`.toLowerCase().includes(q)));
+      const sum = (f) => P.reduce((n, p) => n + f(p), 0);
+      const computers = new Set(P.map((p) => p.computer)).size;
+      const hosts = new Map();
+      for (const p of P) { const h = p.host || (p.git ? 'Git, not pushed anywhere' : 'No source control'); hosts.set(h, (hosts.get(h) || 0) + 1); }
+      const hostChips = Array.from(hosts.entries()).sort((a, b) => b[1] - a[1]).map(([h, n]) => `<span class="chip">${esc(h)}: <b>${fmt(n)}</b></span>`).join(' ');
+      const num = (n, bad) => (n ? `<b class="${bad ? 'bad' : ''}">${fmt(n)}</b>` : '0');
+      const detail = (p) => {
+        const libs = p.libs.slice().sort((a, b) => CODE_SEV.indexOf(a.sev) - CODE_SEV.indexOf(b.sev) || b.kev - a.kev || a.pkg.localeCompare(b.pkg));
+        const lrows = libs.map((l) => `<tr><td>${sevHtml(l.sev === 'Malware' ? 'Critical' : l.sev).replace('>Critical<', `>${l.sev === 'Malware' ? 'Malicious' : 'Critical'}<`)}</td><td><b>${esc(l.pkg)}</b> <span class="muted">${esc(l.eco)}</span></td><td>${esc(l.ver)}</td>
+          <td>${l.mal ? 'Remove it now. Change every password and key this computer used.' : l.fix ? `Update to <b>${esc(l.fix)}</b> or later${l.nofix ? '. Some advisories list no fix.' : ''}` : 'No fixed version is listed. Look for another library.'}</td>
+          <td>${l.mal ? esc(l.ids[0] || '') : `${fmt(l.n)} ${l.n === 1 ? 'advisory' : 'advisories'}${l.kev ? `, <b class="bad">${fmt(l.kev)} known exploited</b>` : ''} <span class="muted">${esc(l.ids.slice(0, 3).join(', '))}${l.ids.length > 3 ? ' ...' : ''}</span>`}</td><td class="muted">${esc(l.file)}</td></tr>`).join('');
+        const srows = p.secrets.map((s) => `<tr><td>${sevHtml('High').replace('>High<', '>Secret<')}</td><td><b>${esc(s.sum)}</b></td><td></td><td>Take it out of the code, and change that password or key.</td><td></td><td class="muted">${esc(s.file)} line ${fmt(s.line)}</td></tr>`).join('');
+        return `<div class="code-detail"><div class="muted">${esc(p.path)}${p.remote ? ` · pushed to ${esc(p.remote)}` : ''} · scanned as ${esc(p.user)}</div>
+          ${lrows || srows ? `<table class="data plan"><thead><tr><th>Severity</th><th>Library</th><th>Version</th><th>What to do</th><th>Why</th><th>Where</th></tr></thead><tbody>${lrows}${srows}</tbody></table>` : '<div class="muted">Nothing found in this project.</div>'}</div>`;
+      };
+      const body = rows.slice(0, st.limit).map((p, i) => `<tr data-code="${i}" class="code-row"><td><b>${esc(p.name)}</b></td><td>${esc(p.computer)}</td><td>${esc(p.owner)}</td><td>${esc(p.host || (p.git ? 'Not pushed' : 'No source control'))}</td>
+        <td class="num">${fmt(p.deps)}</td><td class="num">${num(p.c.mal, true)}</td><td class="num">${num(p.c.kev, true)}</td><td class="num">${num(p.c.Critical)}</td><td class="num">${num(p.c.High)}</td><td class="num">${num(p.c.other)}</td><td class="num">${num(p.c.sec, true)}</td>
+        <td class="nowrap">${esc(String(p.at || '').slice(0, 10))}</td></tr>${st.open === p.computer + '|' + p.path ? `<tr class="code-open"><td colspan="12">${detail(p)}</td></tr>` : ''}`).join('');
+      const ecoN = Object.values(CODE.ecos || {}).filter((e) => e && e.rows).length;
+      view.innerHTML = `
+        ${(CODE.notes || []).length ? `<div class="card warn-card">${CODE.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>` : ''}
+        <div class="tiles">
+          <div class="tile"><div class="label">Projects</div><div class="value">${fmt(P.length)}</div><div class="delta">On ${fmt(computers)} ${computers === 1 ? 'computer' : 'computers'}</div></div>
+          <div class="tile"><div class="label">Malicious packages</div><div class="value">${fmt(sum((p) => p.c.mal))}</div><div class="delta ${sum((p) => p.c.mal) ? 'bad' : ''}">Remove these first</div></div>
+          <div class="tile"><div class="label">Libraries with a known exploited CVE</div><div class="value">${fmt(sum((p) => p.c.kev))}</div><div class="delta">In ${fmt(P.filter((p) => p.c.kev).length)} projects</div></div>
+          <div class="tile"><div class="label">Other vulnerable libraries</div><div class="value">${fmt(sum((p) => p.c.vuln - p.c.kev))}</div><div class="delta">${fmt(sum((p) => p.c.Critical))} critical, ${fmt(sum((p) => p.c.High))} high</div></div>
+          <div class="tile"><div class="label">Passwords or keys in the code</div><div class="value">${fmt(sum((p) => p.c.sec))}</div><div class="delta">In ${fmt(P.filter((p) => p.c.sec).length)} projects</div></div>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Code projects</h2><span class="sub">${fmt(rows.length)} shown of ${fmt(P.length)}.${CODE.packMade ? ` Library advisories from ${esc(String(CODE.packMade).slice(0, 10))}, ${fmt(ecoN)} package systems.` : ''}</span></div>
+          <div class="res-sum">Where the code is kept: ${hostChips || 'no projects yet'}</div>
+          <div class="actions al-filters">
+            <input id="cdQ" type="search" placeholder="Search project, computer, owner or library" value="${esc(st.q)}" aria-label="Search code projects">
+            <label class="check"><input type="checkbox" id="cdOnly" ${st.only ? 'checked' : ''}> Only projects with something to fix</label>
+            <span class="spacer"></span>
+            <button class="ghost" id="cdCsv" type="button" ${P.length ? '' : 'disabled'}>Download CSV</button>
+          </div>
+          ${rows.length ? `<table class="data" id="cdTable"><thead><tr><th>Project</th><th>Computer</th><th>Owner</th><th>Kept at</th><th class="num">Libraries</th><th class="num">Malicious</th><th class="num">Known exploited</th><th class="num">Critical</th><th class="num">High</th><th class="num">Other</th><th class="num">Secrets</th><th>Scanned</th></tr></thead><tbody>${body}</tbody></table>
+            ${rows.length > st.limit ? `<div class="actions"><button class="ghost" id="cdMore" type="button">Show more (${fmt(rows.length - st.limit)} left)</button></div>` : ''}`
+            : `<div class="empty">${P.length ? 'No project matches. Clear the search, or untick the box.' : 'No results yet.'}</div>${P.length ? '' : howto}`}
+        </div>`;
+      $('#cdQ', view).addEventListener('input', (ev) => { st.q = ev.target.value; clearTimeout(st.t); st.t = setTimeout(() => { draw(); const el = $('#cdQ', view); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250); });
+      $('#cdOnly', view).addEventListener('change', (ev) => { st.only = ev.target.checked; draw(); });
+      $$('[data-code]', view).forEach((tr) => tr.addEventListener('click', () => { const p = rows[+tr.dataset.code]; const k = p.computer + '|' + p.path; st.open = st.open === k ? null : k; draw(); }));
+      if ($('#cdMore', view)) $('#cdMore', view).addEventListener('click', () => { st.limit += 200; draw(); });
+      $('#cdCsv', view).addEventListener('click', () => {
+        const out = [];
+        for (const p of P) {
+          for (const l of p.libs) out.push([p.name, p.computer, p.owner, p.path, p.remote, l.mal ? 'Malicious package' : 'Vulnerable library', l.sev, l.eco, l.pkg, l.ver, l.fix, l.kev ? 'Yes' : 'No', l.ids.join(' '), l.file]);
+          for (const s of p.secrets) out.push([p.name, p.computer, p.owner, p.path, p.remote, 'Password or key in the code', 'Secret', '', s.sum, '', '', '', '', `${s.file} line ${s.line}`]);
+          if (!p.libs.length && !p.secrets.length) out.push([p.name, p.computer, p.owner, p.path, p.remote, 'Nothing found', '', '', '', '', '', '', '', '']);
+        }
+        csvDownload(`code-scan-${today}.csv`, ['Project', 'Computer', 'Owner', 'Folder', 'Kept at', 'Finding', 'Severity', 'Package system', 'Library', 'Version', 'Update to', 'Known exploited', 'Advisories', 'Where'], out);
+      });
+    };
+    draw();
+  }
+
   // ------------------------------------------------------------------ alerts
   // What changed between runs, kept by the server. Marking an alert as handled changes only that list.
   let EVENTS = null;
   const AL_SEV = ['Critical', 'High', 'Medium', 'Low', 'Info'];
-  const AL_KIND = { 'kev-new': 'New known exploited', 'kev-added': 'Now known exploited', 'cve-new': 'New vulnerability', 'cve-fixed': 'Fixed', 'past-due': 'Past due', spike: 'Rise in devices', watch: 'Watched device', source: 'Source not read', run: 'Run failed', start: 'Start', test: 'Test' };
+  const AL_KIND = { 'kev-new': 'New known exploited', 'kev-added': 'Now known exploited', 'cve-new': 'New vulnerability', 'cve-fixed': 'Fixed', 'past-due': 'Past due', spike: 'Rise in devices', watch: 'Watched device', code: 'Code', source: 'Source not read', run: 'Run failed', start: 'Start', test: 'Test' };
   async function loadEvents() {
     if (!SERVER || !D) return;
     try { const r = await api('api/events' + (D.meta.demo ? '?demo=1' : '')); if (r && r.ok) EVENTS = r.items || []; } catch (e) { /* keep the list already shown */ }
@@ -2416,6 +2542,7 @@ body.rpt-doc{margin:28px;background:#fff}
     const r = route();
     closeDrawer(); tip.hidden = true;
     if (r.tab === 'settings') { renderSettings(view); return; }
+    if (r.tab === 'code') { renderCode(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);
