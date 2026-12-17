@@ -401,13 +401,13 @@ try {
     [IO.File]::WriteAllText("$cs\pack\nuget.tsv", "some.package${tb}GHSA-6${tb}CVE-2099-0004${tb}High${tb}0${tb}3.0.0~3.1.1~${tb}Bad package$nl")
     [IO.File]::WriteAllText("$cs\pack\maven.tsv", "com.example:lib${tb}GHSA-7${tb}CVE-2099-0005${tb}High${tb}0${tb}0~32.0.0-android~${tb}Bad jar$nl")
     [IO.File]::WriteAllText("$cs\work\js\package-lock.json", '{"lockfileVersion":3,"packages":{"":{"name":"x"},"node_modules/lodash":{"version":"4.17.15"},"node_modules/a/node_modules/evil-pkg":{"version":"1.0.0"},"node_modules/pre":{"version":"1.0.0-rc.1"},"node_modules/newer":{"version":"1.10.0"},"node_modules/exact":{"version":"3.3.7"},"node_modules/fine":{"version":"1.0.0"}}}')
-    [IO.File]::WriteAllText("$cs\work\js\.git\config", "[remote ""origin""]`n`turl = https://someone:" + 'tok' + "123@git.example.com/team/js.git`n")
+    [IO.File]::WriteAllText("$cs\work\js\.git\config", "[remote ""origin""]`n`turl = https://someone:" + 'tok' + "123@git.example.com/team/js.git`n[remote ""mine""]`n`turl = git@github.com:someone/js.git`n")
     $fakeKey = 'AKIA' + 'ABCDEFGHIJKLMNOP'
     [IO.File]::WriteAllText("$cs\work\js\config.js", "const a = 1;`nconst key = ""$fakeKey"";`nconst password = ""your-password-here-example"";`n")
     [IO.File]::WriteAllText("$cs\work\py\requirements.txt", "My_Lib==1.9.9`npost==2.0.0.post1`nunpinned`n")
     [IO.File]::WriteAllText("$cs\work\net\src\Api.csproj", '<Project><ItemGroup><PackageReference Include="Some.Package" Version="3.1.0" /><PackageReference Include="Fine.Package" Version="1.0.0" /></ItemGroup></Project>')
     [IO.File]::WriteAllText("$cs\work\java\pom.xml", '<project><properties><lib.version>31.1-jre</lib.version></properties><dependencies><dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>${lib.version}</version></dependency></dependencies></project>')
-    $scan = & (Join-Path $PSScriptRoot '..\codescan\Scan-Code.ps1') -Path "$cs\work" -Pack "$cs\pack" -Out "$cs\results" -Quiet -PassThru
+    $scan = & (Join-Path $PSScriptRoot '..\codescan\Scan-Code.ps1') -Path "$cs\work" -Pack "$cs\pack" -Out "$cs\results" -Sbom "$cs\sbom" -Quiet -PassThru
     $byName = @{}; foreach ($p in $scan.projects) { $byName[$p.name] = $p }
     Assert-Equal 'scan: four projects found under one folder' 4 @($scan.projects).Count
     $js = $byName['js']; $jsf = @{}; foreach ($f in $js.findings) { $jsf[$f.pkg] = $f }
@@ -419,6 +419,11 @@ try {
     Assert-True  'scan: a key in the code is found without its value' ($jsf['AWS access key'].line -eq 2 -and -not ((ConvertTo-VdJson $scan).Contains($fakeKey)))
     Assert-Equal 'scan: a placeholder password is not reported' 1 @($js.findings | Where-Object { $_.t -eq 'secret' }).Count
     Assert-Equal 'scan: the git address loses its sign-in' 'git.example.com/team/js' $js.remote
+    Assert-Equal 'scan: every place the project is pushed to is listed' 'git.example.com/team/js,github.com/someone/js' (@($js.remotes) -join ',')
+    Assert-True  'scan: the library list has every library and version' (@($js.libs).Count -eq 6 -and @($js.libs) -contains 'npm|lodash|4.17.15' -and @($js.libs) -contains 'npm|fine|1.0.0')
+    $cdx = if (Test-Path "$cs\sbom\js.cdx.json") { ConvertFrom-VdJson ([IO.File]::ReadAllText("$cs\sbom\js.cdx.json")) } else { $null }
+    Assert-True  'scan: -Sbom saves a CycloneDX file for each project' ($cdx -and $cdx['bomFormat'] -eq 'CycloneDX' -and @($cdx['components']).Count -eq 6 -and @(Get-ChildItem "$cs\sbom" -Filter '*.cdx.json').Count -eq 4)
+    Assert-True  'scan: the CycloneDX file has package addresses' (@($cdx['components'] | Where-Object { $_['purl'] -eq 'pkg:npm/lodash@4.17.15' }).Count -eq 1)
     $py = $byName['py']
     Assert-True  'scan: a Python name is matched in any spelling' (@($py.findings | Where-Object { $_.pkg -eq 'My_Lib' -and $_.sev -eq 'Critical' }).Count -eq 1)
     Assert-True  'scan: a post release is not older than its release' (@($py.findings | Where-Object { $_.pkg -eq 'post' }).Count -eq 0)
@@ -426,7 +431,8 @@ try {
     Assert-True  'scan: a Maven version from a property is found' (@($byName['java'].findings | Where-Object { $_.pkg -eq 'com.example:lib' }).Count -eq 1)
     $rf = @(Get-ChildItem "$cs\results" -Filter '*.json')
     Assert-Equal 'scan: one result file is saved' 1 $rf.Count
-    $back = @(Get-VdCodeResults "$cs\results" 90)
+    $agg = New-VdCodeLibAgg
+    $back = @(Get-VdCodeResults "$cs\results" 90 $agg)
     Assert-True  'results: the saved file is read back' ($back.Count -eq 1 -and @($back[0].projects).Count -eq 4)
     [IO.File]::WriteAllText("$cs\results\bad.json", '{"computer":"<script>x</script>","at":"2026-12-01T00:00:00Z","projects":[{"name":"p","path":"c:\\p","findings":[{"t":"hack","sev":"x"},{"t":"vuln","sev":"<b>","pkg":"a","cve":"not-a-cve","line":"abc"}]}]}')
     [IO.File]::WriteAllText("$cs\results\junk.json", 'not json')
@@ -438,6 +444,31 @@ try {
         $ca = Get-VdCodeAlerts $back $false
         Assert-Equal 'code alerts: one for the known exploited library, one for the malicious package' 2 @($ca).Count
         Assert-Equal 'code alerts: nothing new on the next run' 0 @(Get-VdCodeAlerts $back $false).Count
+        # Approved places for code.
+        Assert-Equal 'approved places: an address is cleaned' 'github.com/contoso' (@(ConvertTo-VdCodeHosts "https://GitHub.com/Contoso/`n") -join ',')
+        Assert-True  'approved places: a project of the organisation passes' (Test-VdCodeApproved 'github.com/contoso/app' @('github.com/contoso'))
+        Assert-True  'approved places: a name that only starts the same does not pass' (-not (Test-VdCodeApproved 'github.com/contoso-evil/app' @('github.com/contoso')))
+        Assert-True  'approved places: * stands for any text' ((Test-VdCodeApproved 'git.contoso.com/team/app' @('*.contoso.com')) -and -not (Test-VdCodeApproved 'git.example.com/team/app' @('*.contoso.com')))
+        Assert-True  'approved places: text that is not a host is refused' ([bool](Test-VdCodeHostsText 'not a host!') -and $null -eq (Test-VdCodeHostsText "github.com/contoso`ndev.azure.com/contoso"))
+        $bjs = @($back[0].projects | Where-Object { $_.name -eq 'js' })[0]
+        Assert-Equal 'approved places: nothing is marked with an empty list' 0 (Set-VdCodeWhere $back @())
+        Assert-Equal 'approved places: one project has a second place that is not approved' 1 (Set-VdCodeWhere $back @('git.example.com/team'))
+        Assert-True  'approved places: the project is marked with that place' ($bjs.out -eq 1 -and $bjs.outAt -eq 'github.com/someone/js')
+        $oa = @(Get-VdCodeAlerts $back $false)
+        Assert-True  'code alerts: a project outside the approved places gives one high alert' ($oa.Count -eq 1 -and $oa[0].sev -eq 'High' -and $oa[0].title -like '*github.com/someone/js*')
+        # The library list: who uses a library.
+        Write-VdCodeData $back $null $false @() @('git.example.com/team') $agg
+        $saved = ConvertFrom-VdJson ([IO.File]::ReadAllText("$cs\code.json"))
+        Assert-True  'library list: the page data has no library lists, only their size' (-not ([IO.File]::ReadAllText("$cs\code.json")).Contains('npm|lodash') -and @($saved['sets'][0]['projects'] | Where-Object { $_['ln'] -eq 6 }).Count -eq 1)
+        $hit = Find-VdCodeLibs 'LODASH'
+        Assert-True  'library list: a library is found in any letter case, with its project' (@($hit.items).Count -eq 1 -and $hit.items[0].ver -eq '4.17.15' -and @($hit.items[0].p) -contains $bjs.i)
+        Assert-Equal 'library list: a version narrows the search' 1 @((Find-VdCodeLibs 'lodash 4.17').items).Count
+        Assert-Equal 'library list: another version gives nothing' 0 @((Find-VdCodeLibs 'lodash@5').items).Count
+        Assert-Equal 'library list: every library of one project' 6 @((Find-VdCodeLibs '' $bjs.i 5000).items).Count
+        [IO.File]::WriteAllText("$cs\results\libs.json", '{"computer":"PC9","at":"2026-12-01T00:00:00Z","projects":[{"name":"p","path":"c:\\p","libs":["npm|ok|1.0.0","<script>","x|y",12,"npm|bad\u0001name|1.0"]}]}')
+        $agg2 = New-VdCodeLibAgg
+        $l9 = @(Get-VdCodeResults "$cs\results" 3650 $agg2 | Where-Object { $_.computer -eq 'PC9' })
+        Assert-True  'library list: entries that are not a library are dropped' ($l9.Count -eq 1 -and $l9[0].projects[0].ln -eq 2 -and $agg2.libs.ContainsKey('npm|ok|1.0.0'))
     } finally { $script:VdData = $savedData2 }
 } finally { Remove-Item $cs -Recurse -Force -ErrorAction SilentlyContinue }
 

@@ -131,6 +131,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
             if ($name -eq 'Sccm.ToolsDatabase' -and $s -and $s -notmatch '^[A-Za-z0-9_-]{1,128}$') { [void]$errors.Add('The CM_SysSupport database name can only use letters, numbers, - and _ (for example TOOLS).'); continue }
             if ($name -eq 'Code.KitPath' -and $s) { $why = Test-VdKitPath $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Code.Folders') { $why = Test-VdCodeFoldersText $s; if ($why) { [void]$errors.Add($why); continue } }
+            if ($name -eq 'Code.ApprovedHosts') { $why = Test-VdCodeHostsText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Alerts.Watch') { $why = Test-VdWatchText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Siem.Server' -and $s -and $s -notmatch '^[A-Za-z0-9._:-]{1,253}$') { [void]$errors.Add('The SIEM server must be a computer name or an IP address.'); continue }
             if ($name -eq 'Snapshot.Path' -and $s) { $why = Test-VdSnapshotPath $s; if ($why) { [void]$errors.Add($why); continue } }
@@ -410,6 +411,16 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             # The code scan results of the last run. Read-only.
             $f = Join-Path $script:VdData 'code.json'
             if (Test-Path $f) { Send-VdFile $Ctx $f -NoCache } else { Send-VdJson $Ctx 200 @{ none = $true } }
+            return
+        }
+        '^/api/code/libs$' {
+            # Which projects use a library, or every library of one project. Read-only.
+            $q = ([string]$req.QueryString['q']).Trim(); $pn = -1
+            $hasP = [int]::TryParse([string]$req.QueryString['project'], [ref]$pn)
+            if (-not $hasP) { $pn = -1 }
+            if ($pn -lt 0 -and ($q.Length -lt 2 -or $q.Length -gt 200)) { Send-VdJson $Ctx 200 @{ ok = $false; error = 'Type at least 2 letters of the library name.' }; return }
+            try { $r = Find-VdCodeLibs $q $pn $(if ($pn -ge 0) { 5000 } else { 500 }); Send-VdJson $Ctx 200 @{ ok = $true; items = $r.items; more = $r.more } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
         '^/api/sign$' {

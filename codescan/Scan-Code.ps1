@@ -7,6 +7,7 @@
     Scan-Code.ps1 C:\Projects\my-app           scans one project, or every project under that folder
     Scan-Code.ps1 -Discover                    finds the projects on this computer and scans them
     Scan-Code.ps1 -Discover -Quiet             the same with no window, for a software deployment tool
+    Scan-Code.ps1 C:\Projects\my-app -Sbom C:\Temp\sbom    also saves the list of libraries as a CycloneDX file
   It reads the advisory files in the "pack" folder next to this script. Nothing is sent to the internet.
   It saves a report you can open, and one result file in the "results" folder next to this script.
 .PARAMETER Path
@@ -25,13 +26,15 @@
   Do not save a result file.
 .PARAMETER PassThru
   Return the result as an object.
+.PARAMETER Sbom
+  Folder for a list of all libraries of each project (SBOM), one CycloneDX JSON file per project.
 #>
 param(
     [Parameter(Position = 0, ValueFromRemainingArguments = $true)][string[]]$Path,
-    [switch]$Discover, [string]$Out, [string]$Pack, [switch]$NoSecrets, [switch]$Quiet, [switch]$NoSave, [switch]$PassThru, [string]$Report
+    [switch]$Discover, [string]$Out, [string]$Pack, [switch]$NoSecrets, [switch]$Quiet, [switch]$NoSave, [switch]$PassThru, [string]$Report, [string]$Sbom
 )
 $ErrorActionPreference = 'Stop'
-$ScanVersion = '1.0'
+$ScanVersion = '1.1'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $Pack) { $Pack = Join-Path $here 'pack' }
 if (-not $Out) { $Out = Join-Path $here 'results' }
@@ -378,19 +381,52 @@ function Find-Projects([string]$Root, [int]$MaxDepth, [bool]$TopLevel) {
     return , $found
 }
 
-function Get-GitRemote([string]$Dir) {
+# Every place this project is pushed to. Call it as @(Get-GitRemotes $dir).
+function Get-GitRemotes([string]$Dir) {
+    $found = New-Object System.Collections.ArrayList
     $cfg = Join-Path (Join-Path $Dir '.git') 'config'
-    if (-not (Test-Path -LiteralPath $cfg)) { return '' }
+    if (-not (Test-Path -LiteralPath $cfg)) { return $found }
     try {
         foreach ($l in [IO.File]::ReadAllLines($cfg)) {
-            if ($l -match '^\s*url\s*=\s*(\S+)') {
+            if ($l -match '^\s*(?:push)?url\s*=\s*(\S+)') {
                 # Keep the host and the path. A user name or token in the address is dropped.
                 $u = $Matches[1] -replace '^[a-z+]+://', '' -replace '^[^@/]+@', '' -replace '\.git$', ''
-                return ($u -replace ':', '/')
+                $u = $u -replace ':', '/'
+                if ($u -and $found -notcontains $u -and $found.Count -lt 5) { [void]$found.Add($u) }
             }
         }
     } catch { }
-    return ''
+    return $found
+}
+
+# The list of libraries as a CycloneDX file (SBOM).
+$PurlType = @{ 'npm' = 'npm'; 'PyPI' = 'pypi'; 'NuGet' = 'nuget'; 'Maven' = 'maven'; 'Go' = 'golang'; 'crates.io' = 'cargo'; 'Packagist' = 'composer'; 'RubyGems' = 'gem'; 'Pub' = 'pub'; 'Hex' = 'hex'; 'GitHub Actions' = 'githubactions'; 'SwiftURL' = 'swift' }
+function Get-Purl([string]$Eco, [string]$Name, [string]$Ver) {
+    $t = $PurlType[$Eco]
+    if (-not $t) { return '' }
+    $n = $Name
+    if ($Eco -eq 'Maven') { $n = $n -replace ':', '/' }
+    elseif ($Eco -eq 'PyPI') { $n = Get-PackageKey $Eco $n }
+    elseif ($Eco -eq 'SwiftURL') { $n = $n -replace '^[a-z]+://', '' -replace '\.git$', '' }
+    $n = (@($n -split '/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/'
+    return "pkg:$t/$n@$([Uri]::EscapeDataString($Ver))"
+}
+function Write-Sbom([string]$Folder, [string]$Name, $Deps, [string]$When, [hashtable]$Used) {
+    if (-not (Test-Path -LiteralPath $Folder)) { New-Item -ItemType Directory -Path $Folder -Force | Out-Null }
+    $comps = New-Object System.Collections.ArrayList
+    foreach ($d in $Deps) {
+        $c = [ordered]@{ type = 'library'; name = $d.name; version = $d.ver }
+        $u = Get-Purl $d.eco $d.name $d.ver
+        if ($u) { $c['purl'] = $u }
+        [void]$comps.Add($c)
+    }
+    $doc = [ordered]@{ bomFormat = 'CycloneDX'; specVersion = '1.5'; version = 1
+        metadata = [ordered]@{ timestamp = $When; tools = @([ordered]@{ name = 'Bworld Secure code scan'; version = $ScanVersion }); component = [ordered]@{ type = 'application'; name = $Name } }
+        components = $comps.ToArray() }
+    $base = ($Name -replace '[^A-Za-z0-9._-]', '_'); $file = $base; $n = 1
+    while ($Used.ContainsKey($file.ToLowerInvariant())) { $n++; $file = "$base-$n" }
+    $Used[$file.ToLowerInvariant()] = 1
+    [IO.File]::WriteAllText((Join-Path $Folder "$file.cdx.json"), ($doc | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
 }
 
 function Scan-Project([string]$Dir) {
@@ -509,6 +545,7 @@ $advisories = @{}; $missing = @()
 foreach ($eco in $wanted.Keys) { $r = Read-Pack $eco $wanted[$eco]; if ($null -eq $r) { $missing += $eco } else { $advisories[$eco] = $r } }
 
 $projects = New-Object System.Collections.ArrayList
+$sbomUsed = @{}; $sbomCount = 0
 foreach ($x in $scans) {
     $findings = New-Object System.Collections.ArrayList
     $ecos = @{}
@@ -527,8 +564,13 @@ foreach ($x in $scans) {
     foreach ($s in $x.scan.secrets) { [void]$findings.Add($s) }
     $pname = [IO.Path]::GetFileName($x.dir)
     if ($pname -in 'src', 'app', 'api', 'web', 'server', 'client', 'backend', 'frontend', 'source') { $up = [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($x.dir)); if ($up) { $pname = "$up\$pname" } }
-    [void]$projects.Add(@{ path = $x.dir; name = $pname; remote = (Get-GitRemote $x.dir); git = (Test-Path -LiteralPath (Join-Path $x.dir '.git')); deps = $x.scan.deps.Count
-        ecos = @($ecos.Keys | Sort-Object); at = $now; findings = $findings.ToArray() })
+    $remotes = @(Get-GitRemotes $x.dir)
+    # Every library and its version, so a library can be looked up later across all projects.
+    $libs = New-Object System.Collections.ArrayList
+    foreach ($d in $x.scan.deps) { if ($libs.Count -ge 5000) { break }; if (-not $d.name.Contains('|')) { [void]$libs.Add("$($d.eco)|$($d.name)|$($d.ver)") } }
+    [void]$projects.Add(@{ path = $x.dir; name = $pname; remote = $(if ($remotes.Count) { $remotes[0] } else { '' }); remotes = $remotes; git = (Test-Path -LiteralPath (Join-Path $x.dir '.git')); deps = $x.scan.deps.Count
+        ecos = @($ecos.Keys | Sort-Object); at = $now; findings = $findings.ToArray(); libs = $libs.ToArray() })
+    if ($Sbom) { try { Write-Sbom $Sbom $pname $x.scan.deps $now $sbomUsed; $sbomCount++ } catch { & $say "The library list of $pname was not saved in $Sbom : $($_.Exception.Message)" } }
 }
 $user = try { [Security.Principal.WindowsIdentity]::GetCurrent().Name } catch { $env:USERNAME }
 $result = @{ v = 1; scanner = $ScanVersion; computer = $env:COMPUTERNAME; user = $user; at = $now; pack = $packMade; projects = $projects.ToArray() }
@@ -605,6 +647,7 @@ if (-not $Quiet) {
     Write-Host "  Malicious packages:            $nMal"
     Write-Host "  Passwords or keys in the code: $nSec"
     if ($missing.Count) { Write-Host "  Not checked, no advisory file: $($missing -join ', ')" }
+    if ($Sbom) { Write-Host "  Library lists (CycloneDX):     $sbomCount files in $Sbom" }
     if ($packMade -and $packMade -lt (Get-Date).ToUniversalTime().AddDays(-7).ToString('yyyy-MM-ddTHH:mm:ssZ')) { Write-Host '  The advisory files are more than 7 days old. Ask your administrator for a newer kit.' }
     if ($Report -and -not $PassThru) { Write-Host "  Report: $Report"; try { Start-Process $Report } catch { } }
 }

@@ -5,6 +5,7 @@
 # data\codepack\<ecosystem>.tsv    one line per package and advisory: name, id, cve, severity, kev, ranges, summary
 # data\codepack\index.json         when the pack was made, and its counts
 # data\code.json                   what the Code tab shows
+# data\code-libs.tsv               every library and version, with the projects that use it
 
 $script:VdCodeEcos = @('npm', 'PyPI', 'NuGet', 'Maven', 'Go', 'crates.io', 'Packagist', 'RubyGems', 'Pub', 'Hex', 'GitHub Actions', 'SwiftURL')
 $script:VdCodePackDir = Join-Path $script:VdData 'codepack'
@@ -195,13 +196,108 @@ function ConvertTo-VdCodeText($V, [int]$Max) {
     if ($s.Length -gt $Max) { $s = $s.Substring(0, $Max) }
     return $s
 }
-function Read-VdCodeResult([string]$File) {
-    if ((Get-Item $File).Length -gt 20MB) { return $null }
+# The list of every library of every project. It can be large, so it is not kept on the projects:
+# each project gets a number, and one table maps "package system|name|version" to the project numbers.
+function New-VdCodeLibAgg { return @{ next = 0; libs = @{} } }
+function Add-VdCodeLibs($Agg, $Proj, $Libs) {
+    if (-not $Agg) { return }
+    $id = [int]$Agg.next; $Agg.next = $id + 1
+    $Proj['i'] = $id
+    $n = 0
+    foreach ($s in @($Libs)) {
+        if ($n -ge 5000) { break }
+        $t = ([string]$s -replace '[\x00-\x1f\x7f]', ' ').Trim()
+        if ($t.Length -gt 280 -or $t -notmatch '^[^|]{1,20}\|.+\|[^|]{1,60}$') { continue }
+        $list = $Agg.libs[$t]
+        if ($null -eq $list) { $list = New-Object 'System.Collections.Generic.List[int]'; $Agg.libs[$t] = $list }
+        $list.Add($id); $n++
+    }
+    $Proj['ln'] = $n
+}
+function Write-VdCodeLibs($Agg) {
+    $file = Join-Path $script:VdData 'code-libs.tsv'
+    $sw = New-Object IO.StreamWriter($file, $false, (New-Object Text.UTF8Encoding($false)))
+    try {
+        foreach ($k in ($Agg.libs.Keys | Sort-Object)) {
+            $a = $k.IndexOf('|'); $b = $k.LastIndexOf('|')
+            $sw.Write($k.Substring(0, $a)); $sw.Write("`t"); $sw.Write($k.Substring($a + 1, $b - $a - 1)); $sw.Write("`t"); $sw.Write($k.Substring($b + 1)); $sw.Write("`t")
+            $sw.Write(($Agg.libs[$k] -join ',')); $sw.Write("`n")
+        }
+    } finally { $sw.Close() }
+}
+# Looks up a library by a part of its name, or lists the libraries of one project. "lodash 4.17" and "lodash@4.17" also give a version.
+function Find-VdCodeLibs([string]$Q, [int]$Project = -1, [int]$Max = 500) {
+    $file = Join-Path $script:VdData 'code-libs.tsv'
+    $exact = New-Object System.Collections.ArrayList; $part = New-Object System.Collections.ArrayList; $more = $false
+    if (-not (Test-Path $file)) { return @{ items = @(); more = $false } }
+    $name = ([string]$Q).Trim(); $ver = ''
+    if ($name -match '^(.*\S)[\s@]+v?(\d[A-Za-z0-9.+_-]*)$') { $name = $Matches[1]; $ver = $Matches[2] }
+    $want = [string]$Project
+    $cmp = [StringComparison]::OrdinalIgnoreCase
+    $sr = New-Object IO.StreamReader($file, [Text.Encoding]::UTF8)
+    try {
+        while ($null -ne ($l = $sr.ReadLine())) {
+            if ($Project -lt 0 -and $l.IndexOf($name, $cmp) -lt 0) { continue }
+            $f = $l.Split("`t")
+            if ($f.Count -lt 4) { continue }
+            $ids = $f[3].Split(',')
+            if ($Project -ge 0) { if ($ids -notcontains $want) { continue } }
+            else {
+                if ($f[1].IndexOf($name, $cmp) -lt 0) { continue }
+                if ($ver -and -not $f[2].StartsWith($ver, $cmp)) { continue }
+            }
+            if (($exact.Count + $part.Count) -ge $Max) { $more = $true; break }
+            $item = @{ eco = $f[0]; name = $f[1]; ver = $f[2]; n = $ids.Count; p = @($ids | Select-Object -First 1000 | ForEach-Object { [int]$_ }) }
+            if ($Project -lt 0 -and ($f[1].Equals($name, $cmp) -or $f[1].EndsWith(":$name", $cmp) -or $f[1].EndsWith("/$name", $cmp))) { [void]$exact.Add($item) } else { [void]$part.Add($item) }
+        }
+    } finally { $sr.Close() }
+    return @{ items = @($exact.ToArray()) + @($part.ToArray()); more = $more }
+}
+
+# Approved places for code: one Git host per line, best with the organisation, such as github.com/contoso. * stands for any text.
+function ConvertTo-VdCodeRemoteKey([string]$Text) {
+    $s = $Text.Trim().ToLowerInvariant() -replace '^[a-z+]+://', '' -replace '^[^@/\\]+@', '' -replace '\.git$', ''
+    return ($s -replace '\\', '/').Trim('/')
+}
+function ConvertTo-VdCodeHosts([string]$Text) {
+    return @(([string]$Text -split '[\r\n;,]+') | ForEach-Object { ConvertTo-VdCodeRemoteKey $_ } | Where-Object { $_ } | Select-Object -Unique -First 100)
+}
+function Test-VdCodeHostsText([string]$Text) {
+    foreach ($h in (ConvertTo-VdCodeHosts $Text)) {
+        if ($h.Length -gt 200 -or $h -notmatch '^[a-z0-9*._-]+(/[a-z0-9*._~%/ -]+)?$') { return "Approved places for code: '$h' is not a Git host. Use one per line, such as github.com/contoso or dev.azure.com/contoso." }
+    }
+    return $null
+}
+function Test-VdCodeApproved([string]$Remote, [string[]]$Patterns) {
+    $r = ConvertTo-VdCodeRemoteKey $Remote
+    foreach ($p in $Patterns) {
+        if ($p.Contains('*')) { if ($r -like $p -or $r -like "$p/*") { return $true } }
+        elseif ($r -eq $p -or $r.StartsWith("$p/")) { return $true }
+    }
+    return $false
+}
+# Marks each project that is pushed to a place that is not approved. With no approved places, nothing is marked.
+function Set-VdCodeWhere($Sets, [string[]]$Patterns) {
+    $n = 0
+    foreach ($s in @($Sets)) {
+        foreach ($p in @($s.projects)) {
+            $p['out'] = 0; $p['outAt'] = ''
+            if (-not $Patterns -or -not $Patterns.Count) { continue }
+            $all = @(@($p['remotes']) + @($p['remote']) | Where-Object { $_ })
+            foreach ($r in $all) { if (-not (Test-VdCodeApproved ([string]$r) $Patterns)) { $p['out'] = 1; $p['outAt'] = [string]$r; $n++; break } }
+        }
+    }
+    return $n
+}
+
+function Read-VdCodeResult([string]$File, $Agg = $null, [string]$Cut = '') {
+    if ((Get-Item $File).Length -gt 40MB) { return $null }
     $j = $null
     try { $j = ConvertFrom-VdJson ([IO.File]::ReadAllText($File)) } catch { return $null }
     if (-not $j -or -not ($j -is [System.Collections.IDictionary]) -or -not $j['projects']) { return $null }
     $at = ConvertTo-VdCodeText $j['at'] 30
     if ($at -notmatch '^\d{4}-\d{2}-\d{2}T') { return $null }
+    if ($Cut -and $at -lt $Cut) { return $null }
     $out = New-Object System.Collections.ArrayList
     foreach ($p in (@($j['projects']) | Select-Object -First 2000)) {
         if (-not ($p -is [System.Collections.IDictionary])) { continue }
@@ -217,28 +313,36 @@ function Read-VdCodeResult([string]$File) {
                 fix = (ConvertTo-VdCodeText $f['fix'] 60); file = (ConvertTo-VdCodeText $f['file'] 260); sum = (ConvertTo-VdCodeText $f['sum'] 200); line = $(try { [int]$f['line'] } catch { 0 }) })
         }
         $pat = ConvertTo-VdCodeText $p['at'] 30
-        [void]$out.Add(@{ path = (ConvertTo-VdCodeText $p['path'] 300); name = (ConvertTo-VdCodeText $p['name'] 120); remote = (ConvertTo-VdCodeText $p['remote'] 200); git = [bool]$p['git']
-            deps = $(try { [int]$p['deps'] } catch { 0 }); ecos = @(@($p['ecos']) | Select-Object -First 20 | ForEach-Object { ConvertTo-VdCodeText $_ 20 }); at = $(if ($pat -match '^\d{4}-\d{2}-\d{2}T') { $pat } else { $at }); findings = $fs.ToArray() })
+        $proj = @{ path = (ConvertTo-VdCodeText $p['path'] 300); name = (ConvertTo-VdCodeText $p['name'] 120); remote = (ConvertTo-VdCodeText $p['remote'] 200); git = [bool]$p['git']
+            deps = $(try { [int]$p['deps'] } catch { 0 }); ecos = @(@($p['ecos']) | Select-Object -First 20 | ForEach-Object { ConvertTo-VdCodeText $_ 20 }); at = $(if ($pat -match '^\d{4}-\d{2}-\d{2}T') { $pat } else { $at }); findings = $fs.ToArray()
+            remotes = @(@($p['remotes']) | Where-Object { $_ } | Select-Object -First 5 | ForEach-Object { ConvertTo-VdCodeText $_ 200 }) }
+        if (-not $proj.remotes.Count -and $proj.remote) { $proj.remotes = @($proj.remote) }
+        Add-VdCodeLibs $Agg $proj $p['libs']
+        [void]$out.Add($proj)
     }
     return @{ computer = (ConvertTo-VdCodeText $j['computer'] 64); user = (ConvertTo-VdCodeText $j['user'] 100); at = $at; pack = (ConvertTo-VdCodeText $j['pack'] 30); projects = $out.ToArray() }
 }
 
 # Reads every result file of a folder. Files older than $KeepDays are left out.
-function Get-VdCodeResults([string]$Folder, [int]$KeepDays) {
+function Get-VdCodeResults([string]$Folder, [int]$KeepDays, $Agg = $null) {
     $list = New-Object System.Collections.ArrayList
     if (-not $Folder -or -not (Test-Path $Folder)) { return $list.ToArray() }
     $cut = (Get-Date).ToUniversalTime().AddDays(-$KeepDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
     foreach ($f in (Get-ChildItem $Folder -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -First 20000)) {
         $r = $null
-        try { $r = Read-VdCodeResult $f.FullName } catch { $r = $null }
-        if ($r -and $r.at -ge $cut) { [void]$list.Add($r) }
+        try { $r = Read-VdCodeResult $f.FullName $Agg $cut } catch { $r = $null }
+        if ($r) { [void]$list.Add($r) }
     }
     return $list.ToArray()
 }
 
 # Sample results for demo runs, so the Code tab is not empty.
-function New-VdDemoCodeResults {
+function New-VdDemoCodeResults($Agg = $null) {
     $now = (Get-Date).ToUniversalTime()
+    $fill = @{ npm = @('react|18.2.0', 'react-dom|18.2.0', 'express|4.18.2', 'typescript|5.3.3', 'vite|5.0.10', 'zod|3.22.4', 'dotenv|16.3.1', 'chalk|5.3.0', 'uuid|9.0.1', 'dayjs|1.11.10')
+        PyPI = @('flask|3.0.0', 'pandas|2.1.4', 'numpy|1.26.2', 'sqlalchemy|2.0.23', 'jinja2|3.1.2', 'openpyxl|3.1.2', 'python-dotenv|1.0.0')
+        NuGet = @('Serilog|3.1.1', 'Dapper|2.1.24', 'Microsoft.Extensions.Logging|8.0.0', 'AutoMapper|12.0.1')
+        Maven = @('org.springframework:spring-core|5.3.31', 'com.fasterxml.jackson.core:jackson-databind|2.15.3', 'org.slf4j:slf4j-api|1.7.36') }
     $at = { param([int]$h) $now.AddHours(-$h).ToString('yyyy-MM-ddTHH:mm:ssZ') }
     $v = { param($eco, $pkg, $ver, $id, $cve, $sev, $kev, $fix, $file, $sum) @{ t = 'vuln'; eco = $eco; pkg = $pkg; ver = $ver; id = $id; cve = $cve; sev = $sev; kev = $kev; fix = $fix; file = $file; sum = $sum; line = 0 } }
     $log4j = & $v 'Maven' 'org.apache.logging.log4j:log4j-core' '2.14.1' 'GHSA-jfh8-c2jp-5v3q' 'CVE-2021-44228' 'Critical' 1 '2.15.0' 'pom.xml' 'Remote code injection in Log4j'
@@ -249,7 +353,11 @@ function New-VdDemoCodeResults {
     $json = & $v 'NuGet' 'newtonsoft.json' '12.0.3' 'GHSA-5crp-9r3c-p9vr' 'CVE-2024-21907' 'High' 0 '13.0.1' 'src\Api\Api.csproj' 'Improper handling of exceptional conditions in Newtonsoft.Json'
     $mal = @{ t = 'malware'; eco = 'npm'; pkg = 'colors-helper-pro'; ver = '1.0.2'; id = 'MAL-2026-0001'; cve = ''; sev = 'Malware'; kev = 0; fix = ''; file = 'package.json'; sum = 'Malicious package'; line = 0 }
     $sec = { param($file, $line, $what) @{ t = 'secret'; eco = ''; pkg = $what; ver = ''; id = ''; cve = ''; sev = 'Secret'; kev = 0; fix = ''; file = $file; sum = $what; line = $line } }
-    $proj = { param($name, $path, $remote, $git, $deps, $ecos, $h, $fs) @{ name = $name; path = $path; remote = $remote; git = $git; deps = $deps; ecos = @($ecos); at = (& $at $h); findings = @($fs) } }
+    $proj = { param($name, $path, $remote, $git, $deps, $ecos, $h, $fs)
+        $p = @{ name = $name; path = $path; remote = $remote; remotes = @($remote | Where-Object { $_ }); git = $git; deps = $deps; ecos = @($ecos); at = (& $at $h); findings = @($fs) }
+        $libs = @(@($fs) | Where-Object { $_.t -ne 'secret' } | ForEach-Object { "$($_.eco)|$($_.pkg)|$($_.ver)" }) + @(@($ecos) | ForEach-Object { $e = $_; $fill[$e] | ForEach-Object { "$e|$_" } })
+        if ($Agg) { Add-VdCodeLibs $Agg $p $libs; $p.deps = $p.ln }
+        $p }
     return @(
         @{ computer = 'WS-10012'; user = 'CONTOSO\avery'; at = (& $at 5); pack = (& $at 20); projects = @(
             (& $proj 'invoice-bot' 'C:\Users\avery\source\invoice-bot' 'github.com/avery-dev/invoice-bot' $true 412 @('npm') 5 @($lodash, $axios, (& $sec '.env' 3 'OpenAI API key'))),
@@ -264,8 +372,9 @@ function New-VdDemoCodeResults {
 }
 
 # Writes data\code.json for the Code tab. $Sets = result sets from the kit folder and from the folders the server scanned itself.
-function Write-VdCodeData($Sets, $Index, [bool]$Demo, [string[]]$Notes) {
-    $out = @{ generated = (Get-VdIsoNow); demo = $Demo; packMade = $(if ($Index) { [string]$Index['made'] } else { '' }); ecos = $(if ($Index) { $Index['ecos'] } else { @{} }); sets = @($Sets); notes = @($Notes) }
+function Write-VdCodeData($Sets, $Index, [bool]$Demo, [string[]]$Notes, [string[]]$Approved = @(), $Agg = $null) {
+    $out = @{ generated = (Get-VdIsoNow); demo = $Demo; packMade = $(if ($Index) { [string]$Index['made'] } else { '' }); ecos = $(if ($Index) { $Index['ecos'] } else { @{} }); sets = @($Sets); notes = @($Notes); approved = @($Approved | Where-Object { $_ }) }
+    if ($Agg) { Write-VdCodeLibs $Agg }
     Write-VdJsonFile (Join-Path $script:VdData 'code.json') $out
 }
 
@@ -281,20 +390,31 @@ function Test-VdCodeFoldersText([string]$Text) {
 }
 
 # Scans the company folders with the same scanner that people get in the kit.
-function Invoke-VdCodeScan([string[]]$Folders) {
+function Invoke-VdCodeScan([string[]]$Folders, $Agg = $null) {
     $scanner = Join-Path $script:VdCodeScanDir 'Scan-Code.ps1'
     $r = & $scanner -Path $Folders -Pack $script:VdCodePackDir -Quiet -NoSave -PassThru
-    if ($r -and $r.projects) { $r.user = 'Company code folders' }
+    if ($r -and $r.projects) {
+        $r.user = 'Company code folders'
+        foreach ($p in $r.projects) { Add-VdCodeLibs $Agg $p $p['libs']; $p.Remove('libs') }
+    }
     return $r
 }
 
-# Alerts for what is new in the code results: a malicious package, or a library with a known exploited CVE.
+# Alerts for what is new in the code results: a malicious package, a library with a known exploited CVE,
+# or a project pushed to a place that is not approved.
 function Get-VdCodeAlerts($Sets, [bool]$Demo) {
     $path = Join-Path $script:VdData $(if ($Demo) { 'code-state-demo.json' } else { 'code-state.json' })
     $prev = Read-VdJsonFile $path
-    $seen = @{}; $new = New-Object System.Collections.ArrayList
+    $seen = @{}; $new = New-Object System.Collections.ArrayList; $outside = New-Object System.Collections.ArrayList
     foreach ($s in @($Sets)) {
         foreach ($p in @($s.projects)) {
+            if ($p['out']) {
+                $k = "out|$($s.computer)|$($p.path)|$($p['outAt'])".ToLowerInvariant()
+                if (-not $seen.ContainsKey($k)) {
+                    $seen[$k] = 1
+                    if (-not ($prev -and $prev['seen'] -and $prev['seen'].ContainsKey($k))) { [void]$outside.Add(@{ s = $s; p = $p }) }
+                }
+            }
             foreach ($f in @($p.findings)) {
                 if ($f.t -ne 'malware' -and -not ($f.t -eq 'vuln' -and $f.kev)) { continue }
                 $k = "$($s.computer)|$($p.path)|$($f.pkg)|$($f.id)".ToLowerInvariant()
@@ -308,6 +428,9 @@ function Get-VdCodeAlerts($Sets, [bool]$Demo) {
             }
         }
     }
+    # Many at once means the list of approved places is new or changed: one alert, not one per project.
+    if ($outside.Count -gt 5) { [void]$new.Add((New-VdEvent 'code' 'High' "$($outside.Count) code projects are pushed to places that are not approved. See the Code tab." @{})) }
+    else { foreach ($o in $outside) { [void]$new.Add((New-VdEvent 'code' 'High' "Project $($o.p.name) on $($o.s.computer) is pushed to $($o.p['outAt']), which is not an approved place" @{ dev = [string]$o.s.computer })) } }
     Write-VdJsonFile $path @{ seen = $seen; at = (Get-VdIsoNow) }
     return $new.ToArray()
 }

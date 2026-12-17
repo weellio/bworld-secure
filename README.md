@@ -299,6 +299,29 @@ The results come back into the kit's `results` folder. The next run reads them, 
 - A project is a folder with a `.git` folder or a library list, such as `package.json`, `requirements.txt` or a `.csproj` file.
 - **Where the code is kept** shows the Git host of each project, for example `github.com`, or that the project has no source control.
 
+### Code pushed outside the company
+
+Name the places where company code may be kept. Bworld Secure then marks every project that is pushed anywhere else, such as a personal account.
+
+1. Open **Settings > Code scan**.
+2. Fill in **Approved places for code**, one per line. Include your organisation, for example `github.com/contoso` or `dev.azure.com/contoso`. `*` stands for any text, for example `*.contoso.com`.
+3. Save, and select **Run now**.
+
+- The **Code** tab counts these projects, marks the place in red, and has a filter for them.
+- A project counts when any place it is pushed to is not approved. A project with two remotes, one of them personal, is marked.
+- A new project outside the approved places raises a high alert. More than five at once give one alert, for example after you change the list.
+- `github.com` alone approves every account on GitHub. Add the organisation.
+- An SSH address can differ from the web address, for example `ssh.dev.azure.com/v3/contoso`. Add both when people use both.
+
+### Find a library, and the list of libraries (SBOM)
+
+Each scan saves the full list of libraries of each project, with versions. When a new flaw in a library makes the news, you know who uses that library in a minute.
+
+- **Find a library** on the **Code** tab: type a part of the name, such as `log4j-core`. Add a version to narrow it, such as `lodash 4.17`. You get every project, computer and owner that uses it, with **Copy computer names** and **Download CSV**.
+- Select a project to download all its libraries as CSV, or as an SBOM in CycloneDX form. Many customers and auditors ask for that file.
+- The scanner can save the same file: `Scan-Code.ps1 C:\Projects\my-app -Sbom C:\Temp\sbom`.
+- A result from a kit older than 1.15.0 has no library list. The project gets one at its next scan.
+
 ## Data checks
 
 After each run, Bworld Secure checks its own data. A yellow box at the top of the page warns when:
@@ -506,6 +529,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `codescan\` | The code scanner that goes into the kit |
 | `data\codepack\` | Library advisories, made from the OSV downloads in `data\cache\osv\` |
 | `data\code.json` | Code scan results for the Code tab |
+| `data\code-libs.tsv` | Every library and version, with the projects that use it |
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
 | `data\digest.json` | Totals from the last email summary, to show what changed |

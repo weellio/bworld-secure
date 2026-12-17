@@ -65,7 +65,7 @@
     limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
-    code: { q: '', only: true, open: null, limit: 200 },
+    code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
   };
 
@@ -1996,6 +1996,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'Enabled', label: 'Check the libraries in code projects', type: 'bool', help: 'Each run downloads the public library advisories (OSV), about 350 MB the first time, and reads the results that came back. The first run takes several minutes longer.' },
       { k: 'KitPath', label: 'Kit folder', type: 'text', help: 'A shared folder, such as \\\\server\\share\\CodeScan. Each run writes the scanner and the advisory files there. People start "Scan my code.cmd" in it, and their results come back into its results folder. Give people Read on the folder and Modify on the results folder only.' },
       { k: 'Folders', label: 'Company code folders', type: 'textarea', help: 'Folders with company repositories that this server can read. One full path per line. They are scanned in each run.' },
+      { k: 'ApprovedHosts', label: 'Approved places for code', type: 'textarea', help: 'Where company code may be pushed. One per line, with your organisation, such as github.com/contoso or dev.azure.com/contoso. Use * for any text. A project that is pushed anywhere else shows as not approved and raises an alert. Leave it empty for no check.' },
       { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
     ], tests: [['codekit', 'Write the kit now']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
@@ -2354,7 +2355,8 @@ body.rpt-doc{margin:28px;background:#fff}
         for (const L of libs.values()) { if (L.mal) c.mal++; else { c.vuln++; if (L.kev) c.kev++; if (L.sev === 'Critical' || L.sev === 'High') c[L.sev]++; else c.other++; } }
         const host = p.remote ? String(p.remote).split('/')[0] : '';
         projects.push({ computer: s.computer || '', user: s.user || '', owner: m ? m[1] : (s.user || ''), name: p.name || '(no name)', path: p.path || '', remote: p.remote || '', host, git: !!p.git, deps: p.deps || 0,
-          ecos: p.ecos || [], at: p.at || s.at, c, libs: Array.from(libs.values()), secrets: fs.filter((f) => f.t === 'secret'), risk: c.mal * 1000 + c.kev * 100 + c.Critical * 10 + c.High * 3 + c.sec * 5 + c.other });
+          ecos: p.ecos || [], at: p.at || s.at, c, libs: Array.from(libs.values()), secrets: fs.filter((f) => f.t === 'secret'), i: p.i == null ? -1 : p.i, ln: p.ln || 0, out: !!p.out, outAt: p.outAt || '',
+          risk: c.mal * 1000 + c.kev * 100 + (p.out ? 50 : 0) + c.Critical * 10 + c.High * 3 + c.sec * 5 + c.other });
       }
     }
     projects.sort((a, b) => b.risk - a.risk || a.name.localeCompare(b.name));
@@ -2373,6 +2375,17 @@ body.rpt-doc{margin:28px;background:#fff}
     }
     return 0;
   }
+  // Package address (purl) for a library list in CycloneDX form.
+  const PURL = { npm: 'npm', PyPI: 'pypi', NuGet: 'nuget', Maven: 'maven', Go: 'golang', 'crates.io': 'cargo', Packagist: 'composer', RubyGems: 'gem', Pub: 'pub', Hex: 'hex', 'GitHub Actions': 'githubactions', SwiftURL: 'swift' };
+  function purl(eco, name, ver) {
+    const t = PURL[eco];
+    if (!t) return '';
+    let n = String(name);
+    if (eco === 'Maven') n = n.replace(/:/g, '/');
+    else if (eco === 'PyPI') n = n.toLowerCase().replace(/[-_.]+/g, '-');
+    else if (eco === 'SwiftURL') n = n.replace(/^[a-z]+:\/\//, '').replace(/\.git$/, '');
+    return `pkg:${t}/${n.split('/').map(encodeURIComponent).join('/')}@${encodeURIComponent(ver)}`;
+  }
   async function renderCode(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>Code scan needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
     view.innerHTML = '<div class="card empty">Loading the code scan...</div>';
@@ -2386,14 +2399,32 @@ body.rpt-doc{margin:28px;background:#fff}
     if (CODE.none) { view.innerHTML = `<div class="card welcome"><h1>Code scan</h1><p>Checks the libraries in your people's own code projects for known vulnerabilities, malicious packages, and passwords left in the code.</p>${howto}</div>`; return; }
     const P = codeModel();
     const st = state.code;
+    if (st.libGen !== CODE.generated) { st.libRes = null; st.libErr = ''; }
+    const approved = CODE.approved || [];
+    const byI = new Map(P.filter((p) => p.i >= 0).map((p) => [p.i, p]));
+    const fileSafe = (s) => String(s).replace(/[^A-Za-z0-9._-]+/g, '_');
+    const projLibs = async (i) => { const r = await fetch(`api/code/libs?project=${i}`, { cache: 'no-store' }).then((x) => x.json()); if (!r.ok) throw new Error(r.error || 'failed'); return r.items || []; };
+    // One row for each library version and project that uses it.
+    const libRows = () => {
+      const out = [];
+      for (const it of (st.libRes || {}).items || []) for (const i of it.p || []) { const p = byI.get(i); if (p) out.push({ it, p }); }
+      return out;
+    };
     const draw = () => {
       const q = st.q.trim().toLowerCase();
-      const rows = P.filter((p) => (!st.only || p.risk > 0) && (!q || `${p.name} ${p.computer} ${p.owner} ${p.remote} ${p.libs.map((l) => l.pkg).join(' ')}`.toLowerCase().includes(q)));
+      const rows = P.filter((p) => (!st.only || p.risk > 0) && (st.where === 'all' || (st.where === 'out' ? p.out : !p.host)) && (!q || `${p.name} ${p.computer} ${p.owner} ${p.remote} ${p.libs.map((l) => l.pkg).join(' ')}`.toLowerCase().includes(q)));
       const sum = (f) => P.reduce((n, p) => n + f(p), 0);
       const computers = new Set(P.map((p) => p.computer)).size;
       const hosts = new Map();
-      for (const p of P) { const h = p.host || (p.git ? 'Git, not pushed anywhere' : 'No source control'); hosts.set(h, (hosts.get(h) || 0) + 1); }
-      const hostChips = Array.from(hosts.entries()).sort((a, b) => b[1] - a[1]).map(([h, n]) => `<span class="chip">${esc(h)}: <b>${fmt(n)}</b></span>`).join(' ');
+      for (const p of P) { const h = p.host || (p.git ? 'Git, not pushed anywhere' : 'No source control'); const e = hosts.get(h) || { n: 0, out: 0 }; e.n++; if (p.out) e.out++; hosts.set(h, e); }
+      const hostChips = Array.from(hosts.entries()).sort((a, b) => b[1].n - a[1].n).map(([h, e]) => `<span class="chip${e.out ? ' chip-bad' : ''}">${esc(h)}: <b>${fmt(e.n)}</b>${e.out ? `, ${fmt(e.out)} not approved` : ''}</span>`).join(' ');
+      const nOut = P.filter((p) => p.out).length;
+      const L = libRows();
+      const libItems = (st.libRes || {}).items || [];
+      const noList = P.filter((p) => p.deps && !p.ln).length;
+      const libBody = L.slice(0, 300).map((r) => `<tr><td><b>${esc(r.it.name)}</b> <span class="muted">${esc(r.it.eco)}</span></td><td>${esc(r.it.ver)}</td><td>${esc(r.p.name)}</td><td>${esc(r.p.computer)}</td><td>${esc(r.p.owner)}</td></tr>`).join('');
+      const libSum = !st.libRes ? '' : !libItems.length ? 'No project uses a library with that name.'
+        : `${fmt(new Set(L.map((r) => r.p.i)).size)} projects on ${fmt(new Set(L.map((r) => r.p.computer)).size)} computers use it, in ${fmt(libItems.length)} ${libItems.length === 1 ? 'version' : 'versions'}.${st.libRes.more ? ' There are more. Type more of the name.' : ''}${L.length > 300 ? ` The first 300 rows show. The CSV has all ${fmt(L.length)}.` : ''}`;
       const num = (n, bad) => (n ? `<b class="${bad ? 'bad' : ''}">${fmt(n)}</b>` : '0');
       const detail = (p) => {
         const libs = p.libs.slice().sort((a, b) => CODE_SEV.indexOf(a.sev) - CODE_SEV.indexOf(b.sev) || b.kev - a.kev || a.pkg.localeCompare(b.pkg));
@@ -2402,9 +2433,11 @@ body.rpt-doc{margin:28px;background:#fff}
           <td>${l.mal ? esc(l.ids[0] || '') : `${fmt(l.n)} ${l.n === 1 ? 'advisory' : 'advisories'}${l.kev ? `, <b class="bad">${fmt(l.kev)} known exploited</b>` : ''} <span class="muted">${esc(l.ids.slice(0, 3).join(', '))}${l.ids.length > 3 ? ' ...' : ''}</span>`}</td><td class="muted">${esc(l.file)}</td></tr>`).join('');
         const srows = p.secrets.map((s) => `<tr><td>${sevHtml('High').replace('>High<', '>Secret<')}</td><td><b>${esc(s.sum)}</b></td><td></td><td>Take it out of the code, and change that password or key.</td><td></td><td class="muted">${esc(s.file)} line ${fmt(s.line)}</td></tr>`).join('');
         return `<div class="code-detail"><div class="muted">${esc(p.path)}${p.remote ? ` · pushed to ${esc(p.remote)}` : ''} · scanned as ${esc(p.user)}</div>
+          ${p.out ? `<div><b class="bad">Not an approved place:</b> ${esc(p.outAt)}. Move this project to an approved place.</div>` : ''}
+          ${p.ln ? `<div class="actions"><button class="ghost small" type="button" data-liblist="${p.i}">Download all ${fmt(p.ln)} libraries (CSV)</button><button class="ghost small" type="button" data-sbom="${p.i}">Download SBOM (CycloneDX)</button></div>` : ''}
           ${lrows || srows ? `<table class="data plan"><thead><tr><th>Severity</th><th>Library</th><th>Version</th><th>What to do</th><th>Why</th><th>Where</th></tr></thead><tbody>${lrows}${srows}</tbody></table>` : '<div class="muted">Nothing found in this project.</div>'}</div>`;
       };
-      const body = rows.slice(0, st.limit).map((p, i) => `<tr data-code="${i}" class="code-row"><td><b>${esc(p.name)}</b></td><td>${esc(p.computer)}</td><td>${esc(p.owner)}</td><td>${esc(p.host || (p.git ? 'Not pushed' : 'No source control'))}</td>
+      const body = rows.slice(0, st.limit).map((p, i) => `<tr data-code="${i}" class="code-row"><td><b>${esc(p.name)}</b></td><td>${esc(p.computer)}</td><td>${esc(p.owner)}</td><td>${p.out ? `<b class="bad" title="Not an approved place">${esc(p.host)}</b>` : esc(p.host || (p.git ? 'Not pushed' : 'No source control'))}</td>
         <td class="num">${fmt(p.deps)}</td><td class="num">${num(p.c.mal, true)}</td><td class="num">${num(p.c.kev, true)}</td><td class="num">${num(p.c.Critical)}</td><td class="num">${num(p.c.High)}</td><td class="num">${num(p.c.other)}</td><td class="num">${num(p.c.sec, true)}</td>
         <td class="nowrap">${esc(String(p.at || '').slice(0, 10))}</td></tr>${st.open === p.computer + '|' + p.path ? `<tr class="code-open"><td colspan="12">${detail(p)}</td></tr>` : ''}`).join('');
       const ecoN = Object.values(CODE.ecos || {}).filter((e) => e && e.rows).length;
@@ -2416,13 +2449,27 @@ body.rpt-doc{margin:28px;background:#fff}
           <div class="tile"><div class="label">Libraries with a known exploited CVE</div><div class="value">${fmt(sum((p) => p.c.kev))}</div><div class="delta">In ${fmt(P.filter((p) => p.c.kev).length)} projects</div></div>
           <div class="tile"><div class="label">Other vulnerable libraries</div><div class="value">${fmt(sum((p) => p.c.vuln - p.c.kev))}</div><div class="delta">${fmt(sum((p) => p.c.Critical))} critical, ${fmt(sum((p) => p.c.High))} high</div></div>
           <div class="tile"><div class="label">Passwords or keys in the code</div><div class="value">${fmt(sum((p) => p.c.sec))}</div><div class="delta">In ${fmt(P.filter((p) => p.c.sec).length)} projects</div></div>
+          ${approved.length ? `<div class="tile"><div class="label">Pushed to a place that is not approved</div><div class="value">${fmt(nOut)}</div><div class="delta ${nOut ? 'bad' : ''}">${nOut ? `On ${fmt(new Set(P.filter((p) => p.out).map((p) => p.computer)).size)} ${new Set(P.filter((p) => p.out).map((p) => p.computer)).size === 1 ? 'computer' : 'computers'}` : 'All in approved places'}</div></div>` : ''}
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>Find a library</h2><span class="sub">Shows every project that uses it. Add a version to narrow it, such as lodash 4.17.</span></div>
+          <form class="actions al-filters" id="cdLibForm">
+            <input id="cdLib" type="search" placeholder="Library name, such as log4j-core" value="${esc(st.lib)}" aria-label="Library name">
+            <button class="primary" id="cdLibGo" type="submit">Find</button>
+            <span class="spacer"></span>
+            ${L.length ? '<button class="ghost" id="cdLibCopy" type="button">Copy computer names</button><button class="ghost" id="cdLibCsv" type="button">Download CSV</button>' : ''}
+          </form>
+          <div class="${st.libErr ? 'bad-text' : 'muted'}" id="cdLibMsg">${esc(st.libErr || libSum)}</div>
+          ${L.length ? `<table class="data" id="cdLibTable"><thead><tr><th>Library</th><th>Version</th><th>Project</th><th>Computer</th><th>Owner</th></tr></thead><tbody>${libBody}</tbody></table>` : ''}
+          ${noList ? `<div class="muted">${fmt(noList)} ${noList === 1 ? 'project has' : 'projects have'} no library list yet. They get one at the next scan with the current kit.</div>` : ''}
         </div>
         <div class="card" style="margin-top:16px">
           <div class="card-head"><h2>Code projects</h2><span class="sub">${fmt(rows.length)} shown of ${fmt(P.length)}.${CODE.packMade ? ` Library advisories from ${esc(String(CODE.packMade).slice(0, 10))}, ${fmt(ecoN)} package systems.` : ''}</span></div>
-          <div class="res-sum">Where the code is kept: ${hostChips || 'no projects yet'}</div>
+          <div class="res-sum">Where the code is kept: ${hostChips || 'no projects yet'}${approved.length ? ` <span class="muted">Approved: ${esc(approved.join(', '))}</span>` : ' <a href="#/settings">Name your approved places</a> to flag code that is pushed anywhere else.'}</div>
           <div class="actions al-filters">
             <input id="cdQ" type="search" placeholder="Search project, computer, owner or library" value="${esc(st.q)}" aria-label="Search code projects">
             <label class="check"><input type="checkbox" id="cdOnly" ${st.only ? 'checked' : ''}> Only projects with something to fix</label>
+            <select id="cdWhere" aria-label="Where the code is kept"><option value="all">Kept anywhere</option>${approved.length ? `<option value="out" ${st.where === 'out' ? 'selected' : ''}>Not in an approved place</option>` : ''}<option value="none" ${st.where === 'none' ? 'selected' : ''}>Not pushed anywhere</option></select>
             <span class="spacer"></span>
             <button class="ghost" id="cdCsv" type="button" ${P.length ? '' : 'disabled'}>Download CSV</button>
           </div>
@@ -2432,16 +2479,46 @@ body.rpt-doc{margin:28px;background:#fff}
         </div>`;
       $('#cdQ', view).addEventListener('input', (ev) => { st.q = ev.target.value; clearTimeout(st.t); st.t = setTimeout(() => { draw(); const el = $('#cdQ', view); el.focus(); el.setSelectionRange(el.value.length, el.value.length); }, 250); });
       $('#cdOnly', view).addEventListener('change', (ev) => { st.only = ev.target.checked; draw(); });
+      $('#cdWhere', view).addEventListener('change', (ev) => { st.where = ev.target.value; draw(); });
+      $('#cdLibForm', view).addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const text = $('#cdLib', view).value.trim();
+        st.lib = text; st.libErr = ''; st.libRes = null;
+        if (text.length < 2) { st.libErr = 'Type at least 2 letters of the library name.'; draw(); return; }
+        $('#cdLibMsg', view).textContent = 'Searching...';
+        try {
+          const r = await fetch('api/code/libs?q=' + encodeURIComponent(text), { cache: 'no-store' }).then((x) => x.json());
+          if (r.ok) { st.libRes = r; st.libGen = CODE.generated; } else st.libErr = r.error || 'Could not search.';
+        } catch (e) { st.libErr = 'Could not search. Reload the page.'; }
+        draw();
+      });
+      if ($('#cdLibCsv', view)) $('#cdLibCsv', view).addEventListener('click', () => csvDownload(`library-${fileSafe(st.lib)}-${today}.csv`, ['Library', 'Package system', 'Version', 'Project', 'Computer', 'Owner', 'Folder', 'Kept at'], L.map((r) => [r.it.name, r.it.eco, r.it.ver, r.p.name, r.p.computer, r.p.owner, r.p.path, r.p.remote])));
+      if ($('#cdLibCopy', view)) $('#cdLibCopy', view).addEventListener('click', () => copyNames(L.map((r) => r.p.computer), $('#cdLibMsg', view)));
+      $$('[data-liblist]', view).forEach((b) => b.addEventListener('click', async () => {
+        const p = byI.get(+b.dataset.liblist);
+        try { const items = await projLibs(p.i); csvDownload(`${fileSafe(p.name)}-libraries.csv`, ['Package system', 'Library', 'Version'], items.map((l) => [l.eco, l.name, l.ver])); } catch (e) { b.textContent = 'Could not load the list'; }
+      }));
+      $$('[data-sbom]', view).forEach((b) => b.addEventListener('click', async () => {
+        const p = byI.get(+b.dataset.sbom);
+        try {
+          const items = await projLibs(p.i);
+          const doc = { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1, metadata: { timestamp: p.at, tools: [{ name: 'Bworld Secure code scan' }], component: { type: 'application', name: p.name } },
+            components: items.map((l) => { const c = { type: 'library', name: l.name, version: l.ver }; const u = purl(l.eco, l.name, l.ver); if (u) c.purl = u; return c; }) };
+          saveFile(`${fileSafe(p.name)}.cdx.json`, new Blob([JSON.stringify(doc, null, 1)], { type: 'application/json' }));
+        } catch (e) { b.textContent = 'Could not load the list'; }
+      }));
       $$('[data-code]', view).forEach((tr) => tr.addEventListener('click', () => { const p = rows[+tr.dataset.code]; const k = p.computer + '|' + p.path; st.open = st.open === k ? null : k; draw(); }));
       if ($('#cdMore', view)) $('#cdMore', view).addEventListener('click', () => { st.limit += 200; draw(); });
       $('#cdCsv', view).addEventListener('click', () => {
         const out = [];
         for (const p of P) {
-          for (const l of p.libs) out.push([p.name, p.computer, p.owner, p.path, p.remote, l.mal ? 'Malicious package' : 'Vulnerable library', l.sev, l.eco, l.pkg, l.ver, l.fix, l.kev ? 'Yes' : 'No', l.ids.join(' '), l.file]);
-          for (const s of p.secrets) out.push([p.name, p.computer, p.owner, p.path, p.remote, 'Password or key in the code', 'Secret', '', s.sum, '', '', '', '', `${s.file} line ${s.line}`]);
-          if (!p.libs.length && !p.secrets.length) out.push([p.name, p.computer, p.owner, p.path, p.remote, 'Nothing found', '', '', '', '', '', '', '', '']);
+          const ok = !approved.length || !p.remote ? '' : p.out ? 'No' : 'Yes';
+          for (const l of p.libs) out.push([p.name, p.computer, p.owner, p.path, p.remote, ok, l.mal ? 'Malicious package' : 'Vulnerable library', l.sev, l.eco, l.pkg, l.ver, l.fix, l.kev ? 'Yes' : 'No', l.ids.join(' '), l.file]);
+          for (const s of p.secrets) out.push([p.name, p.computer, p.owner, p.path, p.remote, ok, 'Password or key in the code', 'Secret', '', s.sum, '', '', '', '', `${s.file} line ${s.line}`]);
+          if (p.out) out.push([p.name, p.computer, p.owner, p.path, p.outAt, 'No', 'Pushed to a place that is not approved', '', '', '', '', '', '', '', '']);
+          if (!p.libs.length && !p.secrets.length && !p.out) out.push([p.name, p.computer, p.owner, p.path, p.remote, ok, 'Nothing found', '', '', '', '', '', '', '', '']);
         }
-        csvDownload(`code-scan-${today}.csv`, ['Project', 'Computer', 'Owner', 'Folder', 'Kept at', 'Finding', 'Severity', 'Package system', 'Library', 'Version', 'Update to', 'Known exploited', 'Advisories', 'Where'], out);
+        csvDownload(`code-scan-${today}.csv`, ['Project', 'Computer', 'Owner', 'Folder', 'Kept at', 'Approved place', 'Finding', 'Severity', 'Package system', 'Library', 'Version', 'Update to', 'Known exploited', 'Advisories', 'Where'], out);
       });
     };
     draw();

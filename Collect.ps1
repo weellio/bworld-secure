@@ -324,8 +324,9 @@ try {
     # Code scan: the library advisory pack, the kit for other people, and the results that came back.
     if ($useDemo -or $cfg.Code.Enabled) {
         try {
-            $codeSets = @(); $codeNotes = @(); $codeIndex = $null
-            if ($useDemo) { $codeSets = @(New-VdDemoCodeResults) }
+            $codeSets = @(); $codeNotes = @(); $codeIndex = $null; $codeAgg = New-VdCodeLibAgg
+            $codeApproved = @(ConvertTo-VdCodeHosts ([string]$cfg.Code.ApprovedHosts))
+            if ($useDemo) { $codeSets = @(New-VdDemoCodeResults $codeAgg); $codeApproved = @('github.com/contoso', 'dev.azure.com/contoso') }
             else {
                 Step 'Code scan: updating the library advisories'
                 $codeIndex = Update-VdCodePack $kev.Map $script:VdPreferCache
@@ -333,7 +334,7 @@ try {
                 if ($kit) {
                     Step 'Code scan: writing the kit and reading the results'
                     try { [void](Publish-VdCodeKit $cfg) } catch { $codeNotes += "The kit was not written: $($_.Exception.Message)"; Write-VdLog "Code scan: kit not written: $($_.Exception.Message)" 'WARN' }
-                    $codeSets += @(Get-VdCodeResults (Join-Path $kit 'results') ([int]$cfg.Code.KeepDays))
+                    $codeSets += @(Get-VdCodeResults (Join-Path $kit 'results') ([int]$cfg.Code.KeepDays) $codeAgg)
                 }
                 $folders = @(ConvertTo-VdCodeFolders ([string]$cfg.Code.Folders))
                 if ($folders.Count) {
@@ -341,14 +342,15 @@ try {
                     $have = @($folders | Where-Object { Test-Path -LiteralPath $_ })
                     foreach ($f in $folders) { if ($have -notcontains $f) { $codeNotes += "Folder not found: $f" } }
                     if ($have.Count) {
-                        try { $own = Invoke-VdCodeScan $have; if ($own) { $codeSets += $own } }
+                        try { $own = Invoke-VdCodeScan $have $codeAgg; if ($own) { $codeSets += $own } }
                         catch { $codeNotes += "The company code folders were not scanned: $($_.Exception.Message)"; Write-VdLog "Code scan: folders not scanned: $($_.Exception.Message)" 'WARN' }
                     }
                 }
             }
-            Write-VdCodeData $codeSets $codeIndex $useDemo $codeNotes
+            $nOut = Set-VdCodeWhere $codeSets $codeApproved
+            Write-VdCodeData $codeSets $codeIndex $useDemo $codeNotes $codeApproved $codeAgg
             $np = 0; foreach ($s in $codeSets) { $np += @($s.projects).Count }
-            Write-VdLog "Code scan: $np projects from $(@($codeSets).Count) computers"
+            Write-VdLog "Code scan: $np projects from $(@($codeSets).Count) computers, $($codeAgg.libs.Count) libraries, $nOut outside approved places"
             $codeEvents = Get-VdCodeAlerts $codeSets $useDemo
             if (@($codeEvents).Count) {
                 Add-VdEvents $codeEvents $useDemo ([int]$cfg.Alerts.KeepDays)

@@ -141,6 +141,10 @@ tr.code-open > td { background: var(--surface-2); padding: 12px 16px; }
 tr.code-open tbody tr { cursor: default; }
 .code-detail table { margin-top: 8px; }
 b.bad { color: var(--critical); }
+.chip-bad { border-color: var(--critical); }
+.bad-text { color: var(--critical); }
+#cdLibTable { margin-top: 10px; }
+#cdWhere { min-width: 190px; }
 .warn-card { border-left: 4px solid var(--warning); margin-bottom: 16px; }
 #alTable th { cursor: default; }
 .al-filters { margin: 0 0 12px; }

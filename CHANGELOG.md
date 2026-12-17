@@ -2,6 +2,13 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.15.0
+- **Code pushed outside the company:** name your approved places in **Settings > Code scan**, such as `github.com/contoso`. The **Code** tab marks every project that is pushed anywhere else, with a count, a filter, and a high alert for each new one.
+- The scanner now reads every place a project is pushed to, not only the first.
+- **Find a library:** each scan saves the full list of libraries of each project. Type a library name on the **Code** tab to see every project, computer and owner that uses it. Copy the computer names or download a CSV.
+- **SBOM:** download all libraries of a project as CSV or as a CycloneDX file. The scanner can save the same file with `-Sbom <folder>`.
+- A project gets its library list at the next scan with the new kit. Select **Run now** once to write the new kit.
+
 ## 1.14.0
 - New **Code scan**: checks the code projects on company computers for vulnerable libraries, known malicious packages, and passwords or keys left in the code. It covers npm, Python, .NET, Java, Go, Rust, PHP, Ruby, Dart, Elixir, Swift and GitHub Actions.
 - **A kit to hand out:** each run writes a scanner and the library advisories to a shared folder. People start `Scan my code.cmd`, pick a folder, and get a report with every fix and a ready request for an AI coding assistant. The scanner sends nothing to the internet.

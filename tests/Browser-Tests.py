@@ -256,6 +256,35 @@ def page_checks(p):
         with pg.expect_download() as dl4:
             pg.click('#cdCsv')
         check('code results download as CSV', dl4.value.suggested_filename.endswith('.csv'))
+        # Approved places and the library list.
+        check('the Code tab counts projects outside the approved places', 'not approved' in pg.inner_text('.tiles'))
+        pg.select_option('#cdWhere', 'out')
+        n_out = pg.locator('#cdTable tbody tr.code-row').count()
+        check('the filter shows only projects outside the approved places (%d)' % n_out, n_out == 1 and pg.locator('#cdTable b.bad[title]').count() == 1)
+        pg.click('#cdTable tbody tr.code-row:first-child')
+        pg.wait_for_selector('.code-detail [data-sbom]', timeout=5000)
+        check('the project says which place is not approved', 'Not an approved place' in pg.inner_text('.code-detail'))
+        with pg.expect_download() as dl5:
+            pg.click('.code-detail [data-sbom]')
+        sbom = json.loads(open(dl5.value.path(), 'rb').read().decode('utf-8'))
+        check('a project downloads its library list as CycloneDX (%d libraries)' % len(sbom.get('components', [])), dl5.value.suggested_filename.endswith('.cdx.json') and sbom.get('bomFormat') == 'CycloneDX' and any(c.get('purl', '').startswith('pkg:npm/lodash@') for c in sbom['components']))
+        with pg.expect_download() as dl6:
+            pg.click('.code-detail [data-liblist]')
+        check('a project downloads its library list as CSV', dl6.value.suggested_filename.endswith('-libraries.csv'))
+        pg.fill('#cdLib', 'axios')
+        pg.click('#cdLibGo')
+        pg.wait_for_selector('#cdLibTable tbody tr', timeout=5000)
+        n_lib = pg.locator('#cdLibTable tbody tr').count()
+        check('Find a library lists the projects that use it (%d)' % n_lib, n_lib == 2 and '2 projects on 2 computers' in pg.inner_text('#cdLibMsg'))
+        with pg.expect_download() as dl7:
+            pg.click('#cdLibCsv')
+        check('the library search downloads as CSV', dl7.value.suggested_filename.startswith('library-axios'))
+        pg.fill('#cdLib', 'no-such-library-xyz')
+        pg.click('#cdLibGo')
+        pg.wait_for_function("() => document.querySelector('#cdLibMsg').textContent.includes('No project uses')", timeout=5000)
+        check('a library nobody uses says so', pg.locator('#cdLibTable').count() == 0)
+        rl = pg.request.get(BASE + 'api/code/libs?q=a')
+        check('a one-letter library search is refused', rl.json().get('ok') is False)
     except Exception as ex:
         check('the Code tab works (%s)' % str(ex).splitlines()[0][:120], False)
 
@@ -347,7 +376,7 @@ def page_checks(p):
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)
     check('Update channel has two choices', pg.evaluate("() => Array.from(document.querySelectorAll('#cfg-Update-Channel option')).map(o => o.value).join()") == 'Release,Branch')
     check('Intune update ring and email on failure settings are present', pg.query_selector('#cfg-Intune-IncludeUpdateRings') is not None and pg.query_selector('#cfg-Email-OnFailure') is not None)
-    check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('[data-test="codekit"]') is not None)
+    check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('#cfg-Code-ApprovedHosts') is not None and pg.query_selector('[data-test="codekit"]') is not None)
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.
