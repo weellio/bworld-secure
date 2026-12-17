@@ -73,6 +73,15 @@ function Remove-VdApiKey([string]$Id) {
     Save-VdApiStore $st.salt $keep
     Write-VdLog "API key '$($gone.name)' removed"
 }
+# Switches one key between masked names and real names. It works at once, also for a tool that is connected.
+function Set-VdApiKeyMask([string]$Id, [bool]$Mask) {
+    $st = Get-VdApiStore
+    $hit = @($st.list | Where-Object { $_.id -eq $Id })
+    if (-not $hit.Count) { throw 'That key is not in the list.' }
+    $hit[0].mask = $Mask
+    Save-VdApiStore $st.salt @($st.list)
+    Write-VdLog "API key '$($hit[0].name)' now gets $(if ($Mask) { 'masked names' } else { 'real names' })"
+}
 # The list for the page. It never holds a key or its hash.
 function Get-VdApiKeyList {
     $used = Read-VdJsonFile $script:VdApiUsagePath

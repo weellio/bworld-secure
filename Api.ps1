@@ -105,6 +105,7 @@ function Invoke-ApiRequest($Ctx) {
             return
         }
         if ($path -in '/logo.png', '/favicon.png', '/favicon.ico') { Send-Bytes $Ctx 200 'image/png' ([IO.File]::ReadAllBytes((Join-Path $web $(if ($path -eq '/logo.png') { 'logo.png' } else { 'favicon.png' })))) $null; return }
+        if ($path -eq '/mcp-bridge.ps1') { Send-Bytes $Ctx 200 'text/plain; charset=utf-8' ([IO.File]::ReadAllBytes((Join-Path $web 'mcp-bridge.ps1'))) @{ 'Content-Disposition' = 'attachment; filename="mcp-bridge.ps1"' }; return }
         if ($path -in '/v1', '/v1/') { Send-Json $Ctx 200 (Get-VdApiIndex $base) $null; return }
         if ($path -eq '/openapi.json') { Send-Json $Ctx 200 (Get-VdOpenApi $base) $null; return }
         if ($path -eq '/v1/health') { Send-Json $Ctx 200 @{ ok = $true; version = $script:VdVersion } $null; return }

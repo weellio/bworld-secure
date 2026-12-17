@@ -68,7 +68,8 @@ The API and MCP address lets other tools and AI assistants read results. It is o
 | Read-only | The API accepts GET, and POST only for MCP messages. No path changes a setting, a file, a device or a deployment. It serves no file from disk except its own help page and logo. |
 | Scope | With **Answer on the network** off, it listens on `127.0.0.1` only. With it on, it listens on HTTPS only. |
 | Sign-in | A key for each caller, 256 random bits. Only the SHA-256 hash is stored. Optional: Windows sign-in (Negotiate) for members of one named group. |
-| Least access | Each key is limited to the areas the administrator ticks. Device names are masked and user names left out unless the administrator unticks it. |
+| Least access | Each key is limited to the areas the administrator ticks. Device names are masked and user names left out unless the administrator switches that key to real names. Each switch is written to the log. |
+| Bridge file | `mcp-bridge.ps1` is an optional script for the computer of an AI tool. It forwards MCP messages to the address with the key. It writes no file and refuses plain HTTP to another computer. |
 | Abuse limits | A rate limit for each caller. An address that sends 20 wrong keys waits 10 minutes. Requests over 1 MB are refused. Optional list of allowed IPv4 ranges. |
 | Browsers | No CORS headers are sent, so a page from another site cannot read an answer. MCP requests with a foreign `Origin` are refused. |
 | Audit | Every request is logged with the time, result, key name, address and what was asked. Keys are never logged. |
@@ -142,7 +143,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 
 ## Checks done
 
-- 261 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, API keys, masked names and MCP messages).
+- 267 unit checks pass (matching logic, JSON, secret encryption, the cleaned run log, the read-only copy, update settings, API keys, masked names and MCP messages).
 - Web server checks:
   - Requests marked as from other sites are refused with 403.
   - A foreign host name (DNS rebinding) is refused with 403.

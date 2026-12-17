@@ -97,7 +97,79 @@
 }</pre>
   </details>
   <details><summary>Claude Desktop</summary>
-    <p>Open Settings, then Developer, then Edit Config. Add this. It needs Node.js on your computer.</p>
+    <p>First <a href="/mcp-bridge.ps1">download the bridge file</a> and save it as <code>C:\Tools\mcp-bridge.ps1</code>. Then open Settings, then Developer, then Edit Config. Add this, save, and start Claude Desktop again.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": {
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Tools\\mcp-bridge.ps1"],
+      "env": { "BWS_URL": "{{BASE}}/mcp", "BWS_KEY": "YOUR_KEY" }
+    }
+  }
+}</pre>
+  </details>
+  <details><summary>Cursor</summary>
+    <p>Put this in the file <code>.cursor/mcp.json</code> of your project, or of your user folder.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": { "url": "{{BASE}}/mcp", "headers": { "Authorization": "Bearer YOUR_KEY" } }
+  }
+}</pre>
+  </details>
+  <details><summary>Windsurf</summary>
+    <p>Open the Windsurf settings, find MCP servers, and select the option to edit the file <code>mcp_config.json</code>. Add this.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": { "serverUrl": "{{BASE}}/mcp", "headers": { "Authorization": "Bearer YOUR_KEY" } }
+  }
+}</pre>
+  </details>
+  <details><summary>Cline</summary>
+    <p>In Cline, open MCP Servers, then Configure. Add this to the file it opens.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": { "type": "streamableHttp", "url": "{{BASE}}/mcp", "headers": { "Authorization": "Bearer YOUR_KEY" } }
+  }
+}</pre>
+  </details>
+  <details><summary>Gemini CLI</summary>
+    <p>Put this in the file <code>settings.json</code>, in the <code>.gemini</code> folder of your user folder.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": { "httpUrl": "{{BASE}}/mcp", "headers": { "Authorization": "Bearer YOUR_KEY" } }
+  }
+}</pre>
+  </details>
+  <details><summary>LM Studio</summary>
+    <p>Open the Program tab, select Install, then Edit mcp.json. Add this.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": { "url": "{{BASE}}/mcp", "headers": { "Authorization": "Bearer YOUR_KEY" } }
+  }
+}</pre>
+  </details>
+  <details><summary>Another tool: it asks for an MCP address</summary>
+    <p>Look for "add an MCP server" or "custom connector". Fill in:</p>
+    <table>
+      <tr><th>Address</th><td><code>{{BASE}}/mcp</code></td></tr>
+      <tr><th>Kind</th><td>HTTP, also called Streamable HTTP</td></tr>
+      <tr><th>Header</th><td><code>Authorization: Bearer YOUR_KEY</code></td></tr>
+    </table>
+  </details>
+  <details><summary>Another tool: it starts a program (Windows)</summary>
+    <p>Some tools cannot use an address. They start a program. <a href="/mcp-bridge.ps1">Download the bridge file</a> and save it as <code>C:\Tools\mcp-bridge.ps1</code>. Then add this to the MCP settings of the tool.</p>
+<pre>{
+  "mcpServers": {
+    "bworld-secure": {
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Tools\\mcp-bridge.ps1"],
+      "env": { "BWS_URL": "{{BASE}}/mcp", "BWS_KEY": "YOUR_KEY" }
+    }
+  }
+}</pre>
+  </details>
+  <details><summary>Another tool: it starts a program (Mac or Linux)</summary>
+    <p>It needs Node.js on that computer. Add this to the MCP settings of the tool.</p>
 <pre>{
   "mcpServers": {
     "bworld-secure": {
@@ -108,12 +180,12 @@
   }
 }</pre>
   </details>
-  <details><summary>Another AI tool</summary>
-    <p>Look for "add an MCP server" or "custom connector". Fill in:</p>
+  <details><summary>Open WebUI, or a tool with no MCP</summary>
+    <p>Add an OpenAPI tool server or a custom connector. In Open WebUI, that is under Settings, then External Tools. Fill in:</p>
     <table>
-      <tr><th>Address</th><td><code>{{BASE}}/mcp</code></td></tr>
-      <tr><th>Kind</th><td>HTTP, also called Streamable HTTP</td></tr>
-      <tr><th>Header</th><td><code>Authorization: Bearer YOUR_KEY</code></td></tr>
+      <tr><th>Address</th><td><code>{{BASE}}</code></td></tr>
+      <tr><th>Description</th><td><code>{{BASE}}/openapi.json</code></td></tr>
+      <tr><th>Sign-in</th><td>Bearer, with your key</td></tr>
     </table>
   </details>
   <h3>Then ask</h3>

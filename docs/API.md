@@ -65,7 +65,7 @@ Each key has two choices:
 
 | Choice | Meaning |
 |---|---|
-| **Mask device and user names** | On by default. Devices show as `device-1a2b3c4d5e`. User and owner names are left out. |
+| **Masked names** or **Real names** | Masked by default. Devices show as `device-1a2b3c4d5e`. User and owner names are left out. Switch a key in the key list at any time. It works at once, with no new key. |
 | **May read** | Vulnerabilities and devices, Alerts, Code scan. Untick what the tool does not need. |
 
 Send the key in a header: `Authorization: Bearer <key>`. The header `X-API-Key: <key>` works too.
@@ -90,6 +90,15 @@ Product names, versions, CVE IDs and counts are not masked.
 
 The assistant must run on a computer that can reach the address. A chat website in the cloud cannot reach a server inside your network.
 
+On the **API** tab, pick your tool under **Your AI tool**. The tab shows the exact text to copy, with your address and key filled in.
+
+| Your tool | How it connects |
+|---|---|
+| Claude Code, VS Code with GitHub Copilot, Cursor, Windsurf, Cline, Gemini CLI, LM Studio | Straight to the MCP address. Copy the example from the tab. |
+| Another tool that asks for an MCP address | Address ending in `/mcp`, kind **HTTP** (also called Streamable HTTP), header `Authorization: Bearer YOUR_KEY` |
+| Claude Desktop, and any tool that starts a program | Through the bridge file. See below. |
+| Open WebUI, Copilot Studio, or a tool with no MCP | Through the OpenAPI description at `/openapi.json`, with the key as a Bearer key |
+
 **Claude Code.** Run once in a terminal:
 
 ```
@@ -110,21 +119,27 @@ claude mcp add --transport http bworld-secure https://server.example:5529/mcp --
 }
 ```
 
-**Claude Desktop.** Open Settings, then Developer, then Edit Config. It needs Node.js on that computer:
+### The bridge file
+
+Some AI tools cannot use an address. They start a program and talk to it. `mcp-bridge.ps1` is that program. It passes each message to Bworld Secure and the answer back. It reads only, keeps nothing and writes no file.
+
+1. Download it from the **API** tab, or from `https://server.example:5529/mcp-bridge.ps1`.
+2. Save it on the computer with the AI tool, for example as `C:\Tools\mcp-bridge.ps1`.
+3. Add this to the MCP settings of the tool. For Claude Desktop: Settings, then Developer, then Edit Config.
 
 ```json
 {
   "mcpServers": {
     "bworld-secure": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "https://server.example:5529/mcp", "--header", "Authorization:${AUTH_HEADER}"],
-      "env": { "AUTH_HEADER": "Bearer YOUR_KEY" }
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\Tools\\mcp-bridge.ps1"],
+      "env": { "BWS_URL": "https://server.example:5529/mcp", "BWS_KEY": "YOUR_KEY" }
     }
   }
 }
 ```
 
-**Another AI tool.** Look for "add an MCP server" or "custom connector". Give it the address ending in `/mcp`, the kind **HTTP** (also called Streamable HTTP), and the header `Authorization: Bearer YOUR_KEY`.
+The bridge needs Windows PowerShell. It refuses to send a key over plain HTTP to another computer. On a Mac or Linux computer, use `npx -y mcp-remote` in its place; the **API** tab has that example too.
 
 Then ask, for example:
 
@@ -230,6 +245,7 @@ Every request is written to `data\api-requests.log`: when, the result, which key
 | `lib\ApiAccess.ps1` | Keys, masked names, allowed addresses |
 | `lib\ApiSetup.ps1` | The one-time setup of the network address |
 | `web\api.html` | The help page |
+| `web\mcp-bridge.ps1` | The bridge file for AI tools that start a program |
 | `data\api-keys.json` | The hashes of the keys, and the secret for masked names |
 | `data\api-requests.log` | The request log. At 5 MB, the old log moves to `api-requests.log.1` and a new one starts. |
 | `data\api-cert.cer` | The public part of a self-signed certificate, for other computers to trust |

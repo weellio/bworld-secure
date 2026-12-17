@@ -420,6 +420,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             $b = Read-VdBody $Ctx
             try {
                 if ([string]$b['action'] -eq 'remove') { Remove-VdApiKey ([string]$b['id']); Send-VdJson $Ctx 200 @{ ok = $true; apiKeys = @(Get-VdApiKeyList) } }
+                elseif ([string]$b['action'] -eq 'names') { Set-VdApiKeyMask ([string]$b['id']) ([bool]$b['mask']); Send-VdJson $Ctx 200 @{ ok = $true; apiKeys = @(Get-VdApiKeyList) } }
                 else {
                     $k = New-VdApiKey ([string]$b['name']) ([bool]$b['mask']) @(foreach ($a in $b['areas']) { [string]$a })
                     Send-VdJson $Ctx 200 @{ ok = $true; key = $k.key; apiKeys = @(Get-VdApiKeyList) }
@@ -431,6 +432,12 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             # The real name behind a masked device name. Only on this computer, like the rest of the page.
             try { Send-VdJson $Ctx 200 @{ ok = $true; name = (Find-VdMaskedName ([string]$req.QueryString['id'])) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/apibridge$' {
+            # The small program for AI tools that cannot use an HTTP address. It holds no key and no data.
+            $Ctx.Response.AddHeader('Content-Disposition', 'attachment; filename="mcp-bridge.ps1"')
+            Send-VdBytes $Ctx 200 'text/plain; charset=utf-8' ([IO.File]::ReadAllBytes((Join-Path $script:VdRoot 'web\mcp-bridge.ps1'))) -NoCache
             return
         }
         '^/api/apicert$' {

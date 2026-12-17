@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.17.0
+- **Real names or masked names, for each key:** switch a key in the key list on the **API** tab at any time. It works at once, and the tool keeps its key.
+- **More AI tools:** pick your tool on the **API** tab and copy its example: Claude Code, Claude Desktop, VS Code with GitHub Copilot, Cursor, Windsurf, Cline, Gemini CLI, LM Studio and Open WebUI.
+- **Bridge file:** for AI tools that cannot use an address and start a program. Download `mcp-bridge.ps1` on the **API** tab. Claude Desktop now needs no Node.js.
+- A tool with no MCP can use the OpenAPI description.
+
 ## 1.16.0
 - **API:** your other tools can now read Bworld Secure data as JSON or CSV: Power BI, Excel, a SIEM, a ticket tool or your own scripts. Switch it on in **Settings > API and MCP**.
 - **MCP:** an AI assistant, such as Claude or GitHub Copilot, can connect and answer questions in plain words. For example: "What should we patch first this week?"

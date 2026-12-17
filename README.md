@@ -343,7 +343,8 @@ Then ask your assistant, for example, *"What should we patch first this week?"* 
 |---|---|
 | Who can connect? | Only programs on the Bworld Secure computer, until you tick **Answer on the network**. Then other computers connect over HTTPS. |
 | What can a key read? | Only what you tick: vulnerabilities and devices, alerts, code scan. |
-| Do names go to the AI? | Not by default. A key masks device names as `device-1a2b3c4d5e` and leaves out user names. You look up the real name on the **API** tab. |
+| Do names go to the AI? | You pick for each key: **Masked names** or **Real names**. Masked is the default: devices show as `device-1a2b3c4d5e` and user names are left out. Switch a key at any time on the **API** tab. |
+| Which AI tools work? | Any tool that speaks MCP. The **API** tab has examples for Claude Code, Claude Desktop, VS Code with GitHub Copilot, Cursor, Windsurf, Cline, Gemini CLI and LM Studio. A bridge file covers tools that start a program. Tools with no MCP use the OpenAPI description. |
 | Can it change anything? | No. There is no path that changes a setting, a device or a deployment. |
 | Where is the help for people who connect? | Open the API address in a browser. That page has the steps and examples, and holds no data. |
 

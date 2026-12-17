@@ -67,7 +67,7 @@
     coverageList: 'notDefender',
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
-    api: { newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
+    api: { tool: 'claude', newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
   };
 
   // ------------------------------------------------------------------ model
@@ -2399,6 +2399,8 @@ body.rpt-doc{margin:28px;background:#fff}
   // ------------------------------------------------------------------ api
   // The read-only API and MCP address: is it on, its address, the keys, and how to connect a tool. The keys are made and removed here.
   let APIS = null;
+  const AI_TOOLS = [['claude', 'Claude Code'], ['desktop', 'Claude Desktop'], ['vscode', 'VS Code with GitHub Copilot'], ['cursor', 'Cursor'], ['windsurf', 'Windsurf'], ['cline', 'Cline'], ['gemini', 'Gemini CLI'], ['lmstudio', 'LM Studio'],
+    ['http', 'Another tool: it asks for an MCP address'], ['stdio', 'Another tool: it starts a program (Windows)'], ['node', 'Another tool: it starts a program (Mac or Linux)'], ['openapi', 'Open WebUI, or a tool with no MCP']];
   const API_AREAS = [['vuln', 'Vulnerabilities and devices'], ['alerts', 'Alerts'], ['code', 'Code scan']];
   async function copyText(text, btn) {
     let ok = false;
@@ -2418,18 +2420,33 @@ body.rpt-doc{margin:28px;background:#fff}
     const draw = () => {
       const A = APIS;
       const base = A.address, mcp = base + '/mcp', key = st.newKey || 'YOUR_KEY';
+      const hdr = `Bearer ${key}`, js = (o) => JSON.stringify(o, null, 2), plain = { url: mcp, headers: { Authorization: hdr } };
+      const bridge = { command: 'powershell', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'C:\\Tools\\mcp-bridge.ps1'], env: { BWS_URL: mcp, BWS_KEY: key } };
+      // For each AI tool: where the text goes, the text, and whether it needs the bridge file.
+      const AI = {
+        claude: ['Run this once in a terminal:', `claude mcp add --transport http bworld-secure ${mcp} --header "Authorization: ${hdr}"`],
+        desktop: ['Open Settings, then Developer, then Edit Config. Add this, save, and start Claude Desktop again:', js({ mcpServers: { 'bworld-secure': bridge } }), true],
+        vscode: ['Put this in the file .vscode/mcp.json, or in your user MCP settings:', js({ servers: { 'bworld-secure': { type: 'http', ...plain } } })],
+        cursor: ['Put this in the file .cursor/mcp.json of your project, or of your user folder:', js({ mcpServers: { 'bworld-secure': plain } })],
+        windsurf: ['Open the Windsurf settings, find MCP servers, and select the option to edit the file mcp_config.json. Add this:', js({ mcpServers: { 'bworld-secure': { serverUrl: mcp, headers: { Authorization: hdr } } } })],
+        cline: ['In Cline, open MCP Servers, then Configure. Add this to the file it opens:', js({ mcpServers: { 'bworld-secure': { type: 'streamableHttp', ...plain } } })],
+        gemini: ['Put this in the file settings.json, in the .gemini folder of your user folder:', js({ mcpServers: { 'bworld-secure': { httpUrl: mcp, headers: { Authorization: hdr } } } })],
+        lmstudio: ['In LM Studio, open the Program tab, select Install, then Edit mcp.json. Add this:', js({ mcpServers: { 'bworld-secure': plain } })],
+        http: ['Look for "add an MCP server" or "custom connector", and fill in:', `Address:  ${mcp}\nHeader:   Authorization: ${hdr}\nKind:     HTTP (also called Streamable HTTP)`],
+        stdio: ['Use this where the tool asks for a command, or add it to its MCP settings file:', js({ mcpServers: { 'bworld-secure': bridge } }), true],
+        node: ['It needs Node.js on that computer. Add this to the MCP settings file of the tool:', js({ mcpServers: { 'bworld-secure': { command: 'npx', args: ['-y', 'mcp-remote', mcp, '--header', 'Authorization:${AUTH_HEADER}'], env: { AUTH_HEADER: hdr } } } })],
+        openapi: ['Add an OpenAPI tool server or a custom connector. In Open WebUI, that is under Settings, then External Tools. Fill in:', `Address:        ${base}\nDescription:    ${base}/openapi.json\nSign-in:        Bearer\nKey:            ${key}`],
+      };
+      if (!AI[st.tool]) st.tool = 'claude';
       const snips = {
-        claude: `claude mcp add --transport http bworld-secure ${mcp} --header "Authorization: Bearer ${key}"`,
-        vscode: JSON.stringify({ servers: { 'bworld-secure': { type: 'http', url: mcp, headers: { Authorization: `Bearer ${key}` } } } }, null, 2),
-        desktop: JSON.stringify({ mcpServers: { 'bworld-secure': { command: 'npx', args: ['-y', 'mcp-remote', mcp, '--header', 'Authorization:${AUTH_HEADER}'], env: { AUTH_HEADER: `Bearer ${key}` } } } }, null, 2),
-        other: `Address:  ${mcp}\nHeader:   Authorization: Bearer ${key}\nKind:     HTTP (also called Streamable HTTP)`,
+        ai: AI[st.tool][1],
         curl: `curl -H "Authorization: Bearer ${key}" "${base}/v1/summary"`,
         ps: `$key = '${key}'\nInvoke-RestMethod -Uri '${base}/v1/fixfirst?limit=5' -Headers @{ Authorization = "Bearer $key" }`,
         csv: `${base}/v1/devices?format=csv&limit=5000`,
       };
-      const snip = (id) => `<div class="snip"><pre class="log">${esc(snips[id])}</pre><button class="ghost small" type="button" data-copy="${id}">Copy</button></div>`;
+      const snip = (id) => `<div class="snip"><pre class="log" id="snip-${id}">${esc(snips[id])}</pre><button class="ghost small" type="button" data-copy="${id}">Copy</button></div>`;
       const state1 = !A.enabled ? ['Off', 'muted'] : A.running ? [A.network ? 'On, answers on the network' : 'On, answers on this computer only', 'ok-text'] : ['Switched on, but not running', 'bad-text'];
-      const keyRows = (A.apiKeys || []).map((k) => `<tr><td><b>${esc(k.name)}</b></td><td>${k.mask ? 'Masked' : 'Real names'}</td><td>${esc((k.areas || []).map((a) => (API_AREAS.find((x) => x[0] === a) || [a, a])[1]).join(', '))}</td>
+      const keyRows = (A.apiKeys || []).map((k) => `<tr><td><b>${esc(k.name)}</b></td><td><select data-keynames="${esc(k.id)}" data-keyname="${esc(k.name)}" aria-label="Device and user names for ${esc(k.name)}"><option value="1" ${k.mask ? 'selected' : ''}>Masked names</option><option value="0" ${k.mask ? '' : 'selected'}>Real names</option></select></td><td>${esc((k.areas || []).map((a) => (API_AREAS.find((x) => x[0] === a) || [a, a])[1]).join(', '))}</td>
         <td class="nowrap">${esc(String(k.created || '').slice(0, 10))}</td><td class="nowrap">${k.lastUsed ? esc(new Date(k.lastUsed).toLocaleString()) : 'Never'}</td><td><button class="ghost small" type="button" data-keydel="${esc(k.id)}" data-keyname="${esc(k.name)}">Remove</button></td></tr>`).join('');
       const tools = (A.tools || []).map((t) => `<tr><td class="mono">${esc(t.name)}</td><td class="mono">${esc(t.path)}</td><td>${esc(t.desc)}</td><td>${esc((API_AREAS.find((x) => x[0] === t.area) || [0, t.area])[1])}</td></tr>`).join('');
       const recent = (A.recent || []).map((l) => l.split('\t')).filter((p) => p.length >= 5).map((p) => `<tr><td class="nowrap">${esc(new Date(p[0]).toLocaleString())}</td><td>${p[1] === '200' || p[1] === '202' ? 'OK' : `<b class="bad">${esc(p[1])}</b>`}</td><td>${esc(p[2])}</td><td class="mono">${esc(p[3])}</td><td>${esc(p[4])}</td></tr>`).join('');
@@ -2461,14 +2478,13 @@ body.rpt-doc{margin:28px;background:#fff}
             <button class="primary" id="apiKeyGo" type="submit">Make a key</button>
           </form>
           <div class="bad-text" id="apiKeyErr" aria-live="polite">${esc(st.err)}</div>
-          <p class="muted">Keep <b>Mask device and user names</b> on for an AI assistant in the cloud. What the assistant reads goes to its provider. Masked names look like device-1a2b3c4d5e, and you can look up the real name below.</p>
+          <p class="muted">Pick <b>Masked names</b> or <b>Real names</b> for each key, and change it in the list at any time. It works at once. Keep masked names for an AI assistant in the cloud: what the assistant reads goes to its provider. Masked names look like device-1a2b3c4d5e, and you can look up the real name below.</p>
         </div>
         <div class="card" style="margin-top:16px">
           <div class="card-head"><h2>Connect an AI assistant (MCP)</h2><span class="sub">The assistant must run on a computer that can reach the address above.</span></div>
-          <details open><summary>Claude Code</summary><p>Run this once in a terminal:</p>${snip('claude')}</details>
-          <details><summary>VS Code with GitHub Copilot</summary><p>Put this in <span class="mono">.vscode/mcp.json</span>, or in your user MCP settings:</p>${snip('vscode')}</details>
-          <details><summary>Claude Desktop</summary><p>Open Settings, then Developer, then Edit Config. Add this. It needs Node.js on that computer:</p>${snip('desktop')}</details>
-          <details><summary>Another AI tool</summary><p>Look for "add an MCP server" or "custom connector", and fill in:</p>${snip('other')}</details>
+          <div class="actions al-filters"><label>Your AI tool <select id="apiTool">${AI_TOOLS.map(([v, l]) => `<option value="${v}" ${st.tool === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+          ${AI[st.tool][2] ? '<p id="apiBridge">First <a href="api/apibridge">download the bridge file</a> and save it as <span class="mono">C:\\Tools\\mcp-bridge.ps1</span> on the computer with the AI tool. Use another folder if you like, and change the path below to match.</p>' : ''}
+          <p>${esc(AI[st.tool][0])}</p>${snip('ai')}
           <p>Then ask, for example: <i>Which servers still have a known exploited vulnerability?</i> or <i>What should we patch first this week?</i></p>
         </div>
         <div class="card" style="margin-top:16px">
@@ -2498,6 +2514,14 @@ body.rpt-doc{margin:28px;background:#fff}
         if (r && r.ok) { st.newKey = r.key; st.err = ''; st.keyName = ''; APIS.apiKeys = r.apiKeys; } else { st.err = (r && r.error) || 'The key was not made.'; }
         draw();
       });
+      $('#apiTool', view).addEventListener('change', (ev) => { st.tool = ev.target.value; draw(); });
+      $$('[data-keynames]', view).forEach((sel) => sel.addEventListener('change', async () => {
+        const mask = sel.value === '1';
+        if (!mask && !confirm(`Give real device and user names to "${sel.dataset.keyname}"? If this is an AI assistant, those names go to its provider.`)) { draw(); return; }
+        const r = await api('api/apikeys', { action: 'names', id: sel.dataset.keynames, mask });
+        if (r && r.ok) { APIS.apiKeys = r.apiKeys; st.err = ''; } else { st.err = (r && r.error) || 'The key was not changed.'; }
+        draw();
+      }));
       $$('[data-keydel]', view).forEach((b) => b.addEventListener('click', async () => {
         if (!confirm(`Remove the key "${b.dataset.keyname}"? The tool that uses it stops working.`)) return;
         const r = await api('api/apikeys', { action: 'remove', id: b.dataset.keydel });

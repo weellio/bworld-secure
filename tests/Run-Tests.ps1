@@ -597,6 +597,21 @@ try {
     Assert-True  'addresses: a wrong line is reported' ([bool](Test-VdIpRulesText "10.20.0.0/16`nnot-an-address"))
     Assert-True  'addresses: a good list passes the check' ($null -eq (Test-VdIpRulesText "10.20.0.0/16`n10.1.2.3"))
 
+    # Real names or masked names can be switched for a key at any time.
+    Set-VdApiKeyMask $k2.id $false
+    $sw1 = Test-VdApiKey $k2.key
+    Assert-True  'names: a key switched to real names gets real names' ($sw1.mask -eq $false -and (Invoke-VdApiTool 'search_devices' @{} @{ name = 'k'; mask = [bool]$sw1.mask; areas = @($sw1.areas) }).data.items[0].name -notlike 'device-*')
+    Set-VdApiKeyMask $k2.id $true
+    Assert-True  'names: and back to masked names' ((Test-VdApiKey $k2.key).mask -eq $true)
+    Assert-True  'names: the switch keeps the key and its areas' ((Test-VdApiKey $k2.key).name -eq 'Unit test masked' -and @((Test-VdApiKey $k2.key).areas).Count -eq 1)
+    $nokey = ''; try { Set-VdApiKeyMask 'nothere' $false } catch { $nokey = $_.Exception.Message }
+    Assert-True  'names: an unknown key is refused' ([bool]$nokey)
+    # The bridge for AI tools that start a program.
+    $br = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\web\mcp-bridge.ps1'))
+    Assert-True  'bridge: refuses to send a key over plain HTTP to another computer' ($br.Contains("use an https:// address"))
+    $bp = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $root 'web\mcp-bridge.ps1') + '"'), '-Url', 'http://server.example:5529/mcp', '-Key', 'bws_x') -WindowStyle Hidden -Wait -PassThru
+    Assert-Equal 'bridge: ends with code 2 for such an address' 2 $bp.ExitCode
+
     # Removing a key.
     Remove-VdApiKey $k1.id
     Assert-True  'keys: a removed key stops working' ($null -eq (Test-VdApiKey $k1.key))

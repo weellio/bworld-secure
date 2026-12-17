@@ -154,6 +154,7 @@ b.bad { color: var(--critical); }
 .snip pre { flex: 1; margin: 0; white-space: pre-wrap; word-break: break-all; user-select: all; }
 .ok-text { color: var(--good-ink); font-weight: 600; }
 #apiTools td, #apiRecent td { vertical-align: top; }
+#apiTool { min-width: 300px; margin-left: 6px; }
 .bad-text { color: var(--critical); }
 #cdLibTable { margin-top: 10px; }
 #cdWhere { min-width: 190px; }
