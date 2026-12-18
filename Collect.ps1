@@ -58,6 +58,15 @@ try {
     $nvd = Get-VdNvd $cfg
     Write-VdLog "NVD: $($nvd.Map.Count) CVEs with product data"
 
+    # New CVEs wait days or weeks for NVD product data. The CVE record itself has it on the first day.
+    $cveorg = @{ Enabled = $false; Added = 0; Filled = 0; Days = 0; Errors = @() }
+    if ($cfg.General.CveOrgEnabled) {
+        Step 'Downloading CVE.org product data for new CVEs'
+        try { $cveorg = Get-VdCveOrg -Cfg $cfg -NvdMap $nvd.Map -MsrcVulns $msrc.Vulns }
+        catch { $cveorg.Enabled = $true; $cveorg.Errors = @($_.Exception.Message); Write-VdLog "CVE.org failed: $($_.Exception.Message)" 'WARN' }
+        Write-VdLog "CVE.org: $($cveorg.Days) daily files read. $($cveorg.Added) new CVEs that NVD has not listed yet, and product data for $($cveorg.Filled) CVEs that NVD lists without any"
+    }
+
     # ---- inventory sources (Defender last, so it merges onto SCCM and Intune devices)
     $sources = New-Object System.Collections.ArrayList
     $srcStatus = New-Object System.Collections.ArrayList
@@ -130,7 +139,7 @@ try {
         if ($null -eq $cvss -and $dm -and $dm.cvss) { $cvss = [double]$dm.cvss }
         if ($sev -eq 'Unknown' -and $null -ne $cvss) { $sev = ConvertTo-VdSeverity '' $cvss }
         if (-not $sevRank.ContainsKey($sev)) { $sev = 'Unknown' }
-        $src = @(); if ($ms) { $src += 'msrc' }; if ($nv) { $src += 'nvd' }; if ($kv) { $src += 'kev' }; if ($dm) { $src += 'defender' }
+        $src = @(); if ($ms) { $src += 'msrc' }; if ($nv) { $src += $(if ([string]$nv['via'] -eq 'cveorg') { 'cveorg' } else { 'nvd' }) }; if ($kv) { $src += 'kev' }; if ($dm) { $src += 'defender' }
         $prod = if ($ms -and $ms.products.Count) { (@($ms.products.Keys) | Sort-Object | Select-Object -First 3) -join '; ' } elseif ($kv) { "$($kv.vendor) $($kv.product)" } else { '' }
         $dx = if ($dm) { [string]$dm.expl } else { '' }
         # A variable keeps a one-item list as a list; $(if ...) would unwrap it to a plain value.
@@ -276,6 +285,7 @@ try {
             kev = @{ count = $kev.Map.Count; version = $kev.Version; cached = $kev.FromCache; error = $kev.Error }
             msrc = @{ docs = @($msrc.Docs | ForEach-Object { $_.title }); cves = $msrc.Vulns.Count; errors = @($msrc.Errors) }
             nvd = @{ count = $nvd.Map.Count; errors = @($nvd.Errors); cached = @($nvd.Cached); recentDays = [int]$cfg.General.NvdRecentDays }
+            cveorg = @{ enabled = [bool]$cveorg.Enabled; added = [int]$cveorg.Added; filled = [int]$cveorg.Filled; errors = @($cveorg.Errors) }
             epss = @{ date = $epss.Date; error = $epss.Error }
         }
         sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()

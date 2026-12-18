@@ -684,6 +684,106 @@ try {
     Assert-True  'settings: the API is off and not on the network in a new install' ($dc.Api.Enabled -eq $false -and $dc.Api.Network -eq $false)
 } finally { $script:VdData = $savedData3; $script:VdQModel = $null; $script:VdApiStore = $null; Remove-Item $as -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---------------------------------------------------------------- CVE.org product data
+Write-Host 'CVE.org product data'
+function New-TestAffected([string]$Vendor, [string]$Product, $Versions) { return @{ vendor = $Vendor; product = $Product; versions = @($Versions) } }
+function Get-TestRows($Affected) { return ((ConvertTo-VdCveOrgRows @($Affected)) | ForEach-Object { "$($_.part) $($_.vendor):$($_.product) ver=$($_.ver) from=$($_.vsi) before=$($_.vee) upto=$($_.vei)" }) -join ' ; ' }
+
+Assert-Equal 'cve.org: Chrome style, the version repeats the fixed version' 'a google:chrome ver=* from= before=159.0.8154.107 upto=' (Get-TestRows (New-TestAffected 'Google' 'Chrome' @{ version = '159.0.8154.107'; status = 'affected'; lessThan = '159.0.8154.107'; versionType = 'custom' }))
+Assert-Equal 'cve.org: a start and an end make a range' 'a acme_inc:pdf_studio ver=* from=2.0 before=2.4.1 upto=' (Get-TestRows (New-TestAffected 'Acme, Inc.' 'PDF Studio' @{ version = '2.0'; status = 'affected'; lessThan = '2.4.1'; versionType = 'semver' }))
+Assert-Equal 'cve.org: a start of 0 is no start' 'a acme:tool ver=* from= before= upto=3.1' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = '0'; status = 'affected'; lessThanOrEqual = '3.1' }))
+Assert-Equal 'cve.org: one exact version' 'a acme:tool ver=1.2.3 from= before= upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'v1.2.3'; status = 'affected' }))
+Assert-Equal 'cve.org: a range written as text' 'a acme:tool ver=* from= before=4.0 upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'prior to 4.0'; status = 'affected' }))
+Assert-Equal 'cve.org: every later version' 'a acme:tool ver=* from=5.0 before= upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = '5.0'; status = 'affected'; lessThan = '*' }))
+Assert-Equal 'cve.org: a fixed version is not a vulnerable one' '' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = '4.0'; status = 'unaffected' }))
+Assert-Equal 'cve.org: no version to compare, no row' '' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' }))
+Assert-Equal 'cve.org: source code commits are skipped' '' (Get-TestRows (New-TestAffected 'Linux' 'Linux' @{ version = '1da177e4c3f4'; status = 'affected'; lessThan = '9f2a1b3c4d5e'; versionType = 'git' }))
+Assert-Equal 'cve.org: a product called n/a is skipped' '' (Get-TestRows (New-TestAffected 'Acme' 'n/a' @{ version = '1.0'; status = 'affected' }))
+Assert-Equal 'cve.org: Apple systems become system rows' 'o apple:iphone_os ver=* from= before=26.2 upto= ; o apple:ipados ver=* from= before=26.2 upto=' (Get-TestRows (New-TestAffected 'Apple' 'iOS and iPadOS' @{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }))
+
+$lineRows = @((ConvertTo-VdCveOrgRows @((New-TestAffected 'Apple' 'macOS' @(@{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }, @{ version = 'unspecified'; status = 'affected'; lessThan = '14.8.3' }, @{ version = 'unspecified'; status = 'affected'; lessThan = '15.7.3' })))) | ForEach-Object { "$($_.part) $($_.product) from=$($_.vsi) before=$($_.vee)" } | Sort-Object)
+Assert-Equal 'cve.org: one end per release line, each line gets its own start' 'o macos from= before=14.8.3 ; o macos from=15 before=15.7.3 ; o macos from=26 before=26.2' ($lineRows -join ' ; ')
+$br = ConvertTo-VdCveOrgRows @((New-TestAffected 'Apple' 'macOS' @(@{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }, @{ version = 'unspecified'; status = 'affected'; lessThan = '15.7.3' })))
+$isVuln = { param($v) [bool](@($br | Where-Object { (Test-VdCpeVersion $_ $v) -eq 'c' }).Count) }
+Assert-Equal 'cve.org: a patched older line is not vulnerable, an unpatched one is' 'False True True False True' "$(& $isVuln '15.7.3') $(& $isVuln '15.6') $(& $isVuln '26.1') $(& $isVuln '26.2') $(& $isVuln '13.5')"
+Assert-Equal 'cve.org: two ends in the same minor line, the next line starts at its minor' 'from= before=2.4.10 ; from=2.5 before=2.5.3' (((ConvertTo-VdCveOrgRows @((New-TestAffected 'Acme' 'Tool' @(@{ version = '0'; status = 'affected'; lessThan = '2.5.3' }, @{ version = '0'; status = 'affected'; lessThan = '2.4.10' })))) | ForEach-Object { "from=$($_.vsi) before=$($_.vee)" } | Sort-Object) -join ' ; ')
+function New-TestRecord([string]$Id, [string]$Published, $Affected, $CnaScore, $AdpScore) {
+    $cna = @{ affected = @($Affected); descriptions = @(@{ lang = 'en'; value = "Test record $Id" }) }
+    if ($null -ne $CnaScore) { $cna.metrics = @(@{ cvssV3_1 = @{ baseScore = $CnaScore; baseSeverity = '' } }) }
+    $rec = @{ cveMetadata = @{ cveId = $Id; state = 'PUBLISHED'; datePublished = $Published }; containers = @{ cna = $cna } }
+    if ($null -ne $AdpScore) { $rec.containers.adp = @(@{ title = 'CISA ADP Vulnrichment'; metrics = @(@{ cvssV3_1 = @{ baseScore = $AdpScore; baseSeverity = 'CRITICAL' } }) }) }
+    return $rec
+}
+$recent = (Get-Date).ToUniversalTime().AddDays(-3).ToString('yyyy-MM-ddTHH:mm:ss.000Z')
+$chrome = New-TestAffected 'Google' 'Chrome' @{ version = '159.0.8154.107'; status = 'affected'; lessThan = '159.0.8154.107' }
+$recs = @(
+    (New-TestRecord 'CVE-2099-0001' $recent $chrome $null 9.6),                                   # scored by CISA only, like a new Chrome CVE
+    (New-TestRecord 'CVE-2099-0002' $recent (New-TestAffected 'Acme' 'Tool' @{ version = '1.0'; status = 'affected'; lessThan = '2.0' }) 5.0 $null),   # medium
+    (New-TestRecord 'CVE-2099-0003' $recent (New-TestAffected 'Acme' 'Tool' @{ version = '1.0'; status = 'affected'; lessThan = '2.0' }) $null $null),  # no score
+    (New-TestRecord 'CVE-2099-0004' '2020-01-01T00:00:00.000Z' $chrome 9.8 $null),              # old record that was edited
+    (New-TestRecord 'CVE-2099-0005' $recent (New-TestAffected '7-Zip' '7-Zip' @{ version = '0'; status = 'affected'; lessThan = '26.00' }) 8.1 $null),
+    (New-TestRecord 'CVE-2099-0006' $recent (New-TestAffected 'Contoso' 'Widget' @{ version = '0'; status = 'affected'; lessThan = '3.0' }) 9.1 $null),
+    (New-TestRecord 'CVE-2099-0008' $recent (New-TestAffected 'Apple' 'macOS' @(@{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }, @{ version = 'unspecified'; status = 'affected'; lessThan = '15.7.3' })) 7.8 $null),
+    (New-TestRecord 'CVE-2099-0007' $recent (New-TestAffected 'Microsoft' 'Office' @{ version = '16.0.0'; status = 'affected'; lessThan = '16.0.5000' }) 8.8 $null)
+)
+$one = ConvertTo-VdCveOrgCompact (ConvertFrom-VdJson (ConvertTo-VdJson $recs[0])) ((Get-Date).AddDays(-125))
+Assert-Equal 'cve.org: the CISA score is used when the publisher gives none' 'Critical 9.6' "$($one.sev) $($one.cvss)"
+
+$savedCache = $script:VdCache; $savedPrefer = $script:VdPreferCache
+$cz = Join-Path ([IO.Path]::GetTempPath()) ("bws-cveorg-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $cz | Out-Null
+try {
+    # A daily file like the one CVE.org publishes, read by the compiled reader and by the PowerShell reader.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $src = Join-Path $cz 'src\deltaCves'; New-Item -ItemType Directory -Force $src | Out-Null
+    foreach ($r in $recs) { [IO.File]::WriteAllText((Join-Path $src "$($r.cveMetadata.cveId).json"), (ConvertTo-VdJson $r)) }
+    [IO.File]::WriteAllText((Join-Path $src 'CVE-2099-9999.json'), '{ this is not JSON')
+    $zipFile = Join-Path $cz 'day.zip'
+    [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $cz 'src'), $zipFile)
+    $oldest = (Get-Date).AddDays(-125)
+    $flat = { param($list) (@($list | ForEach-Object { "$($_['id'])=$($_['sev'])/$($_['cvss'])/" + (@($_['cpes'] | ForEach-Object { "$($_['vendor']):$($_['product']):$($_['ver']):$($_['vsi']):$($_['vee'])" }) -join ',') }) | Sort-Object) -join ' ' }
+    $script:VdCveOrgFast = $null
+    $fast = Read-VdCveOrgZip $zipFile $oldest
+    $fastOn = [bool]$script:VdCveOrgFast
+    $script:VdCveOrgFast = $false
+    $slow = Read-VdCveOrgZip $zipFile $oldest
+    $script:VdCveOrgFast = $null
+    Assert-True  'cve.org: the compiled reader starts on this computer' $fastOn
+    Assert-Equal 'cve.org: a daily file keeps recent records that have a score and a version' 6 $slow.Count
+    Assert-Equal 'cve.org: the compiled reader and the PowerShell reader agree' (& $flat $slow) (& $flat $fast)
+
+    # The saved daily files are merged into the NVD data without any download.
+    $script:VdCache = $cz; $script:VdPreferCache = $true
+    $day = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-dd')
+    [IO.File]::WriteAllText((Join-Path $cz "cveorg-$day.json"), ('{"p":3,"items":' + (ConvertTo-VdJson $slow) + '}'))
+    $cfgC = Get-VdDefaultConfig
+    Assert-True 'settings: CVE.org product data is on in a new install' ($cfgC.General.CveOrgEnabled -eq $true)
+    $nvdC = @{
+        'CVE-2099-0005' = @{ id = 'CVE-2099-0005'; sev = 'High'; cvss = 8.1; published = $recent; desc = 'NVD has this one'; cpes = @((New-TestEntry '7-zip' '7-zip' @{ vee = '25.00' })) }
+        'CVE-2099-0006' = @{ id = 'CVE-2099-0006'; sev = 'Critical'; cvss = 9.1; published = $recent; desc = 'NVD lists this one with no product'; cpes = @() }
+    }
+    $rC = Get-VdCveOrg -Cfg $cfgC -NvdMap $nvdC -MsrcVulns @{ 'CVE-2099-0007' = @{} }
+    Assert-Equal 'cve.org: two new CVEs added, one filled in' '2 1' "$($rC.Added) $($rC.Filled)"
+    Assert-Equal 'cve.org: no errors when it works from saved files' 0 $rC.Errors.Count
+    Assert-True  'cve.org: a CVE that NVD never returned is added' ($nvdC.ContainsKey('CVE-2099-0001') -and $nvdC['CVE-2099-0001']['via'] -eq 'cveorg')
+    Assert-True  'cve.org: a medium CVE is left out when only critical and high are wanted' (-not $nvdC.ContainsKey('CVE-2099-0002'))
+    Assert-Equal 'cve.org: product data from NVD is never replaced' '25.00' $nvdC['CVE-2099-0005'].cpes[0].vee
+    Assert-Equal 'cve.org: a CVE that NVD lists without a product gets one' 'contoso:widget cveorg' "$($nvdC['CVE-2099-0006']['cpes'][0]['vendor']):$($nvdC['CVE-2099-0006']['cpes'][0]['product']) $($nvdC['CVE-2099-0006']['via'])"
+    Assert-True  'cve.org: Microsoft CVEs are left to the Microsoft feed' (-not $nvdC.ContainsKey('CVE-2099-0007'))
+    $idxC = New-VdCpeIndex $nvdC
+    $hit = @{}
+    foreach ($p in (Find-VdProducts $idxC 'Google Chrome' 'Google LLC')) { foreach ($en in $p.entries) { if ((Test-VdCpeVersion $en.e '158.0.8100.50') -eq 'c') { $hit[$en.cve] = 1 } } }
+    Assert-True  'cve.org: an old Chrome matches the new CVE' $hit.ContainsKey('CVE-2099-0001')
+    $hit = @{}
+    foreach ($p in (Find-VdProducts $idxC 'Google Chrome' 'Google LLC')) { foreach ($en in $p.entries) { if ((Test-VdCpeVersion $en.e '159.0.8154.107') -eq 'c') { $hit[$en.cve] = 1 } } }
+    Assert-True  'cve.org: the fixed Chrome does not match' (-not $hit.ContainsKey('CVE-2099-0001'))
+
+    $cfgC.General.CveOrgEnabled = $false
+    $nvdOff = @{}
+    $rOff = Get-VdCveOrg -Cfg $cfgC -NvdMap $nvdOff -MsrcVulns @{}
+    Assert-Equal 'cve.org: switched off, nothing is added' '0 False' "$($nvdOff.Count) $($rOff.Enabled)"
+} finally { $script:VdCache = $savedCache; $script:VdPreferCache = $savedPrefer; Remove-Item $cz -Recurse -Force -ErrorAction SilentlyContinue }
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

@@ -27,7 +27,7 @@
 | CM_SysSupport database (optional, often TOOLS) | `db_datareader`, or SELECT on `v_SCCM_ComputerUserOwner` and `v_SCCM_Users` | Off unless the database name is set. SELECT only. The name must be letters, digits, - and _, and is quoted in the query. |
 | Microsoft Graph (Intune) | Application permissions: DeviceManagementManagedDevices.Read.All, DeviceManagementApps.Read.All, User.Read.All (optional), DeviceManagementConfiguration.Read.All (optional, for update rings) | Read only. No delegated permissions. |
 | Defender for Endpoint API | Application permissions: Machine.Read.All, Vulnerability.Read.All, Software.Read.All | Read only. |
-| Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, FIRST EPSS. Downloads only. |
+| Public feeds | None | CISA KEV, Microsoft MSRC, NIST NVD, CVE.org (daily file on GitHub), FIRST EPSS. Downloads only. Nothing about your devices is sent. |
 
 Full details and the grant steps are in `Permission-Request.md`.
 
@@ -37,7 +37,7 @@ Full details and the grant steps are in `Permission-Request.md`.
 |---|---|---|
 | Inbound | None | The web listener is bound to `localhost` and `127.0.0.1` only. The code also rejects any request that does not come from this computer. No firewall rule is added. |
 | Inbound HTTPS, only if turned on | Other computers to <SCCM server>, TCP 5529 (the port can be changed) | Off by default. Needs two settings and a one-time setup with administrator rights. Read-only, a key for each caller, optional list of allowed addresses. The setup adds one firewall rule, "Bworld Secure API". |
-| Outbound HTTPS 443 | 8 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports) | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
+| Outbound HTTPS 443 | 10 named hosts (feeds, Microsoft sign-in, Graph, Defender API, Azure blob for report exports). Two of them, `github.com` and `release-assets.githubusercontent.com`, carry the CVE.org daily file and are not used when that setting is off | TLS 1.2. Certificate checks are never turned off. Proxy supported. |
 | Outbound HTTPS 443, only on request | `api.github.com` and `codeload.github.com`, when the update source is GitHub | Only when an administrator presses **Check for update** or **Update now**. Not used when updates come from a file share. |
 | Outbound SMTP, only if turned on | <SCCM server> to the mail server set in **Settings > Email summary** (usually an internal relay, port 25 or 587) | Off by default. TLS on by default. The email holds CVE IDs, titles and counts, no device or user names. |
 | Outbound to devices, only if turned on and only when an administrator starts a check | <SCCM server> to the picked devices: ICMP echo, TCP 135 and the dynamic RPC ports (WMI over DCOM) | Off by default. Windows sign-in (Kerberos or NTLM) as the run account, with packet privacy (encrypted). Read-only queries. A limit on list size and on devices asked at once. |

@@ -2,6 +2,18 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.20.0
+- **New CVEs are found on the first day.** NVD names the affected product days or weeks after a CVE is published. Until then, Bworld Secure could not match that CVE to any device. Many new CVEs were missed this way, for example new Google Chrome CVEs.
+- Bworld Secure now also reads the CVE record from CVE.org, the list that NVD copies. The record names the product and the versions on the first day.
+- A new CVE is matched from its CVE.org record until NVD has product data. Product data from NVD is never replaced. Microsoft CVEs still come from the Microsoft feed.
+- Only a product with a version to compare is used. A product name alone never marks a device as vulnerable.
+- Apple CVEs for macOS, iOS and iPadOS are matched to the system version of the device.
+- A CVE page shows **Matched with: CVE.org product data** and a link to the CVE.org record.
+- **Settings > General > Use CVE.org product data for new CVEs** switches it on or off. It is on. It uses the same days and severities as the recent NVD CVEs.
+- **New internet addresses:** `github.com` and `release-assets.githubusercontent.com`. CVE.org publishes its daily file there. **Test internet feeds** now tests them. If your proxy blocks them, the run goes on and the page says CVE.org was not read.
+- The first run reads one file for each day and takes a few minutes longer. Later runs read only the new day.
+- Expect more open vulnerabilities after this update. They were there before. They are now visible.
+
 ## 1.19.0
 - **Live check, colours:** each device now shows what it answered itself. Green **Fixed**, red **Still vulnerable**, yellow **Restart needed**.
 - **Restart needed** means the device still lacks a fix and a restart is waiting. The live check reads this from Windows and from the SCCM client. It only reads.

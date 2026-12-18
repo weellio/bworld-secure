@@ -59,6 +59,7 @@ The request, review and notice documents are templates. Replace the parts in `<a
 | CISA KEV | Known exploited vulnerabilities and due dates | Public JSON |
 | Microsoft MSRC | Monthly security updates: CVE, KB, fixed build per Windows version | Public CVRF API |
 | NIST NVD | Known exploited CVEs and recent critical and high CVEs, with affected product versions | Public API, optional free key |
+| CVE.org | Product and versions of new CVEs that NVD has not analysed yet | Public daily file on GitHub |
 | FIRST EPSS | Exploit likelihood per CVE | Public daily file |
 | SCCM | Devices, OS build, model, serial, primary user, OU, site, collections, installed software, missing updates | SQL SELECT on site database views |
 | CM_SysSupport views (optional) | Owner, department, office, job title and manager of each SCCM device, and the Lenovo model name | SQL SELECT on two views in the TOOLS database |
@@ -72,6 +73,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 - **Windows:** the device build (for example `10.0.26100.7019`) is compared with the fixed build Microsoft lists for each CVE. A build Microsoft no longer lists is shown as an unsupported version.
 - **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported.
 - **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version data from NVD is a possible match, hidden unless **Include possible matches** is ticked.
+- **New CVEs:** NVD names the affected product days or weeks after a CVE is published. Until then the CVE is matched from its CVE.org record, which names the product and versions on the first day. Only a product with a version to compare is used. The CVE page then shows **Matched with: CVE.org product data**. Switch it off in **Settings > General**.
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
 - **Defender:** Defender findings are added as their own source. Each CVE shows who found it: Bworld Secure, Defender, or both.
 - **One device, many sources:** the same machine in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.

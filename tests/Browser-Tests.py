@@ -592,6 +592,23 @@ def page_checks(p):
     pg.wait_for_timeout(800)
     check('Coverage renders', len(pg.inner_text('#view')) > 100)
 
+    print('\nCVE.org product data')
+    pg.goto(BASE, wait_until='domcontentloaded', timeout=10000)
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    via = pg.evaluate("() => { const v = window.VULNDASH.vulns || {}; const ids = Object.keys(v).filter((k) => (v[k].src || []).includes('cveorg')); return [ids.length, ids[0] || '', Object.keys(v).length, !!(window.VULNDASH.meta.feeds.cveorg || {}).enabled]; }")
+    check('the run read CVE.org (%d of %d vulnerabilities are matched with it)' % (via[0], via[2]), via[3])
+    if via[0]:
+        pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + via[1])
+        pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c)", arg=via[1])
+        txt = pg.inner_text('#view')
+        check('a CVE matched with CVE.org says so (' + via[1] + ')', 'Matched with' in txt and 'CVE.org product data' in txt)
+        check('it links to the CVE.org record', pg.query_selector('#view a[href^="https://www.cve.org/CVERecord?id="]') is not None)
+    nv = pg.evaluate("() => { const v = window.VULNDASH.vulns || {}; return Object.keys(v).find((k) => (v[k].src || []).includes('nvd')) || ''; }")
+    if nv:
+        pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + nv)
+        pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c)", arg=nv)
+        check('a CVE matched with NVD does not say CVE.org', 'CVE.org product data' not in pg.inner_text('#view'))
+
     print('\nSettings')
     pg.goto(BASE + '#/settings', wait_until='domcontentloaded')
     pg.wait_for_selector('#schedEvery')
@@ -600,6 +617,7 @@ def page_checks(p):
     lay = pg.evaluate("() => { const c = Array.from(document.querySelectorAll('.settings-col')); return [c.length, c.reduce((a, x) => a + x.children.length, 0), document.querySelectorAll('.settings .card').length, Math.max(...c.map(x => x.offsetHeight)) - Math.min(...c.map(x => x.offsetHeight)), Math.max(...Array.from(document.querySelectorAll('.settings .card')).map(x => x.offsetHeight))]; }")
     check('Settings cards sit in columns (%d columns, %d cards)' % (lay[0], lay[1]), lay[0] >= 1 and lay[1] == lay[2] and lay[1] >= 14)
     check('Settings columns are filled evenly', lay[0] == 1 or lay[3] <= lay[4])
+    check('the CVE.org switch is in Settings and is on', pg.evaluate("() => { const e = document.querySelector('#cfg-General-CveOrgEnabled'); return !!e && e.checked; }"))
     check('Scheduled run has 7 choices', pg.evaluate("() => document.querySelectorAll('#schedEvery option').length") == 7)
     check('Read-only copy settings are present', pg.query_selector('#cfg-Snapshot-Enabled') is not None and pg.query_selector('#cfg-Snapshot-Path') is not None)
     check('no setting asks which tool patches workstations', pg.query_selector('#cfg-Intune-WorkstationUpdates') is None)

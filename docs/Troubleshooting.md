@@ -28,6 +28,8 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | What you see | What to do |
 |---|---|
 | Test internet feeds fails | Ask the firewall team for the hosts in [Permission-Request.md](Permission-Request.md). Enter a proxy in **Settings > General** if the server uses one. |
+| A CVE that other tools show is missing | Check **Settings > General > Use CVE.org product data for new CVEs** is on, then select **Test internet feeds**. The GitHub line must say OK. Also check the CVE is inside **Recent NVD CVEs (days)** and **Recent NVD severities**. A CVE whose record gives no version to compare cannot be matched until NVD has analysed it. |
+| The page says CVE.org was not read | The server cannot reach `github.com` or `release-assets.githubusercontent.com`. Ask for both in the proxy allow list, or switch the setting off. The rest of the run is not affected. |
 | NVD is slow | Get a free NVD API key and enter it in **Settings > General**. Without a key, NVD takes a few minutes. |
 | A feed failed in the log, but the run finished | The run used the last good copy from `data\cache`. The next run tries again. |
 

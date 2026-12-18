@@ -186,6 +186,8 @@ Delete the app registration, or remove its certificate or secret. Optionally del
 | api.msrc.microsoft.com | Microsoft | Monthly security update data (CVE, KB, fixed build) |
 | services.nvd.nist.gov | NIST | NVD CVE data and affected product versions |
 | epss.empiricalsecurity.com | FIRST EPSS | Daily exploit likelihood scores |
+| github.com | GitHub (CVE Program repository) | Daily CVE.org file: product and versions of new CVEs. Can be switched off in Settings > General |
+| release-assets.githubusercontent.com | GitHub | GitHub sends the download of that daily file to this host |
 | login.microsoftonline.com | Microsoft | Entra sign-in for the app registration |
 | graph.microsoft.com | Microsoft | Intune devices and app inventory |
 | api.securitycenter.microsoft.com | Microsoft | Defender devices, vulnerabilities and software |

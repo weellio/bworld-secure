@@ -12,7 +12,7 @@ $script:VdPublicHosts = @(
     'login.microsoftonline.com', 'login.microsoftonline.us',
     'graph.microsoft.com', 'graph.microsoft.us', 'dod-graph.microsoft.us',
     'api.securitycenter.microsoft.com', 'api-gcc.securitycenter.microsoft.us', 'api-gov.securitycenter.microsoft.us',
-    'api.github.com', 'codeload.github.com', 'github.com',
+    'api.github.com', 'codeload.github.com', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com',
     'catalog.update.microsoft.com', 'www.catalog.update.microsoft.com', 'support.microsoft.com', 'msrc.microsoft.com'
 )
 # Folder names of the tool itself. "data\logs" is a path, not DOMAIN\user.

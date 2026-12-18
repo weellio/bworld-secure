@@ -54,7 +54,7 @@ The tool is read-only. It makes no changes to devices, SCCM, Intune or Defender.
 | Microsoft Intune (Graph API) | Reads managed devices and installed apps | Read-only app permissions |
 | Microsoft Defender for Endpoint API | Reads devices, vulnerabilities and software | Read-only app permissions |
 | Microsoft Entra ID | Hosts the app registration used to sign in | New app registration |
-| Public feeds (CISA, Microsoft MSRC, NIST NVD, FIRST EPSS) | Downloads vulnerability data | Public, anonymous HTTPS |
+| Public feeds (CISA, Microsoft MSRC, NIST NVD, CVE.org, FIRST EPSS) | Downloads vulnerability data | Public, anonymous HTTPS |
 
 ## 5. How it works
 

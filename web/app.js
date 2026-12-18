@@ -515,6 +515,7 @@
     if (fe.kev.error) warns.push(`CISA list: ${fe.kev.error} (last good copy used)`);
     for (const e of fe.msrc.errors || []) warns.push(`Microsoft: ${e}`);
     for (const e of fe.nvd.errors || []) warns.push(`NVD: ${e}`);
+    for (const e of (fe.cveorg || {}).errors || []) warns.push(`CVE.org: ${e}`);
     if (fe.epss.error) warns.push(`EPSS: ${fe.epss.error}`);
     if (warns.length) parts.push(`<div class="banner warn"><div><b>Some data was incomplete in the last run.</b><ul class="steps">${warns.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></div></div>`);
     const checks = [].concat(D.meta.checks || []);
@@ -1219,6 +1220,8 @@
       ['n', 'src', 'os', 'b', 'patch', 'm', 'seen', 'u', 'site', 'dept', 'found']);
     const chips = Object.keys(filt).map((k) => `<button class="ghost" data-clear="${k}" type="button">${esc(MEASURES.find((m) => m.k === k).label)}: ${esc(filt[k])} &#10005;</button>`).join(' ');
     const links = [`<a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">NVD</a>`];
+    const viaCveOrg = (v.src || []).includes('cveorg');
+    if (viaCveOrg) links.push(`<a href="https://www.cve.org/CVERecord?id=${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">CVE.org</a>`);
     if ((v.src || []).includes('msrc')) links.push(`<a href="https://msrc.microsoft.com/update-guide/vulnerability/${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">Microsoft</a>`);
     if (v.kev) links.push(`<a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">CISA</a>`);
 
@@ -1234,6 +1237,7 @@
             ${v.prod ? `<dt>Products</dt><dd>${esc(v.prod)}</dd>` : ''}
             ${(v.kb || []).length ? `<dt>Microsoft KBs</dt><dd>${v.kb.map((k) => 'KB' + esc(k)).join(', ')}</dd>` : ''}
             <dt>Published</dt><dd>${esc((v.pub || '').slice(0, 10))}</dd>
+            ${viaCveOrg ? '<dt>Matched with</dt><dd>CVE.org product data. NVD has no product data for this CVE yet.</dd>' : ''}
             ${v.fs ? `<dt>Open since</dt><dd>${esc(v.fs)} (${fmt(v.open)} ${v.open === 1 ? 'day' : 'days'})</dd><dt>Due</dt><dd>${esc(v.due)}${v.od ? ' <b>(past due)</b>' : ''} <span class="muted">${v.kev && v.kev.d === v.due ? 'CISA due date' : `${slaDays(v.sev)}-day target for ${esc(v.sev)}`}</span></dd>` : ''}
             ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
             <dt>More</dt><dd>${links.join(' · ')}</dd>
@@ -1943,6 +1947,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'MsrcMonths', label: 'Microsoft months to read', type: 'number', help: 'How many monthly Microsoft security releases to check. Default 3.' },
       { k: 'NvdRecentDays', label: 'Recent NVD CVEs (days)', type: 'number', help: 'Also check new CVEs from this many days back, besides all known exploited ones. 0 turns this off.' },
       { k: 'NvdSeverities', label: 'Recent NVD severities', type: 'text', help: 'Comma list from CRITICAL, HIGH, MEDIUM, LOW.' },
+      { k: 'CveOrgEnabled', label: 'Use CVE.org product data for new CVEs', type: 'bool', help: 'NVD names the affected product days or weeks after a CVE is published. With this on, a new CVE is matched from its CVE.org record until NVD has the data. Uses the days and severities above. Downloads one file a day from github.com.' },
       { k: 'NvdApiKey', label: 'NVD API key', type: 'secret', help: 'Optional and free. Makes NVD downloads about ten times faster.', test: 'nvd' },
       { k: 'ProxyUrl', label: 'Proxy address', type: 'text', help: 'Leave blank to use the Windows proxy setting. Example: http://proxy:8080' },
       { k: 'HistoryDays', label: 'Keep trend history (days)', type: 'number' },

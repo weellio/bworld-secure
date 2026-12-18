@@ -287,9 +287,13 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         }
         'feeds' {
             $lines = @(); $bad = 0
-            foreach ($u in 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', 'https://api.msrc.microsoft.com/cvrf/v3.0/updates',
-                'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1', 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz') {
+            $urls = @('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', 'https://api.msrc.microsoft.com/cvrf/v3.0/updates',
+                'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1', 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz')
+            # The CVE.org daily file is on GitHub, which sends the download on to its file server. This tests both.
+            if ($Cfg.General.CveOrgEnabled) { $d2 = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-dd'); $urls += "https://github.com/CVEProject/cvelistV5/releases/download/cve_${d2}_at_end_of_day/${d2}_delta_CVEs_at_end_of_day.zip" }
+            foreach ($u in $urls) {
                 $h1 = ([Uri]$u).Host
+                if ($h1 -eq 'github.com') { $h1 = 'github.com and release-assets.githubusercontent.com (CVE.org daily file)' }
                 $err = $null
                 foreach ($method in 'HEAD', 'GET') {
                     try {

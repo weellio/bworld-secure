@@ -28,6 +28,7 @@ Only one run can go at a time. A lock file, `data\collect.lock`, stops a second 
 | 1 | Download the CISA known exploited list | www.cisa.gov |
 | 2 | Download Microsoft security updates: CVE, KB and fixed build per Windows version | api.msrc.microsoft.com |
 | 3 | Download NVD product and version data | services.nvd.nist.gov |
+| 3b | Download CVE.org product and version data for new CVEs that NVD has not analysed | github.com, release-assets.githubusercontent.com |
 | 4 | Read devices, software and missing updates | SCCM (SQL), Intune (Graph), Defender (API) |
 | 5 | Join the same device from several sources into one | In memory |
 | 6 | Match devices to vulnerabilities | In memory |
@@ -35,6 +36,17 @@ Only one run can go at a time. A lock file, `data\collect.lock`, stops a second 
 | 8 | Read download links and deployment status for the KBs on the page | SCCM (SQL) |
 | 9 | Write the results, the history and the data checks | `data` folder |
 | 10 | Send the email summary, if it is on | Your mail server |
+
+### Why CVE.org is read as well as NVD
+
+A new CVE first appears on CVE.org, with the product and the versions its publisher names. NVD copies it and later adds its own product data and score. That can take days or weeks. In that time NVD has no product for the CVE, so nothing can be matched.
+
+Step 3b fills this gap. CVE.org publishes one file a day with every record that changed. Bworld Secure reads the days set in **Recent NVD CVEs (days)** and keeps the severities set in **Recent NVD severities**. The score comes from the publisher or from CISA.
+
+- A CVE that NVD has product data for is left alone.
+- A CVE in the Microsoft feed is left alone.
+- A record is used only when it gives a version to compare.
+- Each day is saved in `data\cache`. A later run downloads only the new day.
 
 A source that fails does not stop the run. The run goes on with the other sources and shows the error on the page.
 
@@ -132,7 +144,7 @@ The guide is in [API.md](API.md).
 | `Collect.ps1` | The run, from step 1 to step 10 |
 | `Serve.ps1` | The web server, the Settings API and the two scheduled tasks |
 | `lib\Common.ps1` | Settings, defaults, JSON, secrets, logging and the version number |
-| `lib\Feeds.ps1` | CISA, Microsoft, NVD and EPSS downloads |
+| `lib\Feeds.ps1` | CISA, Microsoft, NVD, CVE.org and EPSS downloads |
 | `lib\Sccm.ps1` | SQL reads from the site database and the optional CM_SysSupport views |
 | `lib\Intune.ps1` | Sign-in and Microsoft Graph reads |
 | `lib\Defender.ps1` | Defender for Endpoint reads |
