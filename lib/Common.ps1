@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.18.0'
+$script:VdVersion = '1.19.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {

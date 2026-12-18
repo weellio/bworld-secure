@@ -161,6 +161,20 @@ b.bad { color: var(--critical); }
 .live-row:hover td { background: var(--hover, rgba(127,127,127,.08)); }
 .live-detail > td { background: rgba(127,127,127,.06); padding: 10px 14px 14px; }
 .live-detail table { margin: 6px 0; }
+.st { display: inline-block; border: 1px solid; border-radius: 4px; padding: 1px 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.st-good { color: var(--good-ink); border-color: var(--good); background: rgba(10,172,35,.12); }
+.st-bad { color: var(--bad-ink); border-color: var(--critical); background: rgba(220,60,61,.12); }
+.st-warn { color: var(--warn-ink); border-color: var(--warning); background: rgba(251,179,21,.16); }
+.live-fixed > td:first-child { box-shadow: inset 4px 0 0 var(--good); }
+.live-bad > td:first-child { box-shadow: inset 4px 0 0 var(--critical); }
+.live-reboot > td:first-child { box-shadow: inset 4px 0 0 var(--warning); }
+.tile.t-good { border-left: 4px solid var(--good); }
+.tile.t-bad { border-left: 4px solid var(--critical); }
+.tile.t-warn { border-left: 4px solid var(--warning); }
+.tile.t-good .value { color: var(--good-ink); }
+.tile.t-bad .value { color: var(--bad-ink); }
+.tile.t-warn .value { color: var(--warn-ink); }
+.tile.on { border-color: var(--accent); }
 .warn-text { color: var(--warn-ink); font-weight: 600; }
 .bad-text { color: var(--critical); }
 #cdLibTable { margin-top: 10px; }

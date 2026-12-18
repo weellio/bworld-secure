@@ -109,7 +109,8 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 1. It takes the device names from the page and keeps only those that are in the results.
 2. For each device, in its own thread: a ping (or port 135), then a WMI connection, then the reads.
 3. It compares the answer with each line of the inventory for that device: the Windows build, each missing update, each program with a vulnerability.
-4. It writes progress and results to `data\livescan.json`. The **Live check** tab reads that file.
+4. It gives the device a state. **Fixed**: every compared line has its fix. **Still vulnerable**: a line needs its fix. **Restart needed**: a line needs its fix and a restart is waiting.
+5. It writes progress and results to `data\livescan.json`. The **Live check** tab reads that file.
 
 It reads only. The counts on the other tabs do not change.
 

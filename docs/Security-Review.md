@@ -66,13 +66,15 @@ The live check asks devices directly, to verify the inventory. It is off by defa
 
 | Control | Detail |
 |---|---|
-| What it reads | `Win32_OperatingSystem` (name, version, last restart), `Win32_QuickFixEngineering` (installed updates), and through `StdRegProv` the Windows build revision and the names and versions under the two `Uninstall` registry keys. |
-| What it changes | Nothing. The code calls only read methods (`GetDWORDValue`, `GetStringValue`, `EnumKey`). It starts no process and no service on a device, and it copies no file to a device. A unit check guards this. |
+| What it reads | `Win32_OperatingSystem` (name, version, last restart), `Win32_QuickFixEngineering` (installed updates), and through `StdRegProv` the Windows build revision and the names and versions under the two `Uninstall` registry keys. For a waiting restart: whether the `RebootPending` key of Component Based Servicing and the `RebootRequired` key of Windows Update exist, and the answer of `CCM_ClientUtilities.DetermineIfRebootPending` where there is an SCCM client. |
+| What it changes | Nothing. The code calls only read methods (`GetDWORDValue`, `GetStringValue`, `EnumKey`, `DetermineIfRebootPending`). It starts no process and no service on a device, and it copies no file to a device. A unit check guards this. |
 | Which devices | Only devices that are in the results, and only names that are valid computer names. A name from the page is checked against the results on the server before anything is contacted. |
 | Identity | The account that runs Bworld Secure. No password is entered or stored for it. That account needs administrator rights on the devices. |
 | Limits | 500 devices in one check and 30 at once by default. One check at a time. A device that does not finish within 4 minutes is dropped. |
 | Who can start it | Only the page on the server itself. The API and MCP address cannot start it. |
 | Result | `data\livescan.json` holds the last result: device names, builds and program versions. It is covered by the folder lock. |
+
+**The SCCM script.** When SCCM differs from a device, the Live check tab offers `Ask-SCCM-Client.vbs` as a download. Bworld Secure does not run it. An administrator runs it with a computer name. It calls `SMS_Client.TriggerSchedule` on that computer for four client actions: Discovery Data Collection, Hardware Inventory, Software Updates Scan and Software Updates Deployment Evaluation. It installs nothing, restarts nothing, and changes nothing on the SCCM server. It is the one script from Bworld Secure that does more than read, so review it before use.
 
 **Detection tools.** One server that queries many devices over WMI in a short time matches the pattern of lateral movement. Tell the security operations team the server name and when checks will run, or ask for an exclusion for this server.
 

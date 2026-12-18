@@ -1,5 +1,6 @@
 # Live check: asks devices directly, from this server, and compares each answer with the inventory.
-# It only reads: the Windows build, the installed updates and the installed programs. It runs nothing on a device and changes nothing.
+# It only reads: the Windows build, the installed updates, the installed programs and whether a restart is waiting.
+# It runs nothing on a device and changes nothing.
 # Needs lib\Common.ps1 and lib\Query.ps1.
 
 $script:VdLivePath = Join-Path $script:VdData 'livescan.json'
@@ -21,7 +22,7 @@ function Get-VdLiveWords([string]$Text) {
 # Order: is it online, may we read it, then read. A device that is off costs about one second.
 $script:VdLiveProbe = {
     param([string]$Name, [string[]]$Want, [int]$TimeoutSec)
-    $r = @{ n = $Name; status = 'ok'; why = ''; ip = ''; os = ''; build = ''; boot = ''; kbs = @(); apps = @(); ms = 0 }
+    $r = @{ n = $Name; status = 'ok'; why = ''; ip = ''; os = ''; build = ''; boot = ''; kbs = @(); apps = @(); reboot = @(); ms = 0 }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     try {
         Add-Type -AssemblyName System.Management
@@ -97,6 +98,19 @@ $script:VdLiveProbe = {
         try { $o = & $call 'GetDWORDValue' 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' 'UBR'; if ([int]$o['ReturnValue'] -eq 0) { $ubr = [string]$o['uValue'] } } catch { $ubr = $null }
         $r.build = if ($version -and $null -ne $ubr) { "$version.$ubr" } else { $version }
 
+        # Is a restart waiting? Two registry keys that exist only then, and the answer of the SCCM client where there is one.
+        $rb = New-Object System.Collections.ArrayList
+        try { $o = & $call 'EnumKey' 'SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' $null; if ([int]$o['ReturnValue'] -eq 0) { [void]$rb.Add('Windows servicing') } } catch { }
+        try { $o = & $call 'EnumKey' 'SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired' $null; if ([int]$o['ReturnValue'] -eq 0) { [void]$rb.Add('Windows Update') } } catch { }
+        try {
+            $ccm = New-Object System.Management.ManagementScope("\\$Name\root\ccm\ClientSDK", $co)
+            $ccm.Connect()
+            $cu = New-Object System.Management.ManagementClass($ccm, (New-Object System.Management.ManagementPath('CCM_ClientUtilities')), $null)
+            $o = $cu.InvokeMethod('DetermineIfRebootPending', $null, $imo)
+            if ($o -and ([bool]$o['RebootPending'] -or [bool]$o['IsHardRebootPending'])) { [void]$rb.Add('SCCM client') }
+        } catch { }
+        $r.reboot = $rb.ToArray()
+
         if ($Want -and $Want.Count) {
             $wanted = @(foreach ($w in $Want) { , @([regex]::Matches(([string]$w).ToLowerInvariant(), '[a-z0-9]+') | ForEach-Object { $_.Value }) })
             $apps = New-Object System.Collections.ArrayList
@@ -152,7 +166,8 @@ function New-VdLiveItem([string]$Kind, [string]$What, [string]$Inv, [string]$Liv
 function Compare-VdLiveDevice($M, [int]$I, $Facts) {
     $dv = $M.devs[$I]
     $out = @{ n = [string]$dv['n']; status = [string]$Facts.status; why = [string]$Facts.why; ip = [string]$Facts.ip; ms = [int]$Facts.ms; srv = [bool]$dv['srv']
-        src = @(foreach ($s in $dv['src']) { [string]$s }); os = [string]$Facts.os; boot = [string]$Facts.boot; items = @(); res = 'noanswer' }
+        src = @(foreach ($s in $dv['src']) { [string]$s }); os = [string]$Facts.os; boot = [string]$Facts.boot; items = @(); res = 'noanswer'; state = ''
+        reboot = @(foreach ($x in $Facts.reboot) { if ($x) { [string]$x } }) }
     if ($Facts.status -eq 'skip') { $out.res = 'na'; return $out }
     if ($Facts.status -ne 'ok') { return $out }
     $items = New-Object System.Collections.ArrayList
@@ -220,6 +235,11 @@ function Compare-VdLiveDevice($M, [int]$I, $Facts) {
     foreach ($it in $out.items) { if ($it.res -eq 'newer') { $res = 'old' } }
     foreach ($it in $out.items) { if ($it.res -eq 'older') { $res = 'missed' } }
     $out.res = $res
+    # What the device itself says: fixed (every line that could be compared has the fix), bad (a line still needs its fix),
+    # reboot (a line still needs its fix and a restart is waiting, so an installed update may not count yet).
+    $nBad = 0; $nOk = 0
+    foreach ($it in $out.items) { if ($it.res -eq 'na') { continue }; if ($it.done) { $nOk++ } else { $nBad++ } }
+    $out.state = if ($nBad -and @($out.reboot).Count) { 'reboot' } elseif ($nBad) { 'bad' } elseif ($nOk) { 'fixed' } else { '' }
     return $out
 }
 
@@ -229,7 +249,7 @@ function New-VdLiveDemoFacts($M, [int]$I) {
     $dv = $M.devs[$I]; $name = [string]$dv['n']
     $h = 0; foreach ($ch in $name.ToCharArray()) { $h = ($h * 31 + [int]$ch) % 9973 }
     $pct = $h % 100
-    $f = @{ n = $name; status = 'ok'; why = ''; ip = "10.$($h % 200).$($h % 250).$(($h % 253) + 1)"; os = [string]$dv['os']; build = ''; boot = (Get-Date).ToUniversalTime().AddDays(-($h % 40)).ToString('yyyy-MM-ddTHH:mm:ssZ'); kbs = @(); apps = @(); ms = 300 + ($h % 2500) }
+    $f = @{ n = $name; status = 'ok'; why = ''; ip = "10.$($h % 200).$($h % 250).$(($h % 253) + 1)"; os = [string]$dv['os']; build = ''; boot = (Get-Date).ToUniversalTime().AddDays(-($h % 40)).ToString('yyyy-MM-ddTHH:mm:ssZ'); kbs = @(); apps = @(); reboot = @(); ms = 300 + ($h % 2500) }
     if ($pct -lt 8) { $f.status = 'offline'; $f.why = 'No answer to ping or on port 135. The device is off or not on this network.'; $f.ms = 2500; return $f }
     if ($pct -lt 11) { $f.status = 'noaccess'; $f.why = 'Access refused. The account that runs Bworld Secure needs administrator rights on this device.'; return $f }
     if ($pct -lt 13) { $f.status = 'notfound'; $f.why = 'The name was not found in DNS.'; $f.ms = 40; return $f }
@@ -248,6 +268,7 @@ function New-VdLiveDemoFacts($M, [int]$I) {
         }
     }
     $f.kbs = $kbs.ToArray(); $f.apps = $apps.ToArray()
+    if ($h % 4 -eq 0) { $f.reboot = @('Windows Update') }
     return $f
 }
 

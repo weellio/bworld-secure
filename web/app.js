@@ -2017,7 +2017,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
     ], tests: [['codekit', 'Write the kit now']] },
     { sec: 'Live', title: 'Live check', fields: [
-      { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It only reads. The account that runs Bworld Secure needs administrator rights on the devices.' },
+      { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It shows each device as fixed, still vulnerable, or restart needed. It only reads. The account that runs Bworld Secure needs administrator rights on the devices.' },
       { k: 'MaxDevices', label: 'Most devices in one check', type: 'number', help: 'Default 500. A larger list is refused.' },
       { k: 'Threads', label: 'Devices asked at the same time', type: 'number', help: 'Default 30. A lower number is slower and puts less load on the network.' },
     ] , tests: [] },
@@ -2432,9 +2432,15 @@ body.rpt-doc{margin:28px;background:#fff}
     if (btn) { const old = btn.dataset.label || btn.textContent; btn.dataset.label = old; btn.textContent = ok ? 'Copied' : 'Could not copy'; setTimeout(() => { btn.textContent = old; }, 1500); }
   }
   let LIVE = null, liveTimer = null;
-  const LIVE_RES = { same: ['Same as the inventory', 'ok-text'], old: ['Inventory is old', 'warn-text'], missed: ['Missed', 'bad-text'], noanswer: ['No answer', 'muted'], na: ['Could not compare', 'muted'] };
+  // Colour says what the device itself answered: green fixed, red still vulnerable, yellow a restart is needed.
+  // The comparison with the inventory has no colour, so the two are not mixed up.
+  const LIVE_RES = { same: ['Same as the inventory', ''], old: ['Inventory is old', ''], missed: ['Missed', ''], noanswer: ['No answer', 'muted'], na: ['Could not compare', 'muted'] };
+  const LIVE_STATE = { fixed: ['Fixed', 'st-good'], bad: ['Still vulnerable', 'st-bad'], reboot: ['Restart needed', 'st-warn'] };
+  const LIVE_SORT = ['bad', 'reboot', 'fixed', ''];
+  const livePill = (s) => (LIVE_STATE[s] ? `<span class="st ${LIVE_STATE[s][1]}">${LIVE_STATE[s][0]}</span>` : '');
+  const liveItemPill = (i) => (i.res === 'na' ? '<span class="muted">Could not compare</span>' : livePill(i.done ? 'fixed' : 'bad'));
   const LIVE_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows' };
-  const liveItemRes = (it) => (it.res === 'same' ? ['Same', 'ok-text'] : it.res === 'newer' ? [it.done ? 'Fixed, inventory is old' : 'Newer than the inventory', 'warn-text'] : it.res === 'older' ? ['Older than the inventory', 'bad-text'] : ['Could not compare', 'muted']);
+  const liveItemRes = (it) => (it.res === 'same' ? ['As the inventory says', ''] : it.res === 'newer' ? ['Newer than the inventory says', ''] : it.res === 'older' ? ['Older than the inventory says', ''] : ['Could not compare', '']);
   async function renderLive(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The live check needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
     if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
@@ -2449,9 +2455,12 @@ body.rpt-doc{margin:28px;background:#fff}
     const n = (k) => R.filter((r) => r.res === k).length;
     const answered = R.filter((r) => r.status === 'ok').length;
     const fixedDev = R.filter((r) => r.res === 'old' && (r.items || []).some((i) => i.res === 'newer' && i.done)).length;
+    const ns = (k) => R.filter((r) => r.state === k).length;
+    // Devices where SCCM is one of the sources and the device says something else.
+    const sccmOff = R.filter((r) => (r.res === 'old' || r.res === 'missed') && (r.src || []).includes('sccm')).map((r) => r.n);
     const how = `<ol class="steps"><li>Open <b>Devices</b>, a vulnerability, or <b>Fix first</b>.</li><li>Filter the list to the devices you want to check.</li><li>Select <b>Check live</b>.</li></ol>`;
     const intro = `<p>Asks devices directly, from this server, and compares each answer with what SCCM, Intune or Defender say. Use it to see whether the inventory is right, and to prove that a patch is on a device.</p>
-      <p>It only reads: the Windows build, the installed updates and the installed programs. It runs nothing on a device and changes nothing.</p>`;
+      <p>It only reads: the Windows build, the installed updates, the installed programs and whether a restart is waiting. It runs nothing on a device and changes nothing.</p>`;
     if (!L.enabled && L.state === 'none') {
       view.innerHTML = `<div class="card welcome"><h1>Live check</h1>${intro}<ol class="steps"><li>Open <a href="#/settings">Settings</a> and find <b>Live check</b>.</li><li>Tick <b>Switch on the live check</b> and select <b>Save</b>.</li><li>Open <b>Devices</b>, a vulnerability, or <b>Fix first</b>, filter the list, and select <b>Check live</b>.</li></ol>
         <p class="muted">The account that runs Bworld Secure needs administrator rights on the devices. Tell your security team before a large check: one server that asks many devices can look like an attack to their tools.</p></div>`;
@@ -2463,23 +2472,25 @@ body.rpt-doc{margin:28px;background:#fff}
     const srcName = (s) => ({ sccm: 'SCCM', intune: 'Intune', defender: 'Defender' }[s] || s);
     const srcRows = Array.from(srcAgg.entries()).sort((a, b) => b[1].n - a[1].n).map(([s, e]) => `<tr><td><b>${esc(srcName(s))}</b></td><td class="num">${fmt(e.n)}</td><td class="num">${fmt(e.same)}</td><td class="num">${fmt(e.old)}</td><td class="num">${fmt(e.missed)}</td><td class="num"><b>${Math.round((100 * e.same) / e.n)}%</b></td></tr>`).join('');
     const q = st.q.trim().toLowerCase();
-    const rows = R.filter((r) => (st.filter === 'all' || r.res === st.filter || (st.filter === 'fixed' && (r.items || []).some((i) => i.res === 'newer' && i.done))) && (!q || `${r.n} ${r.os} ${(r.items || []).map((i) => i.what).join(' ')}`.toLowerCase().includes(q)))
-      .sort((a, b) => ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(a.res) - ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(b.res) || a.n.localeCompare(b.n));
+    const rows = R.filter((r) => (st.filter === 'all' || r.res === st.filter || r.state === st.filter) && (!q || `${r.n} ${r.os} ${(r.items || []).map((i) => i.what).join(' ')}`.toLowerCase().includes(q)))
+      .sort((a, b) => LIVE_SORT.indexOf(a.state || '') - LIVE_SORT.indexOf(b.state || '') || ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(a.res) - ['missed', 'old', 'same', 'na', 'noanswer'].indexOf(b.res) || a.n.localeCompare(b.n));
     const osItem = (r) => (r.items || []).find((i) => i.k === 'os');
     const detail = (r) => {
-      const its = (r.items || []).map((i) => { const [l, c] = liveItemRes(i); return `<tr><td>${esc(i.what)}</td><td class="mono">${esc(i.inv)}</td><td class="mono">${esc(i.live)}</td><td class="mono">${esc(i.fix || '')}</td><td><b class="${c}">${l}</b><div class="muted">${esc(i.note || '')}</div></td><td class="num">${i.cves ? fmt(i.cves) : ''}${i.kev ? ` <span class="muted">(${fmt(i.kev)} known exploited)</span>` : ''}</td></tr>`; }).join('');
-      return `<tr class="live-detail"><td colspan="6">${r.why ? `<p>${esc(r.why)}</p>` : ''}${its ? `<table class="data"><thead><tr><th>What</th><th>Inventory says</th><th>Device says</th><th>Fixed in</th><th>Result</th><th class="num">Vulnerabilities</th></tr></thead><tbody>${its}</tbody></table>` : ''}
+      const its = (r.items || []).map((i) => { const l = liveItemRes(i)[0]; return `<tr><td>${esc(i.what)}</td><td class="mono">${esc(i.inv)}</td><td class="mono">${esc(i.live)}</td><td class="mono">${esc(i.fix || '')}</td><td>${liveItemPill(i)}<div class="muted">${i.res === 'na' ? '' : `${l}. `}${esc(i.note || '')}</div></td><td class="num">${i.cves ? fmt(i.cves) : ''}${i.kev ? ` <span class="muted">(${fmt(i.kev)} known exploited)</span>` : ''}</td></tr>`; }).join('');
+      const rb = (r.reboot || []).length ? `<p><span class="st st-warn">Restart waiting</span> Reported by: ${esc(r.reboot.join(', '))}. An installed update counts only after the restart.</p>` : '';
+      return `<tr class="live-detail"><td colspan="7">${r.why ? `<p>${esc(r.why)}</p>` : ''}${rb}${its ? `<table class="data"><thead><tr><th>What</th><th>Inventory says</th><th>Device says</th><th>Fixed in</th><th>On the device</th><th class="num">Vulnerabilities</th></tr></thead><tbody>${its}</tbody></table>` : ''}
         <p class="muted">${r.ip ? `Address ${esc(r.ip)}. ` : ''}${r.boot ? `Last restart ${esc(new Date(r.boot).toLocaleString())}. ` : ''}${r.ms ? `Took ${(r.ms / 1000).toFixed(1)} s. ` : ''}<a href="#/devices" data-livedev="${esc(r.n)}">Open the device</a></p></td></tr>`;
     };
     const body = rows.slice(0, st.limit).map((r) => {
       const [l, c] = LIVE_RES[r.res] || LIVE_RES.na; const o = osItem(r);
       const bits = (r.items || []).filter((i) => i.k !== 'os'); const diff = bits.filter((i) => i.res === 'newer' || i.res === 'older').length;
-      return `<tr class="live-row" data-live="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b>${r.srv ? ' <span class="chip">Server</span>' : ''}</td><td>${esc(LIVE_STATUS[r.status] || r.status)}</td><td><b class="${c}">${l}</b></td>
+      return `<tr class="live-row${LIVE_STATE[r.state] ? ` live-${r.state}` : ''}" data-live="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b>${r.srv ? ' <span class="chip">Server</span>' : ''}</td><td>${livePill(r.state)}</td><td>${esc(LIVE_STATUS[r.status] || r.status)}</td><td><span class="${c}">${l}</span></td>
         <td class="mono">${o ? `${esc(o.inv)}${o.live && o.live !== o.inv ? ` &rarr; <b>${esc(o.live)}</b>` : ''}` : ''}</td><td>${bits.length ? `${fmt(bits.length)} checked${diff ? `, <b>${fmt(diff)} differ</b>` : ''}` : ''}</td><td>${esc((r.src || []).map(srcName).join(', '))}</td></tr>${st.open[r.n] ? detail(r) : ''}`;
     }).join('');
     const pct = L.total ? Math.round((100 * (L.done || 0)) / L.total) : 0;
     const stateLine = running ? `Checking: ${fmt(L.done || 0)} of ${fmt(L.total || 0)} devices` : L.state === 'done' ? `Finished ${esc(new Date(L.finished).toLocaleString())}` : L.state === 'stopped' ? `Stopped at ${fmt(L.done || 0)} of ${fmt(L.total || 0)} devices` : L.state === 'failed' ? 'The check failed' : 'No check yet';
     const opt = (v, l) => `<option value="${v}" ${st.filter === v ? 'selected' : ''}>${l}</option>`;
+    const tile = (k, cls, label, num, sub) => `<div class="tile link ${cls}${st.filter === k ? ' on' : ''}" data-livef="${k}" tabindex="0" role="button" title="Show only these devices"><div class="label">${label}</div><div class="value">${fmt(num)}</div><div class="delta">${sub}</div></div>`;
     view.innerHTML = `
       ${L.demo && L.state !== 'none' ? '<div class="card warn-card"><b>Demo data.</b> These devices do not exist, so these answers are made up. With real sources, the answers come from the devices.</div>' : ''}
       ${st.err ? `<div class="card warn-card" id="liveErr"><b>The live check did not start.</b> ${esc(st.err)}</div>` : ''}
@@ -2490,38 +2501,50 @@ body.rpt-doc{margin:28px;background:#fff}
         ${L.state === 'none' ? `${intro}${how}` : `<p class="muted">To check another list: open <b>Devices</b>, a vulnerability, or <b>Fix first</b>, filter it, and select <b>Check live</b>. One check takes ${fmt(L.max || 0)} devices at most.</p>`}
       </div>
       ${L.state === 'none' ? '' : `
-      <div class="tiles" style="margin-top:16px">
+      <div class="tiles" id="liveOn" style="margin-top:16px">
+        ${tile('fixed', 't-good', 'Fixed', ns('fixed'), 'The fix is on the device')}
+        ${tile('bad', 't-bad', 'Still vulnerable', ns('bad'), 'The fix is not on the device')}
+        ${tile('reboot', 't-warn', 'Restart needed', ns('reboot'), 'Not fixed yet, and a restart is waiting')}
+        ${tile('noanswer', '', 'No answer', n('noanswer'), 'Off, not found, or no access')}
+      </div>
+      <div class="tiles" id="liveInv" style="margin-top:12px">
         <div class="tile"><div class="label">Devices that answered</div><div class="value">${fmt(answered)}</div><div class="delta">of ${fmt(R.length)} checked</div></div>
-        <div class="tile"><div class="label">Same as the inventory</div><div class="value">${fmt(n('same'))}</div><div class="delta">The inventory is right</div></div>
-        <div class="tile"><div class="label">Inventory is old</div><div class="value">${fmt(n('old'))}</div><div class="delta">${fmt(fixedDev)} with a fix that the inventory does not show</div></div>
-        <div class="tile"><div class="label">Missed</div><div class="value">${fmt(n('missed'))}</div><div class="delta">Older than the inventory says</div></div>
-        <div class="tile"><div class="label">No answer</div><div class="value">${fmt(n('noanswer'))}</div><div class="delta">Off, not found, or no access</div></div>
+        ${tile('same', '', 'Same as the inventory', n('same'), 'The inventory is right')}
+        ${tile('old', '', 'Inventory is old', n('old'), `${fmt(fixedDev)} with a fix that the inventory does not show`)}
+        ${tile('missed', '', 'Missed', n('missed'), 'Older than the inventory says')}
       </div>
       ${srcRows ? `<div class="card" style="margin-top:16px"><div class="card-head"><h2>How right was each source</h2><span class="sub">Of the devices that answered and could be compared.</span></div>
         <table class="data" id="liveSrc"><thead><tr><th>Source</th><th class="num">Devices compared</th><th class="num">Same</th><th class="num">Inventory is old</th><th class="num">Missed</th><th class="num">Right</th></tr></thead><tbody>${srcRows}</tbody></table></div>` : ''}
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} of ${fmt(R.length)}. Select a row for the details.</span><span class="spacer"></span>
-          <label class="muted">Show <select id="liveFilter">${opt('all', 'All')}${opt('missed', 'Missed')}${opt('old', 'Inventory is old')}${opt('fixed', 'Fixed, inventory is old')}${opt('same', 'Same as the inventory')}${opt('noanswer', 'No answer')}${opt('na', 'Could not compare')}</select></label>
+          <label class="muted">Show <select id="liveFilter">${opt('all', 'All')}${opt('bad', 'Still vulnerable')}${opt('reboot', 'Restart needed')}${opt('fixed', 'Fixed')}${opt('missed', 'Missed')}${opt('old', 'Inventory is old')}${opt('same', 'Same as the inventory')}${opt('noanswer', 'No answer')}${opt('na', 'Could not compare')}</select></label>
           <label class="muted">Search <input type="search" id="liveQ" value="${esc(st.q)}" placeholder="Name, Windows, product"></label>
           <button class="ghost" id="liveCopy" type="button">Copy computer names</button><span class="muted copymsg" id="liveCopyMsg" aria-live="polite"></span>
           <button class="ghost" id="liveCsv" type="button">Export CSV</button></div>
-        ${body ? `<table class="data" id="liveTable"><thead><tr><th>Device</th><th>Answer</th><th>Result</th><th>Windows build: inventory &rarr; device</th><th>Programs and updates</th><th>Source</th></tr></thead><tbody>${body}</tbody></table>` : `<div class="muted">${running ? 'Waiting for the first answers...' : 'No devices to show.'}</div>`}
+        ${body ? `<table class="data" id="liveTable"><thead><tr><th>Device</th><th>On the device</th><th>Answer</th><th>Inventory</th><th>Windows build: inventory &rarr; device</th><th>Programs and updates</th><th>Source</th></tr></thead><tbody>${body}</tbody></table>` : `<div class="muted">${running ? 'Waiting for the first answers...' : 'No devices to show.'}</div>`}
         ${rows.length > st.limit ? `<div class="actions"><button class="ghost" id="liveMore" type="button">Show more</button></div>` : ''}
-      </div>`}`;
+      </div>
+      ${sccmOff.length ? `<div class="card" id="liveSccm" style="margin-top:16px"><div class="card-head"><h2>Make SCCM catch up</h2><span class="sub">SCCM differs from the device on ${fmt(sccmOff.length)} ${sccmOff.length === 1 ? 'device' : 'devices'}.</span></div>
+        <p>The SCCM client on a device can send its inventory again and scan for updates. The script below asks it to. It installs nothing and restarts nothing.</p>
+        <ol class="steps"><li>Select <b>Download the script</b>.</li><li>Select <b>Copy these computer names</b>.</li><li>Run the script once for each name: <code>Ask-SCCM-Client.vbs PC001</code>. Each run saves <code>PC001.txt</code> with the result.</li><li>Wait about an hour. Then select <b>Run now</b>, and check these devices live again.</li></ol>
+        <div class="actions"><button class="ghost" id="liveSccmVbs" type="button">Download the script</button> <button class="ghost" id="liveSccmCopy" type="button">Copy these computer names</button><span class="muted copymsg" id="liveSccmMsg" aria-live="polite"></span></div></div>` : ''}`}`;
     const on = (sel, ev, fn) => { const el = $(sel, view); if (el) el.addEventListener(ev, fn); };
     on('#liveStop', 'click', async () => { await api('api/livescan', { action: 'stop' }); });
     on('#liveFilter', 'change', (e) => { st.filter = e.target.value; renderLive(view); });
     on('#liveQ', 'change', (e) => { st.q = e.target.value; renderLive(view); });
     on('#liveMore', 'click', () => { st.limit += 300; renderLive(view); });
+    $$('[data-livef]', view).forEach((el) => { const t = () => { st.filter = st.filter === el.dataset.livef ? 'all' : el.dataset.livef; renderLive(view); }; el.addEventListener('click', t); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); }); });
+    on('#liveSccmCopy', 'click', () => copyNames(sccmOff, $('#liveSccmMsg', view)));
+    on('#liveSccmVbs', 'click', () => saveFile('Ask-SCCM-Client.vbs', new Blob([window.BWS_SCCM_VBS.replace(/\r?\n/g, '\r\n')], { type: 'text/plain' })));
     on('#liveCopy', 'click', () => copyNames(rows.map((r) => r.n), $('#liveCopyMsg', view)));
     on('#liveCsv', 'click', () => {
       const out = [];
       for (const r of rows) {
-        const base = [r.n, LIVE_STATUS[r.status] || r.status, (LIVE_RES[r.res] || LIVE_RES.na)[0], (r.src || []).map(srcName).join(' ')];
-        if (!(r.items || []).length) out.push([...base, '', '', '', '', '', r.why || '']);
-        for (const i of r.items || []) out.push([...base, i.what, i.inv, i.live, i.fix || '', liveItemRes(i)[0], i.note || '']);
+        const base = [r.n, (LIVE_STATE[r.state] || [''])[0], (r.reboot || []).length ? 'Yes' : '', LIVE_STATUS[r.status] || r.status, (LIVE_RES[r.res] || LIVE_RES.na)[0], (r.src || []).map(srcName).join(' ')];
+        if (!(r.items || []).length) out.push([...base, '', '', '', '', '', '', r.why || '']);
+        for (const i of r.items || []) out.push([...base, i.what, i.inv, i.live, i.fix || '', i.res === 'na' ? '' : i.done ? 'Fixed' : 'Still vulnerable', liveItemRes(i)[0], i.note || '']);
       }
-      csvDownload(`live-check-${today}.csv`, ['Device', 'Answer', 'Result', 'Source', 'What', 'Inventory says', 'Device says', 'Fixed in', 'Line result', 'Note'], out);
+      csvDownload(`live-check-${today}.csv`, ['Device', 'On the device', 'Restart waiting', 'Answer', 'Inventory', 'Source', 'What', 'Inventory says', 'Device says', 'Fixed in', 'Line on the device', 'Line against the inventory', 'Note'], out);
     });
     $$('.live-row', view).forEach((tr) => { const t = () => { st.open[tr.dataset.live] = !st.open[tr.dataset.live]; renderLive(view); }; tr.addEventListener('click', t); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); }); });
     $$('[data-livedev]', view).forEach((a) => a.addEventListener('click', () => { state.dq = a.dataset.livedev; }));

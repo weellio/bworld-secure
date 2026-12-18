@@ -3,7 +3,8 @@
   One live check: asks a list of devices directly and compares each answer with the inventory.
 .DESCRIPTION
   The page starts this script. It reads the list from data\livescan-job.json and writes its progress and results to data\livescan.json.
-  It only reads from the devices: the Windows build, the installed updates and the installed programs. It runs nothing on a device.
+  It only reads from the devices: the Windows build, the installed updates, the installed programs and whether a restart is waiting.
+  It runs nothing on a device.
 #>
 . (Join-Path $PSScriptRoot 'lib\Common.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
@@ -87,6 +88,8 @@ try {
     $state.finished = Get-VdIsoNow
     Save-State
     $by = @{}; foreach ($r in $results) { $by[$r.res] = 1 + [int]$by[$r.res] }
+    $on = @{}; foreach ($r in $results) { if ($r.state) { $on[$r.state] = 1 + [int]$on[$r.state] } }
+    Write-VdLog "Live check, on the devices: fixed $([int]$on['fixed']), still vulnerable $([int]$on['bad']), restart needed $([int]$on['reboot'])."
     Write-VdLog "Live check $($state.state): $($results.Count) of $($names.Count) devices. Same as the inventory $([int]$by['same']), inventory is old $([int]$by['old']), missed $([int]$by['missed']), no answer $([int]$by['noanswer']), could not compare $([int]$by['na'])."
 } catch {
     $state.state = 'failed'; $state.error = $_.Exception.Message; $state.finished = Get-VdIsoNow

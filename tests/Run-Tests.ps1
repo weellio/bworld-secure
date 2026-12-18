@@ -640,6 +640,20 @@ try {
     $c9 = Compare-VdLiveDevice $lm $li @{ n = 'SRV-APP-01'; status = 'offline'; why = 'No answer.'; ip = ''; ms = 2000; os = ''; boot = ''; kbs = @(); apps = @(); build = '' }
     Assert-True  'live: a device that is off gives no answer and no lines' ($c9.res -eq 'noanswer' -and @($c9.items).Count -eq 0)
     Assert-True  'live: the products to look for come from the device' (@(Get-VdLiveWanted $lm $li) -contains '7-Zip')
+    Assert-Equal 'live: a device that still has the vulnerable version is still vulnerable' 'bad' $c1.state
+    $fa = $ok.Clone(); $fa.reboot = @('Windows Update')
+    $ca = Compare-VdLiveDevice $lm $li $fa
+    Assert-True  'live: still vulnerable with a restart waiting means restart needed' ($ca.state -eq 'reboot' -and @($ca.reboot).Count -eq 1)
+    $osFix = ''; foreach ($gi in $lm.devs[$li]['g']) { $g = $lm.grp[[int]$gi]; if ($g['k'] -eq 'os' -and [string]$g['fix'] -match 'build ([\d.]+) or later') { $osFix = $Matches[1] } }
+    $fb = $ok.Clone(); $fb.apps = @(@{ name = '7-Zip 24.09 (x64)'; ver = '24.09' }); if ($osFix) { $fb.build = $osFix }
+    $cb = Compare-VdLiveDevice $lm $li $fb
+    $osDone = [bool]@($cb.items | Where-Object { $_.k -eq 'os' })[0].done
+    Assert-Equal 'live: a device is fixed only when every line has its fix' $(if ($osDone) { 'fixed' } else { 'bad' }) $cb.state
+    $fc = $fb.Clone(); $fc.reboot = @('SCCM client')
+    Assert-True  'live: a fixed device stays fixed while a restart waits' ((Compare-VdLiveDevice $lm $li $fc).state -ne 'reboot' -or -not $osDone)
+    Assert-Equal 'live: a device that gives no answer has no patch state' '' $c9.state
+    $vbs = Get-Content -Raw (Join-Path $root 'web\detect.js')
+    Assert-True  'live: the SCCM script asks for inventory and an update scan, and nothing else' ($vbs -match 'BWS_SCCM_VBS' -and $vbs -match 'TriggerSchedule' -and @([regex]::Matches($vbs.Substring($vbs.IndexOf('BWS_SCCM_VBS')), '\{00000000-0000-0000-0000-\d{12}\}')).Count -eq 4 -and $vbs.Substring($vbs.IndexOf('BWS_SCCM_VBS')) -notmatch 'Win32_Process|\.Run |\.Exec\(|InstallUpdates|Reboot|Shutdown')
     Assert-True  'live: plain computer names pass' ((Test-VdLiveName 'SRV-APP-01') -and (Test-VdLiveName 'pc1.corp.example'))
     Assert-True  'live: names with spaces, paths or commands are refused' (-not ((Test-VdLiveName 'a b') -or (Test-VdLiveName '..\share') -or (Test-VdLiveName 'pc;calc') -or (Test-VdLiveName '-pc') -or (Test-VdLiveName '') -or (Test-VdLiveName 'pc/x')))
     $dc2 = Get-VdDefaultConfig
@@ -652,10 +666,12 @@ try {
     $df = New-VdLiveDemoFacts $lm $li
     Assert-True  'live: a demo answer has a status' ($df.status -in 'ok', 'offline', 'noaccess', 'notfound')
     $src = $script:VdLiveProbe.ToString()
-    Assert-True  'live: the question to a device changes nothing' (-not ($src -match 'SetStringValue|SetDWORDValue|CreateKey|DeleteKey|DeleteValue|ChangeStartMode|StartService|Win32_Process.*Create|InvokeMethod\(''Create'))
+    Assert-True  'live: the question to a device changes nothing' (-not ($src -match 'SetStringValue|SetDWORDValue|CreateKey|DeleteKey|DeleteValue|ChangeStartMode|StartService|Win32_Process.*Create|InvokeMethod\(''Create|TriggerSchedule|RestartComputer|InstallUpdates'))
+    Assert-True  'live: the only methods it calls are reads' (@([regex]::Matches($src, "InvokeMethod\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'DetermineIfRebootPending' }).Count -eq 0)
     # The real question, to this computer.
     $me = & $script:VdLiveProbe $env:COMPUTERNAME @('Microsoft Edge') 30
     Assert-True  "live: this computer answers with its Windows build ($($me.status) $($me.why))" ($me.status -eq 'ok' -and $me.build.Split('.').Count -eq 4)
+    Assert-True  'live: this computer answers whether a restart is waiting' ($me.ContainsKey('reboot') -and @($me.reboot | Where-Object { $_ -notin 'Windows servicing', 'Windows Update', 'SCCM client' }).Count -eq 0)
     $gone = & $script:VdLiveProbe 'no-such-host-bws-test.invalid' @() 10
     Assert-True  'live: a name that does not exist is reported, with no long wait' ($gone.status -in 'notfound', 'offline' -and $gone.ms -lt 15000)
 

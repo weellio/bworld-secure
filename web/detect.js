@@ -1038,3 +1038,164 @@ If Not console And Not saveFiles Then
 End If
 WScript.Quit worst
 `;
+
+/* A script that asks the SCCM client on a computer to report again. Bworld Secure does not run it: the Live check tab
+   offers it as a download. No backticks and no dollar-brace in the template. */
+window.BWS_SCCM_VBS = String.raw`' Ask-SCCM-Client.vbs
+' Asks the SCCM client on a computer to send its inventory to SCCM again, and to scan for updates.
+' Use it when SCCM shows old data for a computer.
+'
+' It installs nothing and restarts nothing. It starts four actions of the SCCM client. They are the same
+' actions as in the Configuration Manager control panel of the computer:
+'   Discovery Data Collection, Hardware Inventory, Software Updates Scan, Software Updates Deployment Evaluation.
+' SCCM shows the new data when the client has sent it. This takes from a few minutes to about an hour.
+'
+' Made by Bworld Secure. Bworld Secure itself does not run this script. You run it.
+' Run it as an administrator of the computers.
+'
+' How to run it:
+'   Double-click the file                              asks this computer, shows one message
+'   Ask-SCCM-Client.vbs PC001                          asks PC001, saves PC001.txt, opens no window
+'   cscript //nologo Ask-SCCM-Client.vbs PC001 PC002   the same, and also prints the result
+'   cscript //nologo Ask-SCCM-Client.vbs /list:C:\Temp\computers.txt
+'
+' With a computer name, the result is saved as <computer name>.txt in the folder of this script.
+' Add /out:C:\Results to save in another folder. Add /nofile to save no file.
+'
+' The result is one line: ComputerName,Status,Details
+' Status values:
+'   Asked           The SCCM client accepted all four actions.
+'   Partly asked    The SCCM client refused some actions. Details names them.
+'   No SCCM client  The computer answers, but it has no SCCM client.
+'   No connection   WMI failed. Details has the error.
+'   Bad name        The name cannot be a computer name.
+' Exit code, the worst result of all computers: 0 asked, 1 partly asked, 2 no SCCM client, 3 no connection or bad name.
+Option Explicit
+
+Dim Ids, Acts
+Ids = Array("{00000000-0000-0000-0000-000000000003}", "{00000000-0000-0000-0000-000000000001}", "{00000000-0000-0000-0000-000000000113}", "{00000000-0000-0000-0000-000000000108}")
+Acts = Array("Discovery Data Collection", "Hardware Inventory", "Software Updates Scan", "Software Updates Deployment Evaluation")
+
+Function Clean(s)
+    Clean = Trim(Replace(Replace(Replace(CStr(s), vbCr, " "), vbLf, " "), ",", ";"))
+End Function
+
+Function GoodName(s)
+    Dim re
+    Set re = New RegExp
+    re.Pattern = "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"
+    GoodName = (Len(s) <= 253) And re.Test(s) And (InStr(s, "..") = 0)
+End Function
+
+' Returns Array(status, details, code).
+Function AskOne(pc)
+    Dim loc, svc, cls, i, bad, n
+    On Error Resume Next
+    Set loc = CreateObject("WbemScripting.SWbemLocator")
+    Set svc = loc.ConnectServer(pc, "root\ccm")
+    If Err.Number <> 0 Then
+        If Hex(Err.Number) = "8004100E" Then
+            AskOne = Array("No SCCM client", "The computer answers, but it has no SCCM client.", 2)
+        Else
+            AskOne = Array("No connection", Clean(Err.Description & " (error " & Hex(Err.Number) & ")"), 3)
+        End If
+        Err.Clear
+        Exit Function
+    End If
+    svc.Security_.ImpersonationLevel = 3
+    Err.Clear
+    Set cls = svc.Get("SMS_Client")
+    If Err.Number <> 0 Then
+        AskOne = Array("No SCCM client", "The SCCM client does not answer. (error " & Hex(Err.Number) & ")", 2)
+        Err.Clear
+        Exit Function
+    End If
+    bad = ""
+    n = 0
+    For i = 0 To UBound(Ids)
+        Err.Clear
+        cls.TriggerSchedule Ids(i)
+        If Err.Number <> 0 Then
+            If bad <> "" Then bad = bad & "; "
+            bad = bad & Acts(i)
+        Else
+            n = n + 1
+        End If
+    Next
+    Err.Clear
+    If bad = "" Then
+        AskOne = Array("Asked", "The SCCM client will send its inventory and scan for updates.", 0)
+    ElseIf n = 0 Then
+        AskOne = Array("No SCCM client", "The SCCM client refused every action.", 2)
+    Else
+        AskOne = Array("Partly asked", "Refused: " & bad, 1)
+    End If
+End Function
+
+Dim fso, outDir, saveFiles, console, pcs, i, a, ts, line, pc, res, worst, me1, f
+Set fso = CreateObject("Scripting.FileSystemObject")
+outDir = fso.GetParentFolderName(WScript.ScriptFullName)
+saveFiles = True
+console = (InStr(LCase(WScript.FullName), "cscript.exe") > 0)
+Set pcs = CreateObject("Scripting.Dictionary")
+For i = 0 To WScript.Arguments.Count - 1
+    a = WScript.Arguments(i)
+    If LCase(Left(a, 5)) = "/out:" Then
+        outDir = Mid(a, 6)
+    ElseIf LCase(a) = "/nofile" Then
+        saveFiles = False
+    ElseIf LCase(Left(a, 6)) = "/list:" Then
+        If fso.FileExists(Mid(a, 7)) Then
+            Set ts = fso.OpenTextFile(Mid(a, 7), 1)
+            Do While Not ts.AtEndOfStream
+                line = Trim(ts.ReadLine)
+                If line <> "" And Not pcs.Exists(LCase(line)) Then pcs.Add LCase(line), line
+            Loop
+            ts.Close
+        ElseIf console Then
+            WScript.StdErr.WriteLine "The list file was not found: " & Mid(a, 7)
+        End If
+    ElseIf Left(a, 1) <> "/" Then
+        If Not pcs.Exists(LCase(a)) Then pcs.Add LCase(a), a
+    End If
+Next
+
+' Started with no computer name: this computer, one message, no file.
+If pcs.Count = 0 Then
+    me1 = CreateObject("WScript.Network").ComputerName
+    res = AskOne(".")
+    If console Then
+        WScript.Echo me1 & "," & res(0) & "," & res(1)
+    Else
+        MsgBox me1 & vbCrLf & vbCrLf & res(0) & vbCrLf & res(1), vbInformation, "Bworld Secure: ask the SCCM client"
+    End If
+    WScript.Quit res(2)
+End If
+
+worst = 0
+For Each a In pcs.Keys
+    pc = pcs(a)
+    If GoodName(pc) Then
+        res = AskOne(pc)
+    Else
+        res = Array("Bad name", "The name cannot be a computer name.", 3)
+    End If
+    If res(2) > worst Then worst = res(2)
+    line = Clean(pc) & "," & res(0) & "," & res(1)
+    If console Then WScript.Echo line
+    If saveFiles And GoodName(pc) Then
+        On Error Resume Next
+        Set f = fso.CreateTextFile(fso.BuildPath(outDir, pc & ".txt"), True)
+        If Err.Number = 0 Then
+            f.WriteLine "ComputerName,Status,Details"
+            f.WriteLine line
+            f.Close
+        ElseIf console Then
+            WScript.StdErr.WriteLine "Could not save the result of " & pc & " in " & outDir
+        End If
+        Err.Clear
+        On Error GoTo 0
+    End If
+Next
+WScript.Quit worst
+`;

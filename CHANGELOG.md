@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.19.0
+- **Live check, colours:** each device now shows what it answered itself. Green **Fixed**, red **Still vulnerable**, yellow **Restart needed**.
+- **Restart needed** means the device still lacks a fix and a restart is waiting. The live check reads this from Windows and from the SCCM client. It only reads.
+- New tiles count the three states. Select a tile to show only those devices. The CSV has the state and the restart as columns.
+- A device row opens with the state of each line, and with who reported the waiting restart.
+- **Make SCCM catch up:** when SCCM differs from a device, the tab offers a script, `Ask-SCCM-Client.vbs`. It asks the SCCM client on a computer to send its inventory again and to scan for updates.
+- You run that script yourself, with the computer name as argument. Bworld Secure does not run it, and still only reads.
+
 ## 1.18.0
 - **Live check:** ask devices directly whether the inventory is right. Filter a list on **Devices**, a vulnerability or **Fix first**, and select **Check live**.
 - Bworld Secure asks each device from this server, 30 at once: first whether it is online, then its Windows build, installed updates and installed programs.

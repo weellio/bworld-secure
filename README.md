@@ -90,7 +90,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
 | API | Lets your other tools and your AI assistant read the data: status, keys, examples to copy, and recent requests. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
-| Live check | Asks devices directly and compares the answers with the inventory: same, inventory is old, missed, or no answer. |
+| Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the scheduled run. |
@@ -341,13 +341,32 @@ The inventory in SCCM, Intune and Defender can be hours or days old. The live ch
 | No answer | The device is off, not in DNS, or refused access. The row says which. |
 | Could not compare | The device answered, but a program was not found in its list, or it is not a Windows device. |
 
-Select a row to see each line: what the inventory says, what the device says, and the fixed version.
+Each device also gets a colour for what it answered itself:
+
+| Colour | State | Meaning |
+|---|---|---|
+| Green | Fixed | Every line that could be compared has its fix on the device. |
+| Red | Still vulnerable | At least one line still needs its fix. |
+| Yellow | Restart needed | At least one line still needs its fix, and a restart is waiting. An installed update counts only after the restart. |
+
+Select a tile to show only those devices. Select a row to see each line: what the inventory says, what the device says, and the fixed version.
+
+### Make SCCM catch up
+
+When SCCM differs from a device, the tab shows **Make SCCM catch up**.
+
+1. Select **Download the script**. You get `Ask-SCCM-Client.vbs`.
+2. Select **Copy these computer names**.
+3. Run the script once for each name: `Ask-SCCM-Client.vbs PC001`. Each run saves `PC001.txt` with the result.
+4. Wait about an hour. Then select **Run now**, and check the devices live again.
+
+The script asks the SCCM client to run four of its own actions: Discovery Data Collection, Hardware Inventory, Software Updates Scan and Software Updates Deployment Evaluation. It installs nothing and restarts nothing. Bworld Secure does not run the script. You do.
 
 The tab also shows **how right each source was**, such as "SCCM: 94 of 100 devices the same".
 
 | Question | Answer |
 |---|---|
-| What does it read? | The Windows build, the installed updates and the installed programs. Nothing else. |
+| What does it read? | The Windows build, the installed updates, the installed programs, and whether a restart is waiting. Nothing else. |
 | Does it change a device? | No. It runs nothing on a device and starts no service. It reads the registry through WMI, so the Remote Registry service is not needed. |
 | How does it connect? | First a ping, or port 135 where ping is blocked. Then WMI (DCOM), as the account that runs Bworld Secure. |
 | What access does it need? | That account needs administrator rights on the devices. The firewall must allow WMI from the server. |
