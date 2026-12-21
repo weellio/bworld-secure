@@ -169,6 +169,7 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
   - Requests marked as from other sites are refused with 403.
   - A foreign host name (DNS rebinding) is refused with 403.
   - GET and OPTIONS requests to action endpoints are refused with 405.
+  - `api/certs` lists the certificates in the two Personal stores that have a private key: name, thumbprint, store and expiry date. It answers on localhost only, and it opens no private key.
   - A POST without the app header is refused with 400.
   - `../` paths and `config.json` are not served.
   - Security headers are present on every response.

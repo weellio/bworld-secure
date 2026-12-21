@@ -833,6 +833,21 @@ try {
     Assert-Equal 'cve.org: switched off, nothing is added' '0 False' "$($nvdOff.Count) $($rOff.Enabled)"
 } finally { $script:VdCache = $savedCache; $script:VdPreferCache = $savedPrefer; Remove-Item $cz -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---- Azure app: sign-in hints and the certificate list
+Assert-True 'a wrong client ID gets a hint about the IDs' ((Get-VdSignInHint 'HTTP 400 from login.example: AADSTS700016: Application was not found') -match 'Application \(client\) ID')
+Assert-True 'a certificate that is not uploaded gets a hint' ((Get-VdSignInHint 'HTTP 401 from login.example: AADSTS700027: The certificate was not found') -match 'upload the \.cer file')
+Assert-True 'a Secret ID in place of the secret gets a hint' ((Get-VdSignInHint 'AADSTS7000215: Invalid client secret provided') -match 'not the Secret ID')
+Assert-True 'a missing permission gets a hint about admin consent' ((Get-VdSignInHint 'HTTP 403 from graph.example: Forbidden') -match 'Grant admin consent')
+Assert-True 'a sign-in error is not read as a missing permission' ((Get-VdSignInHint 'HTTP 401 from login.example: AADSTS7000222: expired') -match 'expired')
+Assert-True 'a certificate that is not on the server gets a hint' ((Get-VdSignInHint 'Certificate ABC was not found in the LocalMachine or CurrentUser personal store.') -match 'Find certificates on this server')
+Assert-True 'a private key that cannot be read gets a hint' ((Get-VdSignInHint 'The certificate has no usable private key for this account.') -match 'Manage Private Keys')
+Assert-Equal 'an unknown message gets no hint' '' (Get-VdSignInHint 'Something else went wrong')
+Assert-True 'the hint is added under the message' ((Add-VdSignInHint 'AADSTS90002: Tenant not found') -match "^AADSTS90002: Tenant not found\n\nWhat to do: ")
+Assert-Equal 'a message with no hint is left as it is' 'Plain message' (Add-VdSignInHint 'Plain message')
+$certs = @(Get-VdCertList)
+$badCert = @($certs | Where-Object { -not $_.thumbprint -or $_.thumbprint -notmatch '^[0-9A-F]{40}$' -or -not $_.store -or $_.expires -notmatch '^\d{4}-\d\d-\d\d$' })
+Assert-Equal "the certificate list is well formed ($($certs.Count) with a private key)" 0 $badCert.Count
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

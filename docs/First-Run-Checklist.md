@@ -46,10 +46,11 @@ You need:
    - **Pass:** "Connected" and a count of active SCCM clients close to what the console shows.
    - If the test says the certificate is not trusted, ask the DBA. Tick **Trust the SQL server certificate** only if they agree.
 
-7. **Fill in Azure app.** Intune and Defender share this sign-in.
+7. **Fill in Azure app.** Intune and Defender share this sign-in. The **Help** tab has the request for the security team and a table of where each value comes from.
    - Cloud: **Commercial**, unless you are on a US Government cloud.
    - Tenant ID and Application (client) ID.
-   - Sign in with: **Certificate** (enter the thumbprint) or **Client secret** (paste the secret).
+   - Sign in with: **Certificate** or **Client secret** (paste the secret).
+   - For a certificate, select **Find certificates on this server**, then **Use** next to the certificate.
 
 8. **Fill in Intune.**
    - Tick **Read Intune** and **Read installed apps**.

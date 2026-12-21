@@ -54,6 +54,8 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | "The certificate has no usable private key for this account" | Give the run account read access to the private key, or import the certificate again with its key. |
 | Sign-in works, but a read is refused (403) | An API permission is missing, or admin consent was not granted. The list is in [Permission-Request.md](Permission-Request.md). |
 | "The Intune export job did not finish within 20 minutes" | Run again later. Intune builds the app report on its side, and it is sometimes slow. |
+| A test fails with a code that starts with AADSTS | Read the line "What to do" under the message. The **Help** tab has the full table, and says who can fix each one. |
+| **Find certificates on this server** shows nothing | No certificate with a private key is in the Personal store of the computer or of your account. The **Help** tab shows both ways to get one. |
 | "Could not read Intune update rings" | The app registration needs DeviceManagementConfiguration.Read.All with admin consent. Or untick **Read update rings** in **Settings > Intune**. |
 | Wrong sign-in host for a government tenant | Pick the right **Cloud** under **Settings > Azure app**. |
 

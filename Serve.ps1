@@ -271,8 +271,8 @@ function Invoke-VdTest([string]$Target, $Cfg) {
     Initialize-VdProxy $Cfg
     switch ($Target) {
         'sccm'     { return Test-VdSccm $Cfg }
-        'intune'   { return Test-VdIntune $Cfg }
-        'defender' { return Test-VdDefender $Cfg }
+        'intune'   { try { return Test-VdIntune $Cfg } catch { throw (Add-VdSignInHint $_.Exception.Message) } }
+        'defender' { try { return Test-VdDefender $Cfg } catch { throw (Add-VdSignInHint $_.Exception.Message) } }
         'snapshot' { return Publish-VdSnapshot $Cfg }
         'siem'     { return Send-VdSiemTest $Cfg }
         'codekit'  { return Publish-VdCodeKit $Cfg }
@@ -402,6 +402,12 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 @{ ok = $true; message = 'Bworld Secure is stopping. Start it again with "Start Bworld Secure.cmd".' }; Write-VdLog 'Stopped from the Settings page'; $script:Stop = $true; Stop-VdApi; return }
                 Send-VdJson $Ctx 200 @{ ok = $true; message = (Set-VdPageTask ([string]$b['action'] -eq 'on') ([string]$b['password'])) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/certs$' {
+            # Read-only. The certificates with a private key in the two personal stores, to pick one for the Azure app.
+            try { Send-VdJson $Ctx 200 @{ ok = $true; certs = @(Get-VdCertList) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
         '^/api/accepted$' {

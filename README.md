@@ -29,7 +29,7 @@ Nothing is installed. To remove Bworld Secure, turn off the scheduled run and **
 1. Download the repository as a zip (**Code > Download ZIP**) and extract it on the server, for example to `D:\Tools\BworldSecure`.
 2. Unblock the files: `Get-ChildItem D:\Tools\BworldSecure -Recurse | Unblock-File`
 3. Double-click `Start Bworld Secure.cmd`. Your browser opens the page.
-4. Open **Settings**, fill in each source, and use its Test button.
+4. Open **Settings**, fill in each source, and use its Test button. For Intune and Defender, the **Help** tab gives you the request for your security team and shows where each value comes from.
 5. Select **Save settings**, then **Run now**.
 
 To try it without SCCM, Intune or Defender, select **Run with demo data**. The feeds are real. The 5,000 devices are made up.
@@ -91,6 +91,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
 | API | Lets your other tools and your AI assistant read the data: status, keys, examples to copy, and recent requests. |
+| Help | Set up Intune and Defender: choose what to read, copy the request for the security team, the certificate steps, where each Settings value comes from, and what to do when a test fails. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |

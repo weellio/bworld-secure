@@ -66,6 +66,7 @@
     cveFilters: {},
     coverageList: 'notDefender',
     planSort: 'kev',
+    help: { intune: true, apps: true, users: false, rings: false, defender: false, cloud: 'Global', auth: 'Certificate', maker: 'self', loaded: false, have: null },
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
     live: { err: '', filter: 'all', q: '', open: {}, limit: 300 },
@@ -470,7 +471,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -486,7 +487,7 @@
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api' || r.tab === 'live') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api' || r.tab === 'live' || r.tab === 'help') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -2157,8 +2158,9 @@ body.rpt-doc{margin:28px;background:#fff}
     const lastUpd = U.last ? `Last change: ${esc(U.last.from)} to ${esc(U.last.to)} on ${esc(new Date(U.last.at).toLocaleString())}.${U.last.commit ? ` GitHub commit ${esc(U.last.commit)}.` : ''}${U.last.sha256 ? ` Zip file SHA-256 ${esc(U.last.sha256)}.` : ''}` : '';
     const updActions = `<div class="actions"><button class="ghost" id="updCheck" type="button">Check for update</button><button class="primary" id="updInstall" type="button" hidden>Update now</button>${U.canUndo ? `<button class="ghost" id="updUndo" type="button">Go back to ${esc(U.undoTo || 'the previous version')}</button>` : ''}<button class="ghost" id="updSign" type="button">Sign scripts now</button></div>
       <div class="help">Updating keeps your settings and data. It checks the new scripts, saves a backup copy, then restarts this page.</div><div class="result" id="res-Update">${lastUpd}</div><div id="updNotes"></div>`;
+    const azureExtra = '<div class="actions"><button class="ghost" id="certFind" type="button">Find certificates on this server</button><a href="#/help" id="azureHelp">How to get these values</a></div><div id="certList"></div>';
     const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
-      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}</div>`).join('');
+      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}</div>`).join('');
     view.innerHTML = `
       <div class="settings">
         <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
@@ -2209,6 +2211,18 @@ body.rpt-doc{margin:28px;background:#fff}
       b.disabled = false;
       out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
     }));
+    $('#certFind').addEventListener('click', async () => {
+      const box = $('#certList'); box.innerHTML = '<div class="muted">Reading...</div>';
+      const r = await api('api/certs');
+      if (!r || !r.ok) { box.innerHTML = `<div class="result bad">${esc((r && r.error) || 'The certificates could not be read.')}</div>`; return; }
+      if (!r.certs.length) { box.innerHTML = '<div class="result" id="certNone">No certificate with a private key is on this server. The <a href="#/help">Help</a> tab shows how to get one.</div>'; return; }
+      const note = (x) => (x.expired ? 'Expired' : x.notYet ? 'Not valid yet' : !x.rsa ? 'Not an RSA key' : x.bits && x.bits < 2048 ? 'Key shorter than 2048 bits' : '');
+      box.innerHTML = `<div id="certTable">${r.certs.map((x) => `<div class="cert-row"><div><b>${esc(x.subject)}</b> <span class="muted">${esc(x.store)} &middot; expires ${esc(x.expires)}</span>${note(x) ? ` <b class="bad">${note(x)}</b>` : ''}<div class="mono">${esc(x.thumbprint)}</div></div><button class="ghost small" type="button" data-usecert="${esc(x.thumbprint)}" ${x.expired || x.notYet || !x.rsa ? 'disabled' : ''}>Use</button></div>`).join('')}</div>`;
+      $$('[data-usecert]', box).forEach((b) => b.addEventListener('click', () => {
+        $('#cfg-Azure-CertThumbprint').value = b.dataset.usecert; $('#cfg-Azure-AuthMode').value = 'Certificate';
+        $('#saveRes').textContent = 'The thumbprint is filled in. Select Save settings.';
+      }));
+    });
     $('#saveBtn').addEventListener('click', async () => {
       const res = $('#saveRes'); res.textContent = 'Saving...';
       const r = await api('api/settings', formValues());
@@ -2349,7 +2363,7 @@ body.rpt-doc{margin:28px;background:#fff}
   function renderWelcome(view) {
     view.innerHTML = `<div class="card welcome"><h1>No data yet</h1>
       <p>Bworld Secure compares the latest vulnerabilities with the devices in SCCM, Intune and Defender.</p>
-      <ol class="steps"><li>Open <a href="#/settings">Settings</a>.</li><li>Fill in SCCM, the Azure app, Intune and Defender. Press each Test button.</li><li>Press <b>Run now</b>. The first run takes a few minutes.</li></ol>
+      <ol class="steps"><li>Open <a href="#/settings">Settings</a>.</li><li>Fill in SCCM, the Azure app, Intune and Defender. Press each Test button. The <a href="#/help">Help</a> tab shows how to get the Azure app values.</li><li>Press <b>Run now</b>. The first run takes a few minutes.</li></ol>
       ${SERVER ? '<div class="actions"><button class="primary" id="goSettings" type="button">Open Settings</button><button class="ghost" id="tryDemo" type="button">Try it with demo data</button></div>' : '<p>Start Bworld Secure with <b>Start Bworld Secure.cmd</b> to use Settings.</p>'}</div>`;
     if (SERVER) {
       $('#goSettings').addEventListener('click', () => { location.hash = '#/settings'; });
@@ -2929,6 +2943,238 @@ body.rpt-doc{margin:28px;background:#fff}
     draw();
   }
 
+  // ------------------------------------------------------------------ help: set up the Azure app
+  // A guide for the app registration that Intune and Defender use: what to ask the security team for,
+  // the certificate, and where each value in Settings comes from. The request text follows the choices on the page.
+  const HELP_CLOUDS = {
+    Global: { label: 'Commercial', portal: 'entra.microsoft.com', hosts: ['login.microsoftonline.com', 'graph.microsoft.com'], defender: 'api.securitycenter.microsoft.com', blob: '*.blob.core.windows.net' },
+    USGovGCC: { label: 'US Government GCC', portal: 'entra.microsoft.com', hosts: ['login.microsoftonline.com', 'graph.microsoft.com'], defender: 'api-gcc.securitycenter.microsoft.us', blob: '*.blob.core.windows.net' },
+    USGov: { label: 'US Government GCC High', portal: 'entra.microsoft.us', hosts: ['login.microsoftonline.us', 'graph.microsoft.us'], defender: 'api-gov.securitycenter.microsoft.us', blob: '*.blob.core.usgovcloudapi.net' },
+    USGovDoD: { label: 'US Government DoD', portal: 'entra.microsoft.us', hosts: ['login.microsoftonline.us', 'dod-graph.microsoft.us'], defender: 'api-gov.securitycenter.microsoft.us', blob: '*.blob.core.usgovcloudapi.net' },
+  };
+  const HELP_CERT_CMD = [
+    "$cert = New-SelfSignedCertificate -Subject 'CN=BworldSecure' -CertStoreLocation 'Cert:\\LocalMachine\\My' -KeyExportPolicy NonExportable -KeySpec Signature -KeyLength 2048 -KeyAlgorithm RSA -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(2)",
+    'Export-Certificate -Cert $cert -FilePath "$env:PUBLIC\\BworldSecure.cer" | Out-Null',
+    '"Thumbprint: " + $cert.Thumbprint',
+    '"File to send: $env:PUBLIC\\BworldSecure.cer"',
+  ].join('\n');
+  // The permissions that the ticked choices need: [API, permission, why, the setting that uses it].
+  function helpPerms(h) {
+    const p = [];
+    if (h.intune) p.push(['Microsoft Graph', 'DeviceManagementManagedDevices.Read.All', 'Read the Intune device list: name, system version, serial number, last sync, compliance.', 'Read Intune']);
+    if (h.intune && h.apps) p.push(['Microsoft Graph', 'DeviceManagementApps.Read.All', 'Read the apps that Intune found on each device.', 'Read installed apps']);
+    if (h.intune && h.users) p.push(['Microsoft Graph', 'User.Read.All', 'Read the name, job title, department and office of the user of each device.', 'Read user department and office']);
+    if (h.intune && h.rings) p.push(['Microsoft Graph', 'DeviceManagementConfiguration.Read.All', 'Read the Windows update rings and the devices in each ring.', 'Read update rings']);
+    if (h.defender) {
+      p.push(['WindowsDefenderATP', 'Machine.Read.All', 'Read the Defender device list.', 'Read Defender']);
+      p.push(['WindowsDefenderATP', 'Vulnerability.Read.All', 'Read the vulnerabilities Defender found on each device.', 'Read Defender']);
+      p.push(['WindowsDefenderATP', 'Software.Read.All', 'Read the software list of Defender.', 'Read Defender']);
+    }
+    return p;
+  }
+  function helpHosts(h) {
+    const cl = HELP_CLOUDS[h.cloud] || HELP_CLOUDS.Global;
+    const out = [cl.hosts[0]];
+    if (h.intune) out.push(cl.hosts[1]);
+    if (h.defender) out.push(cl.defender);
+    out.push(cl.blob);
+    return out;
+  }
+  // The request for the security or Entra team, as plain text.
+  function helpRequest(h) {
+    const perms = helpPerms(h), cl = HELP_CLOUDS[h.cloud] || HELP_CLOUDS.Global, cert = h.auth === 'Certificate';
+    const what = [h.intune ? 'Intune' : '', h.defender ? 'Defender' : ''].filter(Boolean).join(' and ') || 'Intune';
+    const L = [];
+    L.push('Request: one read-only app registration for Bworld Secure', '');
+    L.push('WHAT IT IS');
+    L.push(`Bworld Secure is a read-only vulnerability dashboard on our SCCM server. It reads data from ${what} and compares it with the latest vulnerabilities.`);
+    L.push('It cannot change a device, a policy or a deployment. It runs without a user, so it needs application permissions.', '');
+    L.push('PLEASE DO THIS');
+    L.push(`1. Open https://${cl.portal} and go to Applications > App registrations > New registration.`);
+    L.push('2. Name: Bworld Secure (read-only).');
+    L.push('   Supported account types: Accounts in this organizational directory only.');
+    L.push('   Redirect URI: leave empty. Select Register.');
+    L.push('3. Go to API permissions > Add a permission. Add each permission below as an Application permission, not Delegated.');
+    let lastApi = '';
+    for (const [apiName, perm, why] of perms) {
+      if (apiName !== lastApi) {
+        L.push(apiName === 'Microsoft Graph' ? '   Microsoft Graph:' : '   WindowsDefenderATP (select "APIs my organization uses" and search for WindowsDefenderATP):');
+        lastApi = apiName;
+      }
+      L.push(`     - ${perm}: ${why}`);
+    }
+    L.push('4. Select "Grant admin consent". Each permission must show "Granted".');
+    if (!cert) {
+      L.push('5. Go to Certificates & secrets > Client secrets > New client secret. Set an expiry of 12 months or less.');
+      L.push('   Copy the secret from the Value column. It is shown once. Do not send the Secret ID.');
+    } else if (h.maker === 'ca') {
+      L.push('5. Issue a certificate for this app from the company certificate authority:');
+      L.push('     - Subject: CN=BworldSecure');
+      L.push('     - Key: RSA, 2048 bits or more. Signature: SHA-256.');
+      L.push('     - Valid for 1 or 2 years.');
+      L.push('     - Install it with its private key on our SCCM server: Local Computer > Personal > Certificates.');
+      L.push('     - Mark the private key as not exportable.');
+      L.push('     - Give the account that runs Bworld Secure Read on the private key (certlm.msc > All Tasks > Manage Private Keys).');
+      L.push('   Then go to Certificates & secrets > Certificates > Upload certificate and upload the public .cer file of that certificate.');
+    } else {
+      L.push('5. Go to Certificates & secrets > Certificates > Upload certificate.');
+      L.push('   Upload the attached file BworldSecure.cer. It holds the public key only. The private key stays on our SCCM server and cannot be exported.');
+    }
+    L.push('', 'PLEASE SEND BACK');
+    L.push('- Directory (tenant) ID, from the Overview page of the app registration');
+    L.push('- Application (client) ID, from the same page');
+    if (!cert) L.push('- The client secret Value, through a secure channel, and its expiry date');
+    else if (h.maker === 'ca') L.push('- The thumbprint and the expiry date of the certificate');
+    else L.push('- The thumbprint shown after the upload, so we can compare it with ours');
+    L.push('', 'GOOD TO KNOW');
+    L.push('- Every permission is read-only. No delegated permission and no user sign-in is used.');
+    if (h.intune && h.apps) L.push('- The app list is asked for as an Intune report export. That request makes a report file. It changes nothing in Intune.');
+    L.push('- The sign-in comes from one server only. If a Conditional Access policy covers workload identities, allow this app from that server.');
+    L.push(`- Our server needs outbound HTTPS (TCP 443) to: ${helpHosts(h).join(', ')}.`);
+    L.push(cert ? '- The certificate has an expiry date. Sign-in stops on that day until a new certificate is uploaded.' : '- The secret has an expiry date. Sign-in stops on that day until a new secret is made.');
+    L.push('- To remove the access: delete the app registration.');
+    return L.join('\n');
+  }
+  const HELP_FAILS = [
+    ['AADSTS700016', 'Microsoft does not know this application in this tenant.', 'Check the Application (client) ID and the Tenant ID. Check the Cloud.', 'You'],
+    ['AADSTS90002', 'Microsoft does not know this tenant.', 'Check the Tenant ID and the Cloud.', 'You'],
+    ['AADSTS700027', 'The app registration does not hold this certificate.', 'Upload the .cer file of the certificate. The thumbprint there must be the same as in Settings.', 'Security team'],
+    ['AADSTS7000215', 'The client secret is wrong.', 'Paste the secret Value, not the Secret ID.', 'You'],
+    ['AADSTS7000222', 'The client secret has expired.', 'Make a new secret.', 'Security team'],
+    ['AADSTS700024', 'The clock of this server is wrong.', 'Set the time. Sign-in fails when it is more than a few minutes off.', 'You'],
+    ['AADSTS53003', 'A Conditional Access policy blocked the sign-in.', 'Allow this app from this server.', 'Security team'],
+    ['AADSTS500011', 'The tenant does not have that Microsoft service.', 'Check the Cloud. For Defender, the tenant needs Defender for Endpoint.', 'Security team'],
+    ['HTTP 403 or Forbidden', 'The sign-in worked, but a permission is missing.', 'Add the permission and select "Grant admin consent". Wait a few minutes and test again.', 'Security team'],
+    ['Certificate ... was not found', 'The certificate is not on this server.', 'In Settings, select "Find certificates on this server" and pick it.', 'You'],
+    ['no usable private key', 'This Windows account cannot read the private key.', 'Open certlm.msc. Right-click the certificate, then All Tasks > Manage Private Keys. Give the account Read.', 'You'],
+    ['Network error', 'This server could not reach Microsoft.', 'Check the proxy in Settings > General. Check that the firewall allows the hosts in the request.', 'Network team'],
+  ];
+  async function renderHelp(view) {
+    const h = state.help;
+    if (SERVER && !h.loaded) {
+      h.loaded = true;
+      view.innerHTML = '<div class="card empty">Loading...</div>';
+      try {
+        const s = await api('api/settings');
+        if (s && s.config) {
+          const c = s.config;
+          h.cloud = HELP_CLOUDS[c.Azure.Cloud] ? c.Azure.Cloud : 'Global';
+          h.auth = c.Azure.AuthMode === 'Secret' ? 'Secret' : 'Certificate';
+          if (c.Intune.Enabled || c.Defender.Enabled) {
+            h.intune = !!c.Intune.Enabled; h.apps = !!c.Intune.IncludeApps; h.users = !!c.Intune.IncludeUserDetails; h.rings = !!c.Intune.IncludeUpdateRings; h.defender = !!c.Defender.Enabled;
+          }
+          h.have = { tenant: !!c.Azure.TenantId, client: !!c.Azure.ClientId, thumb: !!c.Azure.CertThumbprint, secret: !!(s.secretsSet || {})['Azure.ClientSecret'] };
+        }
+      } catch (e) { h.have = null; }
+      if (route().tab !== 'help') return;
+    }
+    const draw = () => {
+      const perms = helpPerms(h), cert = h.auth === 'Certificate', req = helpRequest(h);
+      const pick = (k, label, why, off) => `<label class="pick${off ? ' off' : ''}"><input type="checkbox" data-hk="${k}" ${h[k] ? 'checked' : ''} ${off ? 'disabled' : ''}> <b>${label}</b><span>${why}</span></label>`;
+      const sel = (id, k, opts) => `<select id="${id}" data-hs="${k}">${opts.map(([v, l]) => `<option value="${v}" ${h[k] === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+      const now = (v) => (h.have ? `<td>${v ? 'Filled in' : '<b class="bad">Empty</b>'}</td>` : '');
+      const nowNone = h.have ? '<td></td>' : '';
+      const permRows = perms.map(([a, p, why, set]) => `<tr><td>${esc(a)}</td><td class="mono">${esc(p)}</td><td>${esc(why)}</td><td>${esc(set)}</td></tr>`).join('');
+      const failRows = HELP_FAILS.map(([m, mean, fix, who]) => `<tr><td class="mono">${esc(m)}</td><td>${esc(mean)}</td><td>${esc(fix)}</td><td class="nowrap">${esc(who)}</td></tr>`).join('');
+      let certCard = '';
+      if (cert && h.maker === 'self') {
+        certCard = `<ol class="steps">
+            <li>On this server, open <b>Windows PowerShell</b> with <b>Run as administrator</b>.</li>
+            <li>Paste this and press Enter:<div class="snip"><pre class="log" id="helpCertCmd">${esc(HELP_CERT_CMD)}</pre><button class="ghost small" type="button" id="helpCertCopy">Copy</button></div></li>
+            <li>Send the file <span class="mono">BworldSecure.cer</span> with the request. It holds the public key only.</li>
+            <li>Keep the thumbprint. You pick it in Settings in step 4.</li>
+          </ol>
+          <p class="muted">The private key stays on this server and cannot be exported. The certificate is valid for 2 years.</p>`;
+      } else if (cert) {
+        certCard = `<p>The security team makes the certificate and installs it on this server. The request in step 2 lists what it must have.</p>
+          <table class="data" id="helpCertNeeds"><thead><tr><th>The certificate must</th><th>Why</th></tr></thead><tbody>
+            <tr><td>Have an RSA key of 2048 bits or more</td><td>Microsoft accepts no other key for this sign-in.</td></tr>
+            <tr><td>Be on this server with its private key</td><td>Bworld Secure signs each sign-in with the private key.</td></tr>
+            <tr><td>Be in <b>Local Computer &gt; Personal</b>, or in the Personal store of the account that runs Bworld Secure</td><td>Bworld Secure looks in these two stores only.</td></tr>
+            <tr><td>Let the account that runs Bworld Secure read the private key</td><td>Without it, the test says "no usable private key".</td></tr>
+            <tr><td>Have its public <span class="mono">.cer</span> file uploaded to the app registration</td><td>Microsoft checks each sign-in against it.</td></tr>
+          </tbody></table>`;
+      } else {
+        certCard = `<ol class="steps">
+            <li>The security team makes the secret and sends you the <b>Value</b> through a secure channel.</li>
+            <li>Paste it in <b>Settings &gt; Azure app &gt; Client secret</b>.</li>
+            <li>Write down the expiry date. Sign-in stops on that day.</li>
+          </ol>
+          <p class="muted">Bworld Secure saves the secret encrypted. Only the Windows account that saved it can read it.</p>`;
+      }
+      view.innerHTML = `
+        <div class="card api-hero" id="helpTop">
+          <h1>Set up Intune and Defender</h1>
+          <p>Bworld Secure reads Intune and Defender through one app registration in Entra ID. Your security or Entra team makes it. This page gives you the request to send, and shows where each value in Settings comes from.</p>
+          <ol class="steps"><li>Choose what Bworld Secure reads.</li><li>Send the request to the security team.</li><li>Get the ${cert ? 'certificate' : 'client secret'} in place.</li><li>Fill in Settings.</li><li>Test.</li></ol>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>1. Choose what Bworld Secure reads</h2><span class="sub">Each choice adds a permission. Ask only for what you will use.</span></div>
+          <div class="help-pick">
+            ${pick('intune', 'Intune devices', 'The device list of Intune. Needed for all Intune choices below.')}
+            ${pick('apps', 'Installed apps from Intune', 'Finds vulnerable apps on Intune devices. Without it, only the system version is checked.', !h.intune)}
+            ${pick('users', 'User department and office', 'Fills Department and Site, so you can group devices. Leave it off if SCCM already gives these.', !h.intune)}
+            ${pick('rings', 'Windows update rings', 'Shows the update ring of each device, and devices in no ring.', !h.intune)}
+            ${pick('defender', 'Defender', 'Adds the findings of Defender, to compare with Bworld Secure. The tenant needs Defender for Endpoint.')}
+          </div>
+          <div class="form help-form">
+            <label for="helpCloud">Cloud</label>${sel('helpCloud', 'cloud', Object.keys(HELP_CLOUDS).map((k) => [k, HELP_CLOUDS[k].label]))}
+            <div class="help">Pick Commercial, unless your tenant is a US Government tenant. A tenant you manage at portal.azure.us is GCC High or DoD.</div>
+            <label for="helpAuth">Sign in with</label>${sel('helpAuth', 'auth', [['Certificate', 'Certificate (recommended)'], ['Secret', 'Client secret']])}
+            <div class="help">${cert ? 'With a certificate, nothing secret leaves this server. The security team gets the public key only.' : 'A client secret is a password. Someone must send it to you, and it must be renewed before it expires.'}</div>
+            ${cert ? `<label for="helpMaker">The certificate is made by</label>${sel('helpMaker', 'maker', [['self', 'Me, on this server'], ['ca', 'The security team, from the company certificate authority']])}
+            <div class="help">${h.maker === 'self' ? 'Quickest. You make it with one command and send the public key file.' : 'Pick this when your company only accepts certificates from its own certificate authority.'}</div>` : ''}
+          </div>
+          <h3 style="margin-top:14px">Permissions for these choices</h3>
+          ${permRows ? `<table class="data" id="helpPerms"><thead><tr><th>API</th><th>Permission</th><th>What it reads</th><th>Used by the setting</th></tr></thead><tbody>${permRows}</tbody></table>
+          <p class="muted">All are of the type Application. All are read-only.</p>` : '<div class="muted" id="helpPerms">Tick Intune or Defender above.</div>'}
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>2. Send this request to the security team</h2><span class="sub">The text follows your choices in step 1.</span><span class="spacer"></span><button class="primary" type="button" id="helpReqCopy">Copy the request</button><button class="ghost" type="button" id="helpReqSave">Download</button></div>
+          <pre class="log help-req" id="helpReq">${esc(req)}</pre>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>3. ${cert ? 'The certificate' : 'The client secret'}</h2></div>
+          ${certCard}
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>4. Fill in Settings</h2><span class="sub">All of these are on the Settings tab, under Azure app, Intune and Defender.</span><span class="spacer"></span>${SERVER ? '<button class="primary" type="button" id="helpGoSettings">Open Settings</button>' : ''}</div>
+          <table class="data" id="helpValues"><thead><tr><th>Setting</th><th>Where the value comes from</th><th>It looks like</th>${h.have ? '<th>Now</th>' : ''}</tr></thead><tbody>
+            <tr><td><b>Cloud</b></td><td>Your choice in step 1.</td><td>${esc((HELP_CLOUDS[h.cloud] || HELP_CLOUDS.Global).label)}</td>${nowNone}</tr>
+            <tr><td><b>Tenant ID</b></td><td>The security team sends it. It is the <b>Directory (tenant) ID</b> on the Overview page of the app registration.</td><td class="mono">8-4-4-4-12 letters and digits</td>${now(h.have && h.have.tenant)}</tr>
+            <tr><td><b>Application (client) ID</b></td><td>The security team sends it. It is on the same Overview page. Do not use the Object ID.</td><td class="mono">8-4-4-4-12 letters and digits</td>${now(h.have && h.have.client)}</tr>
+            <tr><td><b>Sign in with</b></td><td>Your choice in step 1.</td><td>${cert ? 'Certificate' : 'Client secret'}</td>${nowNone}</tr>
+            ${cert ? `<tr><td><b>Certificate thumbprint</b></td><td>In Settings, select <b>Find certificates on this server</b> and pick the certificate. The app registration shows the same thumbprint under Certificates &amp; secrets.</td><td class="mono">40 letters and digits</td>${now(h.have && h.have.thumb)}</tr>`
+    : `<tr><td><b>Client secret</b></td><td>The <b>Value</b> column under Certificates &amp; secrets. It is shown once. The Secret ID is not the secret.</td><td class="mono">About 40 characters</td>${now(h.have && h.have.secret)}</tr>`}
+            <tr><td><b>Read Intune</b> and the three choices under it</td><td>Tick what you chose in step 1. A choice without its permission gives a warning after the run.</td><td>${h.intune ? ['Read Intune', h.apps ? 'Read installed apps' : '', h.users ? 'Read user department and office' : '', h.rings ? 'Read update rings' : ''].filter(Boolean).join(', ') : 'Off'}</td>${nowNone}</tr>
+            <tr><td><b>Read Defender</b></td><td>Tick it only if you asked for the three Defender permissions.</td><td>${h.defender ? 'On' : 'Off'}</td>${nowNone}</tr>
+          </tbody></table>
+        </div>
+        <div class="card" style="margin-top:16px">
+          <div class="card-head"><h2>5. Test</h2></div>
+          <ol class="steps">
+            <li>In Settings, select <b>Test Intune connection</b>. A pass says "Signed in to Microsoft Graph".</li>
+            ${h.defender ? '<li>Select <b>Test Defender connection</b>. A pass says "Signed in to the Defender API".</li>' : ''}
+            <li>Select <b>Save settings</b>, then <b>Run now</b>.</li>
+            <li>Open <b>Coverage</b>. It shows how many devices each source gave.</li>
+          </ol>
+          <h3 style="margin-top:14px">If a test fails</h3>
+          <table class="data" id="helpFails"><thead><tr><th>The message has</th><th>What it means</th><th>What to do</th><th>Who</th></tr></thead><tbody>${failRows}</tbody></table>
+        </div>`;
+      $$('[data-hk]', view).forEach((el) => el.addEventListener('change', () => { h[el.dataset.hk] = el.checked; draw(); }));
+      $$('[data-hs]', view).forEach((el) => el.addEventListener('change', () => { h[el.dataset.hs] = el.value; draw(); }));
+      $('#helpReqCopy', view).addEventListener('click', (ev) => copyText(req, ev.target));
+      $('#helpReqSave', view).addEventListener('click', () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([req.replace(/\n/g, '\r\n')], { type: 'text/plain' })); a.download = 'bworld-secure-app-registration-request.txt';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      });
+      if ($('#helpCertCopy', view)) $('#helpCertCopy', view).addEventListener('click', (ev) => copyText(HELP_CERT_CMD, ev.target));
+      if ($('#helpGoSettings', view)) $('#helpGoSettings', view).addEventListener('click', () => { location.hash = '#/settings'; });
+    };
+    draw();
+  }
+
   // ------------------------------------------------------------------ main render
   function render() {
     renderTabs(); renderFilters(); renderBanner();
@@ -2939,6 +3185,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (r.tab === 'code') { renderCode(view); return; }
     if (r.tab === 'api') { renderApi(view); return; }
     if (r.tab === 'live') { renderLive(view); return; }
+    if (r.tab === 'help') { renderHelp(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);

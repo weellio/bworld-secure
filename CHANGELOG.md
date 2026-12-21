@@ -2,6 +2,15 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.22.0
+- **New Help tab: set up Intune and Defender.** It takes you through the app registration in five steps: choose what to read, send the request, get the certificate in place, fill in Settings, test.
+- Tick what Bworld Secure should read. The page lists the exact permissions for those choices, and nothing more.
+- **A request for the security team, ready to send.** The text follows your choices: the permissions, the certificate or the client secret, the values to send back, and the internet addresses for your cloud. Copy it or download it.
+- Certificate steps for both ways: you make it on the server with one command, or the security team issues it from the company certificate authority. The page lists what the certificate must have.
+- A table shows where each value in **Settings > Azure app** comes from and what it looks like. It also shows which values are still empty.
+- **Settings > Azure app > Find certificates on this server** lists the certificates that can be used, with their expiry date. Select **Use** to fill in the thumbprint. It only reads the list. It opens no private key.
+- **A failed test now says what to do.** Test Intune connection and Test Defender connection add a plain line under the Microsoft error: a wrong ID, a certificate that is not uploaded, a Secret ID in place of the secret, a missing permission, a private key that cannot be read, or a blocked network.
+
 ## 1.21.0
 - **One device, one record.** SCCM now also gives the Entra device ID of each client. A device in SCCM and in Intune is joined by that ID first. Before, SCCM gave no ID, so such devices were joined by serial number or by name only.
 - The ID comes from `v_R_System.AADDeviceID`, a view that Bworld Secure already reads. No new permission is needed. An SCCM version without that column still works: serial number and name are used.

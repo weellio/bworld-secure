@@ -101,6 +101,8 @@ GO
 
 **Why:** Bworld Secure reads Intune devices and installed apps, and Defender's vulnerability findings. It runs unattended, so it uses application permissions, not a user sign-in.
 
+The **Help** tab of Bworld Secure writes this section for you. Tick what you will use, and it lists only the permissions for those choices.
+
 ### Steps
 
 1. Go to **Entra admin center > Applications > App registrations > New registration**.

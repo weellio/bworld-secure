@@ -22,6 +22,52 @@ function Get-VdCertificate([string]$Thumbprint) {
     throw "Certificate $t was not found in the LocalMachine or CurrentUser personal store."
 }
 
+# Certificates on this server that could sign in to the Azure app: those with a private key in the two personal stores.
+# Read-only. It lists them and never opens a private key.
+function Get-VdCertList {
+    $out = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($s in @(@('Cert:\LocalMachine\My', 'This computer'), @('Cert:\CurrentUser\My', 'Your account'))) {
+        foreach ($c in @(Get-ChildItem -Path $s[0] -ErrorAction SilentlyContinue)) {
+            if (-not $c.HasPrivateKey -or $seen.ContainsKey($c.Thumbprint)) { continue }
+            $seen[$c.Thumbprint] = 1
+            $bits = 0
+            try { $bits = [int]$c.PublicKey.Key.KeySize } catch { $bits = 0 }
+            [void]$out.Add(@{
+                subject = [string]$c.Subject; thumbprint = [string]$c.Thumbprint; store = $s[1]
+                expires = $c.NotAfter.ToString('yyyy-MM-dd'); expired = ($c.NotAfter -lt (Get-Date)); notYet = ($c.NotBefore -gt (Get-Date))
+                rsa = ([string]$c.PublicKey.Oid.FriendlyName -eq 'RSA'); bits = $bits
+            })
+        }
+    }
+    return , @($out | Sort-Object { $_.expires } -Descending)
+}
+
+# What to do about a failed sign-in or a failed read, in plain words. Empty when the message is not a known one.
+function Get-VdSignInHint([string]$Message) {
+    $rules = @(
+        @('AADSTS700016', 'Microsoft does not know this application in this tenant. Check the Application (client) ID and the Tenant ID. Both are on the Overview page of the app registration. Check the Cloud too.'),
+        @('AADSTS90002|AADSTS900023|AADSTS900021', 'Microsoft does not know this tenant. Check the Tenant ID and the Cloud.'),
+        @('AADSTS700027\b|AADSTS700021\b', 'The app registration does not hold this certificate. Ask the security team to upload the .cer file of the certificate under Certificates & secrets. The thumbprint there must be the same as in Settings.'),
+        @('AADSTS7000215', 'The client secret is wrong. Paste the secret Value, not the Secret ID.'),
+        @('AADSTS7000222', 'The client secret has expired. Ask the security team for a new one.'),
+        @('AADSTS700024', 'Check the clock of this server. Sign-in fails when the time is more than a few minutes wrong.'),
+        @('AADSTS53003|AADSTS53000', 'A Conditional Access policy blocked the sign-in. Ask the security team to allow this app from this server.'),
+        @('AADSTS500011', 'The tenant does not have that Microsoft service, or the Cloud is wrong. For Defender, the tenant needs Defender for Endpoint.'),
+        @('was not found in the LocalMachine', 'The certificate is not on this server. Select "Find certificates on this server" and pick it.'),
+        @('no usable private key|Keyset does not exist|Access is denied|Access denied', 'This Windows account cannot read the private key of the certificate. Open certlm.msc, right-click the certificate, select All Tasks, then Manage Private Keys, and give this account Read.'),
+        @('HTTP 403|HTTP 401|Forbidden|Unauthorized', 'The sign-in worked, but a permission is missing. Ask the security team to add the permissions listed on the Help tab and to select "Grant admin consent". Wait a few minutes, then test again.'),
+        @('Network error|could not be resolved|Unable to connect|timed out', 'This server could not reach Microsoft. Check the proxy in Settings > General, and the firewall hosts listed on the Help tab.')
+    )
+    foreach ($r in $rules) { if ($Message -match $r[0]) { return $r[1] } }
+    return ''
+}
+function Add-VdSignInHint([string]$Message) {
+    $hint = Get-VdSignInHint $Message
+    if ($hint) { return "$Message`n`nWhat to do: $hint" }
+    return $Message
+}
+
 function Get-VdGraphToken($Cfg, [string]$Api = 'graph') {
     $i = $Cfg.Azure
     if (-not $i.TenantId -or -not $i.ClientId) { throw 'Enter the tenant ID and app (client) ID under Azure app in Settings.' }
