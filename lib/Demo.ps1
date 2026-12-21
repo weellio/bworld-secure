@@ -168,6 +168,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
         if ($rnd.NextDouble() -lt 0.05) { $seen = $now.AddDays(- $rnd.Next(35, 120)) }
         $seenIso = $seen.ToUniversalTime().ToString('o')
         $id = "sccm:$(16777216 + $i)"
+        $saad = $(if ($isServer) { '' } else { [guid]::NewGuid().ToString() })
         $dept = & $pick $depts
         $coll = New-Object System.Collections.ArrayList
         if ($isServer) {
@@ -178,7 +179,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
             if ($dept -eq 'Engineering') { [void]$coll.Add('Engineering CAD') }
         }
         [void]$sccmDev.Add(@{ id = $id; name = $name; osName = $mix.os; build = $build; platform = 'Windows'; isServer = $isServer
-                user = $(if ($isServer) { '' } else { 'CONTOSO\user{0:D4}' -f $i }); serial = ('DMO{0:D7}' -f ($i * 7919 % 10000000)); lastSeen = $seenIso
+                user = $(if ($isServer) { '' } else { 'CONTOSO\user{0:D4}' -f $i }); serial = ('DMO{0:D7}' -f ($i * 7919 % 10000000)); lastSeen = $seenIso; aadId = $saad
                 model = $(if ($isServer) { 'VMware Virtual Platform' } else { & $pick $models }); site = (& $pick $sites)
                 dept = $(if ($isServer) { & $pick @('Servers/Infrastructure', 'Servers/Applications') } else { $dept }); coll = $coll })
         if (-not $isServer) {
@@ -196,7 +197,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
             if ($a.java) { $h = @{}; foreach ($x in $javaCves) { $h[$x] = 1 }; [void]$sw.Add(@{ vendor = 'oracle'; name = 'jre'; version = '1.8.0.401'; cves = $h; fix = 'Update Java 8 to the latest update' }) }
         }
         foreach ($kb in $kbPool) { if ($rnd.NextDouble() -lt 0.07) { [void]$sccmKbs.Add(@($id, $kb)) } }
-        & $addDf $name 'Windows' $(if ($isServer) { 'WindowsServer' } else { 'Windows' }) $build '' $seenIso $sw.ToArray()
+        & $addDf $name 'Windows' $(if ($isServer) { 'WindowsServer' } else { 'Windows' }) $build $saad $seenIso $sw.ToArray()
     }
 
     # Intune: cloud-managed Windows laptops (no SCCM client) and mobile devices.

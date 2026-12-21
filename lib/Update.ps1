@@ -229,10 +229,11 @@ function Install-VdUpdate($Cfg) {
                 $u = "https://api.github.com/repos/$($s.owner)/$($s.repo)/zipball/$([Uri]::EscapeDataString($g.use))"
                 [void](Invoke-VdGitHub $Cfg $s $u 'application/vnd.github+json' $zip)
                 $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+                Assert-VdZipSize $zip 300MB 5000
                 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
                 Remove-Item -LiteralPath $zip -Force
             }
-            'zip' { $hash = (Get-FileHash -LiteralPath $s.path -Algorithm SHA256).Hash.ToLowerInvariant(); [IO.Compression.ZipFile]::ExtractToDirectory($s.path, $stage) }
+            'zip' { $hash = (Get-FileHash -LiteralPath $s.path -Algorithm SHA256).Hash.ToLowerInvariant(); Assert-VdZipSize $s.path 300MB 5000; [IO.Compression.ZipFile]::ExtractToDirectory($s.path, $stage) }
             'folder' { [void](Copy-VdAppFiles $s.path $stage) }
         }
         $pkg = Test-VdUpdatePackage $stage

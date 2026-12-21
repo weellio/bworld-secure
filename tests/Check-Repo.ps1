@@ -62,6 +62,13 @@ if ($node) {
     Write-Host 'Checked the page scripts.'
 } else { Write-Host 'Node.js is not installed, so the page scripts were not checked.' }
 
+# Build steps from other people are pinned to one exact commit. A version tag can be moved to other code.
+foreach ($wf in (Get-ChildItem (Join-Path $root '.github\workflows') -Filter '*.yml' -ErrorAction SilentlyContinue)) {
+    foreach ($line in [IO.File]::ReadAllLines($wf.FullName)) {
+        if ($line -match '^\s*-?\s*uses:\s*(\S+)' -and $Matches[1] -notmatch '^\./' -and $Matches[1] -notmatch '@[0-9a-f]{40}$') { [void]$bad.Add("$($wf.Name) uses $($Matches[1]). Pin it to a full commit ID.") }
+    }
+}
+
 # The page may only load its own files: no script, style or image from another site.
 foreach ($f in 'web\index.html', 'web\app.js', 'web\app.css') {
     $text = [IO.File]::ReadAllText((Join-Path $root $f))

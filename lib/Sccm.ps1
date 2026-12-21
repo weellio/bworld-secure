@@ -166,7 +166,7 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
         $devices[[string]$r[0]] = @{
             id = "sccm:$($r[0])"; name = [string]$r[1]; osName = $osName; build = [string]$r[3]
             platform = 'Windows'; isServer = ($osName -match 'Server'); user = [string]$r[4]; domain = [string]$r[5]; site = [string]$r[6]; dept = $null; coll = $null
-            serial = $null; lastSeen = $null; model = $null; caption = $null
+            serial = $null; lastSeen = $null; model = $null; caption = $null; aadId = $null
         }
     }
     Write-VdLog "SCCM: $($devices.Count) active clients"
@@ -176,6 +176,9 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
         # Build01 is 10.0.19045 with no patch level. BuildExt (heartbeat discovery) adds the UBR: 10.0.19045.6456.
         @{ name = 'patch level (BuildExt)'; q = "SELECT ResourceID, BuildExt FROM v_R_System WHERE BuildExt LIKE '%.%.%.%'"; f = 'buildExt' },
         @{ name = 'serial numbers'; q = 'SELECT ResourceID, MAX(SerialNumber0) FROM v_GS_PC_BIOS GROUP BY ResourceID'; f = 'serial' },
+        # The Entra device ID of a hybrid joined or co-managed client. It is the surest way to join the Intune record of the same device.
+        # Old SCCM versions do not have the column. That is not a problem: serial number and name are used then.
+        @{ name = 'Entra device IDs'; q = 'SELECT ResourceID, AADDeviceID FROM v_R_System WHERE AADDeviceID IS NOT NULL'; f = 'aadId'; quiet = $true },
         @{ name = 'last active time'; q = 'SELECT ResourceID, LastActiveTime FROM v_CH_ClientSummary'; f = 'lastSeen' },
         @{ name = 'OS caption'; q = 'SELECT ResourceID, MAX(Caption0), MAX(BuildNumber0) FROM v_GS_OPERATING_SYSTEM GROUP BY ResourceID'; f = 'caption' },
         @{ name = 'model'; q = 'SELECT ResourceID, MAX(Model0) FROM v_GS_COMPUTER_SYSTEM GROUP BY ResourceID'; f = 'model' },
@@ -203,8 +206,13 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
                 elseif ($x.f -eq 'primary') { if ($Cfg.Sccm.UsePrimaryUser -and $r[1]) { $d.user = [string]$r[1] } }
                 else { $d[$x.f] = [string]$r[1] }
             }
-        } catch { [void]$warnings.Add("Could not read $($x.name): $($_.Exception.Message)"); Write-VdLog "SCCM: could not read $($x.name): $($_.Exception.Message)" 'WARN' }
+        } catch {
+            if ($x.quiet) { Write-VdLog "SCCM: $($x.name) not read, so devices are joined by serial number and name: $($_.Exception.Message)" }
+            else { [void]$warnings.Add("Could not read $($x.name): $($_.Exception.Message)"); Write-VdLog "SCCM: could not read $($x.name): $($_.Exception.Message)" 'WARN' }
+        }
     }
+    $nAad = @($devices.Values | Where-Object { $_.aadId }).Count
+    Write-VdLog "SCCM: $nAad clients have an Entra device ID"
     foreach ($d in $devices.Values) { if ($d.caption) { $d.osName = $d.caption } }
     Add-VdSccmToolsDetails $Cfg $devices $warnings
 

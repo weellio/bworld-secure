@@ -177,5 +177,8 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 - Update checks (25):
   - An update with a script error is refused, with no change.
   - Updates from a folder and from a zip keep `config.json` and restart on the new version.
+  - An update zip is checked before it is unpacked: at most 300 MB unpacked, at most 5,000 files, and no file path that leads outside its folder.
+  - Every download stops at a size limit: 4 GB to a file, 400 MB as text, 300 MB for a CVE.org daily file. A CVE.org record over 8 MB is skipped.
+  - The GitHub build steps that make a release are pinned to exact commits, and the repository check fails when one is not.
   - **Go back** restores the previous version.
   - GET and header-less POST to the update endpoints are refused.

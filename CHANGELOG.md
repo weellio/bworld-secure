@@ -2,6 +2,16 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.21.0
+- **One device, one record.** SCCM now also gives the Entra device ID of each client. A device in SCCM and in Intune is joined by that ID first. Before, SCCM gave no ID, so such devices were joined by serial number or by name only.
+- The ID comes from `v_R_System.AADDeviceID`, a view that Bworld Secure already reads. No new permission is needed. An SCCM version without that column still works: serial number and name are used.
+- **Coverage** shows how many devices are in more than one source, and how their records were joined: by Entra device ID, by serial number or by computer name.
+- **Time per step.** The run log ends with the seconds each step took. **Settings > Run** shows the same as a table, with the slowest step in bold. Send it when a run is slow.
+- **Fix first** has a new **Order** choice: known exploited first, most vulnerabilities closed, or most devices. A new column shows how many vulnerabilities each action closes.
+- **Size limits on downloads.** Every download now stops at a limit, so a wrong or tampered file cannot fill the disk or the memory. A CVE.org record over 8 MB is skipped.
+- An update zip is checked before it is unpacked: its unpacked size, its number of files, and that no file path leads outside its folder.
+- The build steps on GitHub that make a release are pinned to exact commits. The repository check fails when one is not.
+
 ## 1.20.0
 - **New CVEs are found on the first day.** NVD names the affected product days or weeks after a CVE is published. Until then, Bworld Secure could not match that CVE to any device. Many new CVEs were missed this way, for example new Google Chrome CVEs.
 - Bworld Secure now also reads the CVE record from CVE.org, the list that NVD copies. The record names the product and the versions on the first day.

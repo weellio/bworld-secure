@@ -31,6 +31,8 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | A CVE that other tools show is missing | Check **Settings > General > Use CVE.org product data for new CVEs** is on, then select **Test internet feeds**. The GitHub line must say OK. Also check the CVE is inside **Recent NVD CVEs (days)** and **Recent NVD severities**. A CVE whose record gives no version to compare cannot be matched until NVD has analysed it. |
 | The page says CVE.org was not read | The server cannot reach `github.com` or `release-assets.githubusercontent.com`. Ask for both in the proxy allow list, or switch the setting off. The rest of the run is not affected. |
 | NVD is slow | Get a free NVD API key and enter it in **Settings > General**. Without a key, NVD takes a few minutes. |
+| A run is slow, and you do not know why | Open **Settings > Run > Time per step in the last run**. The slowest step is in bold. The run log ends with the same list. |
+| "The download from ... is larger than ... MB. It was stopped." | A download was far larger than that source ever sends. The run goes on without it. If it happens on every run, send the cleaned run log. |
 | A feed failed in the log, but the run finished | The run used the last good copy from `data\cache`. The next run tries again. |
 
 ## SCCM
@@ -57,7 +59,9 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 
 ## Results look wrong
 
-The run log has a line "devices are in more than one source". It shows how many records were joined by Entra device ID, by serial number and by computer name. A high count by computer name means the sources share few IDs and serial numbers. Check a few such devices in the Devices tab.
+The run log has a line "devices are in more than one source". It shows how many records were joined by Entra device ID, by serial number and by computer name. **Coverage** shows the same numbers. A high count by computer name means the sources share few IDs and serial numbers. Check a few such devices in the Devices tab.
+
+The run log also has a line "SCCM: ... clients have an Entra device ID". When it says 0, SCCM does not know the IDs. Check that the clients are hybrid joined or co-managed, and that heartbeat discovery is on.
 
 | What you see | What to do |
 |---|---|

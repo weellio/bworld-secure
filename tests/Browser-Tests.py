@@ -540,7 +540,7 @@ def page_checks(p):
     pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)
     plan = pg.evaluate("""() => Array.from(document.querySelectorAll('#planCard tr[data-plan]')).map(r => {
       const n = (i) => +r.children[i].textContent.replace(/,/g, '');
-      return [n(2), n(3), n(6)]; })""")
+      return [n(2), n(4), n(7), n(3)]; })""")
     check('Fix first lists actions (%d)' % len(plan), len(plan) >= 1)
     check('actions are in order of devices with a known exploited CVE', all(plan[i][1] >= plan[i + 1][1] for i in range(len(plan) - 1)))
     check('the devices left never go up', all(plan[i][2] >= plan[i + 1][2] for i in range(len(plan) - 1)))
@@ -557,6 +557,19 @@ def page_checks(p):
     check('Show devices lists only those devices', sub.startswith('{:,} device'.format(plan[0][0])))
     pg.click('#dSetClear')
     check('the Fix first filter clears', pg.query_selector('#dSetClear') is None)
+    pg.goto(BASE + '#/plan', wait_until='domcontentloaded')
+    pg.wait_for_selector('#planSort', timeout=8000)
+    rows_js = """() => Array.from(document.querySelectorAll('#planCard tr[data-plan]')).map(r => {
+      const n = (i) => +r.children[i].textContent.replace(/,/g, '');
+      return [n(2), n(3), n(7)]; })"""
+    pg.select_option('#planSort', 'cves')
+    by_cve = pg.evaluate(rows_js)
+    check('Fix first can order by most vulnerabilities closed', len(by_cve) >= 1 and all(by_cve[i][1] >= by_cve[i + 1][1] for i in range(len(by_cve) - 1)))
+    check('the devices left still never go up in that order', all(by_cve[i][2] >= by_cve[i + 1][2] for i in range(len(by_cve) - 1)))
+    pg.select_option('#planSort', 'devices')
+    by_dev = pg.evaluate(rows_js)
+    check('Fix first can order by most devices', all(by_dev[i][0] >= by_dev[i + 1][0] for i in range(len(by_dev) - 1)))
+    pg.select_option('#planSort', 'kev')
 
     print('\nGroups and Devices')
     pg.goto(BASE + '#/groups', wait_until='domcontentloaded')
@@ -591,6 +604,16 @@ def page_checks(p):
     pg.click('#tabs button[data-tab="coverage"]')
     pg.wait_for_timeout(800)
     check('Coverage renders', len(pg.inner_text('#view')) > 100)
+    join = pg.evaluate('() => window.VULNDASH.meta.join')
+    check('devices in SCCM and Defender are joined by Entra device ID (%s)' % (join or {}).get('aad'), bool(join) and join['aad'] > 0)
+    check('Coverage says how the records were joined', 'Entra device ID' in (pg.inner_text('#joinLine') if pg.query_selector('#joinLine') else ''))
+    st = json.loads(pg.evaluate("() => fetch('api/status').then(r => r.text())"))
+    steps = st.get('steps') or []
+    check('the run records the time of each step (%d steps)' % len(steps), len(steps) >= 5 and all('step' in x and 'seconds' in x for x in steps))
+    pg.goto(BASE + '#/settings', wait_until='domcontentloaded')
+    pg.wait_for_selector('#stepTimes', timeout=15000, state='attached')
+    check('Settings shows the time per step', pg.evaluate("() => document.querySelectorAll('#stepTimes tbody tr').length") == len(steps))
+    pg.goto(BASE, wait_until='domcontentloaded')
 
     print('\nCVE.org product data')
     pg.goto(BASE, wait_until='domcontentloaded', timeout=10000)

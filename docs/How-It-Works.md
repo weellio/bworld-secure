@@ -70,6 +70,8 @@ The last part of the Windows build is the patch level, also called UBR. SCCM rep
 
 The same device in SCCM, Intune and Defender is joined by Entra device ID, then serial number, then name.
 
+SCCM gives the Entra device ID of hybrid joined and co-managed clients (`v_R_System.AADDeviceID`). Intune and Defender give it for every device. The ID does not change when a computer is renamed or its mainboard is replaced, so it is tried first. **Coverage** shows how many records were joined each way.
+
 ## What is stored, and where
 
 Everything stays in the program folder on the server.

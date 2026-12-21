@@ -91,10 +91,14 @@ $sources = @(
         (New-TestDevice 's2' 'PC-002' 'Windows' 'To be filled by O.E.M.' $null),
         (New-TestDevice 's3' 'PC-003' 'Windows' 'To be filled by O.E.M.' $null),
         (New-TestDevice 's4' 'LAB-01' 'Windows' 'SNLAB1' $null),
-        (New-TestDevice 's5' 'LAB-01' 'Windows' 'SNLAB2' $null)) }
+        (New-TestDevice 's5' 'LAB-01' 'Windows' 'SNLAB2' $null),
+        (New-TestDevice 's6' 'OLD-NAME-9' 'Windows' $null '{BBBBBBBB-0000-0000-0000-000000000002}'),
+        (New-TestDevice 's7' 'PC-BADID' 'Windows' $null 'not-an-id')) }
     @{ kind = 'intune'; devices = @(
         (New-TestDevice 'i1' 'LAPTOP-7' 'Windows' 'SN777' 'aaaaaaaa-0000-0000-0000-000000000001'),
-        (New-TestDevice 'i2' 'MAC-01' 'macOS' 'C02XYZ' $null)) }
+        (New-TestDevice 'i2' 'MAC-01' 'macOS' 'C02XYZ' $null),
+        (New-TestDevice 'i3' 'NEW-NAME-9' 'Windows' 'SN999' 'bbbbbbbb-0000-0000-0000-000000000002'),
+        (New-TestDevice 'i4' 'PC-OTHER' 'Windows' $null 'not-an-id')) }
     @{ kind = 'defender'; devices = @(
         (New-TestDevice 'd1' 'pc-001.corp.example' 'Windows' $null $null),
         (New-TestDevice 'd2' 'LAPTOP-7-RENAMED' 'Windows' $null 'AAAAAAAA-0000-0000-0000-000000000001'),
@@ -107,7 +111,52 @@ Assert-Equal 'Entra ID match joins across names'   'defender+intune' (& $srcOf '
 Assert-True  'junk serial does not join devices'   ($m.idMap['s2'].idx -ne $m.idMap['s3'].idx)
 Assert-True  'same source never joins twice'       ($m.idMap['s4'].idx -ne $m.idMap['s5'].idx)
 Assert-True  'different platform does not join'    ($m.idMap['i2'].idx -ne $m.idMap['d3'].idx)
-Assert-Equal 'unique device count'                  8 $m.list.Count
+Assert-Equal 'SCCM Entra ID joins the Intune record' 'intune+sccm'    (& $srcOf 'i3')
+Assert-True  'an Entra ID in braces is the same ID' ($m.idMap['s6'].idx -eq $m.idMap['i3'].idx)
+Assert-True  'a wrong Entra ID joins nothing'       ($m.idMap['s7'].idx -ne $m.idMap['i4'].idx)
+Assert-Equal 'joins by Entra ID are counted'        2 $m.why.aad
+Assert-Equal 'unique device count'                  11 $m.list.Count
+
+# ---- download and zip size limits
+$lim = Join-Path $env:TEMP ('vd-limit-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $lim | Out-Null
+try {
+    $src = New-Object IO.MemoryStream (, (New-Object byte[] 300000))
+    $dst = New-Object IO.MemoryStream
+    Copy-VdLimitedStream $src $dst 400000 'example.test'
+    Assert-Equal 'a download under the limit is copied whole' 300000 ([int]$dst.Length)
+    $src.Position = 0; $dst = New-Object IO.MemoryStream; $msg = ''
+    try { Copy-VdLimitedStream $src $dst 100000 'example.test' } catch { $msg = $_.Exception.Message }
+    Assert-True 'a download over the limit is stopped' ($msg -match 'larger than' -and $dst.Length -le 100000)
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zipOk = Join-Path $lim 'ok.zip'
+    $za = [IO.Compression.ZipFile]::Open($zipOk, 'Create')
+    foreach ($n in 'app/a.txt', 'app/b.txt') { $en = $za.CreateEntry($n); $w = New-Object IO.StreamWriter($en.Open()); $w.Write('x' * 5000); $w.Close() }
+    $za.Dispose()
+    $msg = ''; try { Assert-VdZipSize $zipOk 1MB 10 } catch { $msg = $_.Exception.Message }
+    Assert-Equal 'a normal zip passes the check' '' $msg
+    $msg = ''; try { Assert-VdZipSize $zipOk 6000 10 } catch { $msg = $_.Exception.Message }
+    Assert-True 'a zip that unpacks too large is refused' ($msg -match 'unpacks to more')
+    $msg = ''; try { Assert-VdZipSize $zipOk 1MB 1 } catch { $msg = $_.Exception.Message }
+    Assert-True 'a zip with too many files is refused' ($msg -match 'more than the 1 allowed')
+    $zipBad = Join-Path $lim 'bad.zip'
+    $za = [IO.Compression.ZipFile]::Open($zipBad, 'Create')
+    $en = $za.CreateEntry('../outside.txt'); $w = New-Object IO.StreamWriter($en.Open()); $w.Write('x'); $w.Close()
+    $za.Dispose()
+    $msg = ''; try { Assert-VdZipSize $zipBad 1MB 10 } catch { $msg = $_.Exception.Message }
+    Assert-True 'a zip with a path outside its folder is refused' ($msg -match 'outside its folder')
+
+    # CVE.org reader: a record over the size limit is skipped, the others are still read.
+    $zipBig = Join-Path $lim 'big.zip'
+    $za = [IO.Compression.ZipFile]::Open($zipBig, 'Create')
+    $small = '{"cveMetadata":{"cveId":"CVE-2099-0001","state":"PUBLISHED","datePublished":"2099-01-01T00:00:00Z"},"containers":{"cna":{"descriptions":[{"lang":"en","value":"Test"}],"metrics":[{"cvssV3_1":{"baseScore":9.8,"baseSeverity":"CRITICAL"}}],"affected":[{"vendor":"Contoso","product":"Widget","versions":[{"version":"0","status":"affected","lessThan":"2.0","versionType":"semver"}]}]}}}'
+    $en = $za.CreateEntry('deltaCves/CVE-2099-0001.json'); $w = New-Object IO.StreamWriter($en.Open()); $w.Write($small); $w.Close()
+    $en = $za.CreateEntry('deltaCves/CVE-2099-0002.json'); $w = New-Object IO.StreamWriter($en.Open()); $w.Write('{"pad":"' + ('x' * (9MB)) + '"}'); $w.Close()
+    $za.Dispose()
+    $got = Read-VdCveOrgZip $zipBig ([datetime]'2000-01-01')
+    Assert-Equal 'CVE.org: an oversized record is skipped, the rest is read' 'CVE-2099-0001' ((@($got) | ForEach-Object { [string]$_['id'] }) -join ',')
+} finally { Remove-Item $lim -Recurse -Force -ErrorAction SilentlyContinue }
 
 # ---------------------------------------------------------------- CM_SysSupport views
 Write-Host 'CM_SysSupport views'

@@ -613,15 +613,27 @@ namespace BworldSecure {
             return new Dictionary<string, object> { { "id", id }, { "desc", desc }, { "cvss", score }, { "sev", Severity(sevText, score) },
                 { "published", published }, { "cpes", rows.ToArray() }, { "via", "cveorg" } };
         }
+        public const int MaxRecordChars = 8 * 1024 * 1024;
+        public const int MaxRecords = 400000;
+        public const long MaxTotalChars = 4L * 1024 * 1024 * 1024;
         public static object[] ReadZip(string zipPath, DateTime oldest) {
             List<object> items = new List<object>();
             JavaScriptSerializer ser = new JavaScriptSerializer(); ser.MaxJsonLength = int.MaxValue; ser.RecursionLimit = 256;
+            // Limits: a record over 8 MB is skipped. A file with too many records, or too much text in all, is refused.
+            char[] buf = new char[MaxRecordChars + 1];
+            long total = 0; int count = 0;
             using (ZipArchive z = ZipFile.OpenRead(zipPath)) {
                 foreach (ZipArchiveEntry en in z.Entries) {
                     if (!FileRx.IsMatch(en.Name)) continue;
+                    if (++count > MaxRecords) throw new InvalidDataException("The file has more records than a daily file can have.");
+                    if (en.Length > MaxRecordChars * 4L) continue;
+                    int n;
+                    using (StreamReader sr = new StreamReader(en.Open(), Encoding.UTF8)) n = sr.ReadBlock(buf, 0, buf.Length);
+                    if (n > MaxRecordChars) continue;
+                    total += n;
+                    if (total > MaxTotalChars) throw new InvalidDataException("The file unpacks to more text than a daily file can have.");
                     try {
-                        string text;
-                        using (StreamReader sr = new StreamReader(en.Open(), Encoding.UTF8)) text = sr.ReadToEnd();
+                        string text = new string(buf, 0, n);
                         Dictionary<string, object> it = Compact(ser.DeserializeObject(text), oldest);
                         if (it != null) items.Add(it);
                     } catch (Exception) { }
@@ -647,14 +659,22 @@ function Read-VdCveOrgZip([string]$ZipPath, [datetime]$Oldest) {
     if (Initialize-VdCveOrgReader) { return , @([BworldSecure.CveOrgReader]::ReadZip($ZipPath, $Oldest)) }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $items = New-Object System.Collections.ArrayList
+    # The same limits as the fast reader.
+    $maxChars = 8MB; $buf = New-Object char[] ($maxChars + 1); [long]$total = 0; $count = 0
     $z = [IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         foreach ($en in $z.Entries) {
             if ($en.Name -notmatch '^CVE-\d{4}-\d+\.json$') { continue }
+            if (++$count -gt 400000) { throw 'The file has more records than a daily file can have.' }
+            if ($en.Length -gt $maxChars * 4) { continue }
+            $sr = New-Object IO.StreamReader($en.Open(), [Text.Encoding]::UTF8)
+            try { $n = $sr.ReadBlock($buf, 0, $buf.Length) } finally { $sr.Close() }
+            if ($n -gt $maxChars) { continue }
+            $total += $n
+            if ($total -gt 4GB) { throw 'The file unpacks to more text than a daily file can have.' }
             $it = $null
             try {
-                $sr = New-Object IO.StreamReader($en.Open(), [Text.Encoding]::UTF8)
-                try { $text = $sr.ReadToEnd() } finally { $sr.Close() }
+                $text = New-Object string ($buf, 0, $n)
                 $it = ConvertTo-VdCveOrgCompact (ConvertFrom-VdJson $text) $Oldest
             } catch { continue }
             if ($it) { [void]$items.Add($it) }
@@ -700,7 +720,7 @@ function Get-VdCveOrg {
                 $zip = Join-Path $script:VdCache "cveorg-$d.zip.part"
                 foreach ($t in $tries) {
                     try {
-                        Invoke-VdRequest -Uri $t.u -OutFile $zip -Retries 1 | Out-Null
+                        Invoke-VdRequest -Uri $t.u -OutFile $zip -Retries 1 -MaxBytes 300MB | Out-Null
                         Write-VdLog "CVE.org: reading the records that changed on $d"
                         $items = Read-VdCveOrgZip $zip $oldest
                         Write-VdTextFile $t.save ('{"p":' + $parser + ',"items":' + (ConvertTo-VdJson $items) + '}')
@@ -753,7 +773,7 @@ function Get-VdEpss {
     $fresh = (Test-Path $gz) -and (((Get-Date) - (Get-Item $gz).LastWriteTime).TotalHours -lt 20)
     $err = $null
     if (-not $fresh) {
-        try { Invoke-VdRequest -Uri 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz' -OutFile "$gz.part" | Out-Null; Move-Item "$gz.part" $gz -Force }
+        try { Invoke-VdRequest -Uri 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz' -OutFile "$gz.part" -MaxBytes 200MB | Out-Null; Move-Item "$gz.part" $gz -Force }
         catch { $err = $_.Exception.Message; Write-VdLog "EPSS download failed: $err" 'WARN' }
     }
     $map = @{}; $date = $null
@@ -762,7 +782,10 @@ function Get-VdEpss {
     try {
         $z = New-Object IO.Compression.GZipStream($fs, [IO.Compression.CompressionMode]::Decompress)
         $sr = New-Object IO.StreamReader($z)
+        $lines = 0
         while ($null -ne ($line = $sr.ReadLine())) {
+            # The real file has one line for each CVE. Far more lines means a wrong file.
+            if (++$lines -gt 5000000) { $err = 'The EPSS file has more lines than expected. The rest was not read.'; Write-VdLog "EPSS: $err" 'WARN'; break }
             if ($line.StartsWith('#')) { if ($line -match 'score_date:([0-9-]+)') { $date = $Matches[1] }; continue }
             $i = $line.IndexOf(',')
             if ($i -lt 0) { continue }

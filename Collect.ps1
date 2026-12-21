@@ -37,14 +37,28 @@ Set-Content -Path $lock -Value $PID
 
 $log = Start-VdLog 'collect'
 $t0 = Get-Date
-function Step([string]$Text) { Write-VdLog $Text; Set-VdStatus @{ phase = $Text } }
+# Each step is timed. The times go to the log and to Settings, to show where a run spends its time.
+$script:VdSteps = New-Object System.Collections.ArrayList
+$script:VdStepName = $null; $script:VdStepAt = $null
+function Stop-Step {
+    if ($script:VdStepName) { [void]$script:VdSteps.Add(@{ step = $script:VdStepName; seconds = [Math]::Round(((Get-Date) - $script:VdStepAt).TotalSeconds, 1) }) }
+    $script:VdStepName = $null
+}
+function Step([string]$Text) { Stop-Step; $script:VdStepName = $Text; $script:VdStepAt = Get-Date; Write-VdLog $Text; Set-VdStatus @{ phase = $Text } }
+function Write-StepTimes {
+    Stop-Step
+    if (-not $script:VdSteps.Count) { return }
+    Write-VdLog 'Time per step:'
+    foreach ($s in $script:VdSteps) { Write-VdLog ('  {0,7:N1} s  {1}' -f $s.seconds, $s.step) }
+}
 
 try {
     $cfg = Get-VdConfig
     $useDemo = $Demo -or [bool]$cfg.General.DemoMode
-    Set-VdStatus @{ state = 'running'; phase = 'Starting'; started = (Get-VdIsoNow); finished = $null; pid = $PID; log = $log; error = $null; demo = $useDemo }
+    Set-VdStatus @{ state = 'running'; phase = 'Starting'; started = (Get-VdIsoNow); finished = $null; pid = $PID; log = $log; error = $null; demo = $useDemo; steps = @(); seconds = $null }
     Initialize-VdProxy $cfg
 
+    Step 'Starting'
     [void](Initialize-VdFastJson)
     Step 'Downloading the CISA known exploited list'
     $kev = Get-VdKev
@@ -220,6 +234,7 @@ try {
         }
     }
 
+    Step 'Counting devices and due dates'
     Write-VdLog "Writing: $($res.devices.Count) devices"
     $collIdx = @{}; $collNames = New-Object System.Collections.ArrayList
     $gDevs = @{}
@@ -293,11 +308,12 @@ try {
         osLabels = $msrc.OsLabel; osKb = $osKb
         deploy = $deploy; deployError = $deployError
         age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
-        unmatched = @($res.unmatched); appNames = [int]$res.appNames
+        unmatched = @($res.unmatched); appNames = [int]$res.appNames; join = $res.join
         rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
         sla = $sla; checks = $checks; accepted = @(Get-VdAccepted); watch = $watchPatterns
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
+    Step 'Writing the results file'
     Write-VdLog ('Writing: the results file' + $(if ($script:VdFastJson) { '' } else { ' (slow writer: this server does not allow the fast one)' }))
     Write-VdTextFile (Join-Path $script:VdData 'latest.js') ('window.VULNDASH = ' + (ConvertTo-VdJson $out) + ';')
 
@@ -318,6 +334,7 @@ try {
     $badSources = @($srcStatus | Where-Object { -not $_.ok } | ForEach-Object { "$($_.name) was not read: $($_.error)" })
 
     # Alerts: what changed since the last run. Sent on to a SIEM when that is switched on.
+    Step 'Updating alerts'
     try {
         $newEvents = Update-VdEvents $vout $sum $fleetCves $fleetKev $countFn $watchKev $dueSet $badSources $cfg $useDemo
         Write-VdLog "Alerts: $(@($newEvents).Count) new"
@@ -333,6 +350,7 @@ try {
 
     # Code scan: the library advisory pack, the kit for other people, and the results that came back.
     if ($useDemo -or $cfg.Code.Enabled) {
+        if ($useDemo) { Step 'Code scan: building the demo results' }
         try {
             $codeSets = @(); $codeNotes = @(); $codeIndex = $null; $codeAgg = New-VdCodeLibAgg
             $codeApproved = @(ConvertTo-VdCodeHosts ([string]$cfg.Code.ApprovedHosts))
@@ -399,15 +417,17 @@ try {
     # A source that was not read: the run finished, but its devices are missing from the results.
     if ($badSources.Count) { Send-VdProblemMail $cfg 'a source was not read' $badSources $useDemo }
 
+    Write-StepTimes
     $secs = [int]((Get-Date) - $t0).TotalSeconds
     $msg = "Done in $secs s. $($sum.devices) active devices, $($sum.exposed) with at least one CVE, $($sum.kevDevices) with a known exploited CVE."
     Write-VdLog $msg
-    Set-VdStatus @{ state = 'done'; phase = $msg; finished = (Get-VdIsoNow) }
+    Set-VdStatus @{ state = 'done'; phase = $msg; finished = (Get-VdIsoNow); steps = $script:VdSteps.ToArray(); seconds = $secs }
     $code = 0
 } catch {
     $err = "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber) in $(Split-Path -Leaf $_.InvocationInfo.ScriptName))"
     Write-VdLog $err 'ERROR'
-    Set-VdStatus @{ state = 'error'; phase = 'Failed'; error = $err; finished = (Get-VdIsoNow) }
+    try { Write-StepTimes } catch { }
+    Set-VdStatus @{ state = 'error'; phase = 'Failed'; error = $err; finished = (Get-VdIsoNow); steps = $script:VdSteps.ToArray() }
     Send-VdProblemMail $cfg 'the run failed' @($err) ([bool]$useDemo)
     try {
         if ($cfg) {

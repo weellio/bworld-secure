@@ -65,6 +65,7 @@
     limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
+    planSort: 'kev',
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
     live: { err: '', filter: 'all', q: '', open: {}, limit: 300 },
@@ -1375,6 +1376,10 @@
   function renderPlan(view) {
     if (!AGG) aggregate();
     const R = reportModel(Object.assign({}, RPT_DEFAULTS));
+    // Order: known exploited first (as the report), or the update that closes the most.
+    const ps = state.planSort;
+    const actions = ps === 'cves' ? R.actions.slice().sort((x, y) => y.nCve - x.nCve || y.nDev - x.nDev)
+      : ps === 'devices' ? R.actions.slice().sort((x, y) => y.nDev - x.nDev || y.nCve - x.nCve) : R.actions;
     const ds = DSTATS || deviceStats();
     const mask = AGG.mask;
     COPYLISTS = []; PLANSETS = [];
@@ -1382,8 +1387,8 @@
     const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>${SERVER && !SNAP ? ` <button class="ghost small" type="button" data-livelist="${k}" data-livetitle="${esc(label)}">Check live</button>` : ''}`; };
 
     // The step at which each device loses its last known exploited CVE.
-    const rank = new Map(); R.actions.forEach((a, i) => rank.set(a.key, i));
-    const clearedAt = new Int32Array(R.actions.length + 1);
+    const rank = new Map(); actions.forEach((a, i) => rank.set(a.key, i));
+    const clearedAt = new Int32Array(actions.length + 1);
     for (const d of M.devices) {
       if (!mask[d.i] || !ds[d.i].kev) continue;
       let s = -1;
@@ -1401,7 +1406,7 @@
       if (!cur || score > cur.score) reps.set(key, { g, score });
     }
     let left = R.withKev;
-    const shown = R.actions.slice(0, state.limit.plan);
+    const shown = actions.slice(0, state.limit.plan);
     const rows = shown.map((a, i) => {
       left -= clearedAt[i];
       const ids = Array.from(a.devs);
@@ -1418,7 +1423,7 @@
         ${cveLinks ? `<div class="sub">Vulnerabilities it fixes: ${cveLinks}${cves.length > 5 ? `, and ${fmt(cves.length - 5)} more` : ''}</div>` : ''}
       </div>`;
       return `<tr data-plan="${i}"><td class="num">${i + 1}</td><td><details class="plan-item"><summary>${esc(a.label)}</summary>${body}</details></td>
-        <td class="num">${fmt(a.nDev)}</td><td class="num">${a.nKevDev ? `<b>${fmt(a.nKevDev)}</b>` : '0'}</td><td class="num">${fmt(a.kev)}</td><td class="num">${fmt(a.crit)}</td><td class="num">${fmt(left)}</td></tr>`;
+        <td class="num">${fmt(a.nDev)}</td><td class="num">${fmt(a.nCve)}</td><td class="num">${a.nKevDev ? `<b>${fmt(a.nKevDev)}</b>` : '0'}</td><td class="num">${fmt(a.kev)}</td><td class="num">${fmt(a.crit)}</td><td class="num">${fmt(left)}</td></tr>`;
     }).join('');
 
     // Devices that a deployment does not reach.
@@ -1442,16 +1447,18 @@
     const blockRows = blocks.map(([what, ids, todo]) => `<tr><td><b>${esc(what)}</b><div class="sub">${esc(todo)}</div></td><td class="num">${fmt(ids.length)}</td>
       <td class="num">${fmt(ids.filter((x) => ds[x] && ds[x].kev).length)}</td><td class="nowrap">${btns(what, ids)} <span class="muted copymsg" aria-live="polite"></span></td></tr>`).join('');
 
-    const n5 = Math.min(5, R.actions.length); let c5 = 0; for (let i = 0; i < n5; i++) c5 += clearedAt[i];
+    const n5 = Math.min(5, actions.length); let c5 = 0; for (let i = 0; i < n5; i++) c5 += clearedAt[i];
     view.innerHTML = `<div class="card" id="planCard"><div class="card-head"><h2>Fix first</h2><span class="sub">${R.withKev
       ? `${fmt(R.withKev)} devices have a known exploited vulnerability. The first ${n5} ${n5 === 1 ? 'action clears' : 'actions clear'} ${fmt(c5)} of them.`
-      : 'No device has a known exploited vulnerability.'} Uses the device filters above.</span></div>
+      : 'No device has a known exploited vulnerability.'} Uses the device filters above.</span><span class="spacer"></span>
+      <label for="planSort" class="sub">Order</label> <select id="planSort">${[['kev', 'Known exploited first'], ['cves', 'Most vulnerabilities closed'], ['devices', 'Most devices']].map(([k, l]) => `<option value="${k}" ${ps === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="help">Work from the top. Select an action for its fix steps, its devices and every way to install it. <b>Left after this step</b> counts the devices that still have a known exploited vulnerability when you have done every step down to that row.</div>
-      <div class="table-wrap"><table class="data plan"><thead><tr><th class="num">#</th><th>Action</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th class="num">Known exploited CVEs</th><th class="num">Critical CVEs</th><th class="num">Left after this step</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="7" class="empty">Nothing to fix.</td></tr>'}</tbody></table></div>${moreHtml('plan', shown.length, R.actions.length)}</div>
+      <div class="table-wrap"><table class="data plan"><thead><tr><th class="num">#</th><th>Action</th><th class="num">Devices</th><th class="num">Vulnerabilities</th><th class="num">With a known exploited CVE</th><th class="num">Known exploited CVEs</th><th class="num">Critical CVEs</th><th class="num">Left after this step</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="8" class="empty">Nothing to fix.</td></tr>'}</tbody></table></div>${moreHtml('plan', shown.length, actions.length)}</div>
       ${blockRows ? `<div class="card" id="blockCard"><div class="card-head"><h2>Devices that cannot get a fix now</h2><span class="sub">A deployment does not reach these. Clear them, or the numbers above do not move.</span></div>
       <div class="table-wrap"><table class="data plan"><thead><tr><th>What stops the update</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th></th></tr></thead><tbody>${blockRows}</tbody></table></div></div>` : ''}`;
     wireMore(view, () => renderPlan(view));
+    $('#planSort').addEventListener('change', (e) => { state.planSort = e.target.value; renderPlan(view); });
     $$('[data-planset]', view).forEach((b) => b.addEventListener('click', () => { const s = PLANSETS[+b.dataset.planset]; if (s) showDevices(s.label, s.ids); }));
   }
 
@@ -1631,10 +1638,13 @@
     const cols = devCols((d) => d, [], ['n', 'src', 'os', 'b', 'seen', 'u', 'site']);
     const shown = rows.slice(0, state.limit.coverage);
     const srcCards = (D.meta.sources || []).map((s) => `<div class="tile"><div class="label">${esc(s.name)}</div><div class="value">${s.ok ? fmt(s.devices) : 'Failed'}</div><div class="delta ${s.ok ? '' : 'bad'}">${s.ok ? 'devices read in the last run' : esc(s.error || '')}</div></div>`).join('');
+    const j = D.meta.join;
+    const joinHtml = j && j.multi ? `<p class="sub" id="joinLine">${fmt(j.multi)} devices are in more than one source. Records joined by Entra device ID: ${fmt(j.aad)}. By serial number: ${fmt(j.serial)}. By computer name: ${fmt(j.name)}.</p>` : '';
     view.innerHTML = `
       <div class="card"><div class="card-head"><h2>Where devices come from</h2><span class="sub">${fmt(AGG.maskN)} devices in view</span></div>
         <div class="tiles" style="margin-bottom:14px">${srcCards}</div>
         ${segBar(parts, AGG.maskN, 'Devices by managing source')}
+        ${joinHtml}
       </div>
       <div class="tiles" style="margin:16px 0">${Object.keys(lists).map((k) => `<div class="tile link" data-list="${k}" tabindex="0" role="button" ${k === cur ? 'style="border-color:var(--accent)"' : ''}><div class="label">${esc(lists[k].label)}</div><div class="value">${fmt(counts[k])}</div><div class="delta">${esc(lists[k].help)}</div></div>`).join('')}</div>
       <div class="card"><div class="card-head"><h2>${esc(L.label)}</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('coverage')} ${copyBtn('covCopy')} <button class="ghost" id="covExport" type="button">Export CSV</button></div>
@@ -2295,6 +2305,14 @@ body.rpt-doc{margin:28px;background:#fff}
     const c = CFG ? CFG.config : null;
     const last = st.finished ? new Date(st.finished).toLocaleString() : 'never';
     const stateText = st.running ? `Running: ${esc(st.phase)}` : st.state === 'error' ? `Last run failed: ${esc(st.error)}` : st.state === 'done' ? esc(st.phase) : 'No run yet.';
+    const steps = [].concat(st.steps || []).filter((x) => x && x.step);
+    const stepSum = steps.reduce((n, x) => n + (+x.seconds || 0), 0);
+    const stepMax = steps.reduce((n, x) => Math.max(n, +x.seconds || 0), 0);
+    const stepHtml = steps.length && !st.running ? `<details id="stepTimes"><summary>Time per step in the last run</summary>
+      <div class="table-wrap"><table class="data"><thead><tr><th>Step</th><th class="num">Seconds</th><th class="num">Share</th></tr></thead><tbody>${steps.map((x) => {
+        const sec = +x.seconds || 0; const top = sec === stepMax && stepMax > 0;
+        return `<tr><td>${top ? '<b>' : ''}${esc(x.step)}${top ? '</b>' : ''}</td><td class="num">${sec.toFixed(1)}</td><td class="num">${stepSum ? Math.round(100 * sec / stepSum) : 0}%</td></tr>`;
+      }).join('')}</tbody></table></div></details>` : '';
     body.innerHTML = `
       <p class="${st.state === 'error' ? 'delta bad' : ''}">${stateText}</p>
       <p class="muted">Last finished: ${esc(last)}${st.nextRun ? ` · Next run: ${esc(new Date(st.nextRun).toLocaleString())}` : ''}</p>
@@ -2311,6 +2329,7 @@ body.rpt-doc{margin:28px;background:#fff}
         <div class="actions"><button class="ghost" id="schedOn" type="button">${st.taskExists ? 'Update scheduled run' : 'Turn on scheduled run'}</button>${st.taskExists ? '<button class="ghost" id="schedOff" type="button">Turn off scheduled run</button>' : ''}</div>
         <div class="result" id="schedRes"></div>
       </div>
+      ${stepHtml}
       ${st.logTail && st.logTail.length ? `<details ${st.state === 'error' || st.running ? 'open' : ''}><summary>Log of the latest run</summary><pre class="log">${esc(st.logTail.join('\n'))}</pre></details>` : ''}`;
     const start = async (demo) => { const r = await api('api/run', { demo }); if (!r.ok) alert(r.error); pollStatus(true); renderRunCard(); };
     $('#runNow').addEventListener('click', () => start(false));

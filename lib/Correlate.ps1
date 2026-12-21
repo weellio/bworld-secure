@@ -157,7 +157,8 @@ function Merge-VdDevices($Sources) {
         foreach ($d in $src.devices) {
             $sk = Get-VdSerialKey $d.serial
             $nk = if ($d.name) { $d.name.ToLowerInvariant().Split('.')[0] } else { $null }
-            $ak = if ($d.aadId -and $d.aadId -ne '00000000-0000-0000-0000-000000000000') { $d.aadId.ToLowerInvariant() } else { $null }
+            $ak = if ($d.aadId) { ([string]$d.aadId).Trim().Trim('{', '}').ToLowerInvariant() } else { $null }
+            if ($ak -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $ak -eq '00000000-0000-0000-0000-000000000000') { $ak = $null }
             $hit = $null
             $how = $null
             if ($ak -and $byAad.ContainsKey($ak)) { $hit = $byAad[$ak]; $how = 'aad' }
@@ -451,5 +452,6 @@ function Invoke-VdCorrelate {
         }
     }
 
-    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count }
+    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count
+        join = @{ multi = [int]$multi; aad = [int]$m.why.aad; serial = [int]$m.why.serial; name = [int]$m.why.name } }
 }

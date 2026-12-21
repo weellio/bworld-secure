@@ -157,7 +157,7 @@ The **Groups** tab answers "who has the most to fix". Pick what to group by: wor
 
 ## Fix first
 
-The **Fix first** tab is the work list. It ranks actions the same way as the report: first by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities.
+The **Fix first** tab is the work list. It ranks actions the same way as the report: first by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities. **Order** changes the ranking to the most vulnerabilities closed, or to the most devices.
 
 - Select an action to open it. It shows the fix steps, every way to install it, and the vulnerabilities it fixes.
 - **Show devices** lists the devices of that action on the Devices tab. **Copy names** copies their computer names.

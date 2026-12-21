@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.20.0'
+$script:VdVersion = '1.21.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -351,7 +351,33 @@ function Get-VdWebException($ErrorRecord) {
     return $ex
 }
 
+# Copies a download and stops it when it is larger than the limit, so a wrong or tampered file cannot fill the disk or the memory.
+function Copy-VdLimitedStream($From, $To, [long]$MaxBytes, [string]$HostName) {
+    $buf = New-Object byte[] 81920
+    [long]$total = 0
+    while (($n = $From.Read($buf, 0, $buf.Length)) -gt 0) {
+        $total += $n
+        if ($total -gt $MaxBytes) { throw "The download from $HostName is larger than $([int]($MaxBytes / 1MB)) MB. It was stopped." }
+        $To.Write($buf, 0, $n)
+    }
+}
+# A zip file that unpacks to far more than expected is refused before anything is written.
+function Assert-VdZipSize([string]$ZipPath, [long]$MaxBytes, [int]$MaxEntries) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        [long]$total = 0; $count = 0
+        foreach ($en in $z.Entries) {
+            $count++; $total += $en.Length
+            if ($en.FullName -match '(^|[\\/])\.\.([\\/]|$)' -or $en.FullName -match '^[\\/]|^[A-Za-z]:') { throw 'The zip file has a file path that leads outside its folder. It was not unpacked.' }
+        }
+        if ($count -gt $MaxEntries) { throw "The zip file has $count files. That is more than the $MaxEntries allowed. It was not unpacked." }
+        if ($total -gt $MaxBytes) { throw "The zip file unpacks to more than $([int]($MaxBytes / 1MB)) MB. It was not unpacked." }
+    } finally { $z.Dispose() }
+}
+
 # Returns @{ Status; Content } or writes to OutFile. Retries 429, 5xx and network errors.
+# MaxBytes stops a download that is too large. Default: 4 GB to a file, 400 MB as text.
 function Invoke-VdRequest {
     param(
         [Parameter(Mandatory)][string]$Uri,
@@ -361,8 +387,11 @@ function Invoke-VdRequest {
         [string]$ContentType,
         [string]$OutFile,
         [int]$Retries = 4,
-        [int]$TimeoutSec = 300
+        [int]$TimeoutSec = 300,
+        [long]$MaxBytes = 0
     )
+    if ($MaxBytes -le 0) { $MaxBytes = if ($OutFile) { 4GB } else { 400MB } }
+    $hostName = ([Uri]$Uri).Host
     $attempt = 0
     while ($true) {
         $attempt++
@@ -410,11 +439,18 @@ function Invoke-VdRequest {
             $stream = $resp.GetResponseStream()
             if ($OutFile) {
                 $fs = [IO.File]::Create($OutFile)
-                try { $stream.CopyTo($fs) } finally { $fs.Close() }
+                $full = $false
+                try { Copy-VdLimitedStream $stream $fs $MaxBytes $hostName; $full = $true }
+                finally { $fs.Close(); if (-not $full) { Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue } }
                 return @{ Status = [int]$resp.StatusCode; Content = $null }
             }
-            $sr = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
-            $text = $sr.ReadToEnd(); $sr.Close()
+            $ms = New-Object IO.MemoryStream
+            try {
+                Copy-VdLimitedStream $stream $ms $MaxBytes $hostName
+                $ms.Position = 0
+                $sr = New-Object IO.StreamReader($ms, [Text.Encoding]::UTF8)
+                $text = $sr.ReadToEnd()
+            } finally { $ms.Dispose() }
             return @{ Status = [int]$resp.StatusCode; Content = $text }
         } finally { $resp.Close() }
     }
