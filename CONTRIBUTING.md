@@ -2,6 +2,8 @@
 
 Thank you for helping. Bug reports, fixes and small features are welcome.
 
+Bworld Secure is under the [PolyForm Internal Use License](LICENSE). When you send a change, you agree that Bworld may use it and license it as part of Bworld Secure.
+
 ## Report a bug
 
 Open an issue and include:

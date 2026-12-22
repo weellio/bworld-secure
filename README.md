@@ -672,6 +672,16 @@ Never put real device names, user names, server names or `config.json` in an iss
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Bworld Secure comes with no warranty. Test it before you rely on it.
+[PolyForm Internal Use License 1.0.0](LICENSE), from version 1.23.4.
+
+| You may | You may not |
+|---|---|
+| Use it inside your own company, free of charge | Distribute it or pass it on to anyone else |
+| Change it for your own use | Sell it, or sell a product made from it |
+| Read all of the source | Use the name "Bworld Secure" or the logo for another product |
+
+Versions 1.23.3 and older were released under the MIT License and stay under it.
+
+Bworld Secure comes with no warranty. Test it before you rely on it.
 
 Bworld Secure is an independent project. It is not made or endorsed by Microsoft, CISA, NIST or FIRST.

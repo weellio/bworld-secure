@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.23.4
+
+- **License:** from this version, Bworld Secure is under the PolyForm Internal Use License 1.0.0. You may use and change it inside your own company, free of charge. You may not distribute it or sell it. Versions 1.23.3 and older stay under the MIT License.
+- **Website:** the tool now has a page on security.bworldtools.com.
+
 ## 1.23.3
 
 - **Possible:** when NVD names a product with no version and CVE.org gives one, the CVE.org version is now compared with the installed version. The device then shows as vulnerable or is left out, and no longer as a possible match.
