@@ -26,6 +26,7 @@ PAGES = [
     ('site/robots.txt', 'robots.txt'),
     ('site/sitemap.xml', 'sitemap.xml'),
     ('site/bworld-secure/index.html', 'bworld-secure/index.html'),
+    ('site/netfence/index.html', 'netfence/index.html'),
 ]
 # Pictures come from the tool itself, so the website never shows an old copy.
 IMAGES = [
@@ -35,6 +36,12 @@ IMAGES = [
     ('docs/img/cve.png', 'bworld-secure/img/cve.png'),
     ('docs/img/devices.png', 'bworld-secure/img/devices.png'),
     ('docs/img/report.png', 'bworld-secure/img/report.png'),
+    # NetFence lives in another repository, so its pictures are kept here.
+    ('site/netfence/img/logo.png', 'netfence/img/logo.png'),
+    ('site/netfence/img/globe.png', 'netfence/img/globe.png'),
+    ('site/netfence/img/site.png', 'netfence/img/site.png'),
+    ('site/netfence/img/security.png', 'netfence/img/security.png'),
+    ('site/netfence/img/alerts.png', 'netfence/img/alerts.png'),
 ]
 LAST = [('site/dot-htaccess.txt', '.htaccess')]
 
