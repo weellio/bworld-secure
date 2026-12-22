@@ -68,6 +68,12 @@ Assert-Equal '7-Zip 24.09 is fixed'      ''  (Test-VdCpeVersion $e7 '24.09')
 Assert-Equal 'no version from NVD = possible' 'p' (Test-VdCpeVersion $nvd['CVE-TEST-0006'].cpes[0] '24.1')
 $rng = @{ vsi = '1.0'; vei = '2.0' }
 Assert-Equal 'inclusive end matches'     'c' (Test-VdCpeVersion $rng '2.0')
+$oldEdge = @{ vendor = 'microsoft'; product = 'edge'; ver = '-'; vsi = ''; vse = ''; vei = ''; vee = '' }
+Assert-Equal 'old Edge row with no version does not fit Chromium Edge' 'True' "$(Test-VdLegacyEdgeRow $oldEdge '131.0.2903.86')"
+Assert-Equal 'old Edge row is kept for an old Edge version' 'False' "$(Test-VdLegacyEdgeRow $oldEdge '44.19041.1')"
+Assert-Equal 'old Edge row is kept when the inventory has no version' 'False' "$(Test-VdLegacyEdgeRow $oldEdge '')"
+Assert-Equal 'an Edge row with a range is compared as before' 'False' "$(Test-VdLegacyEdgeRow @{ vendor = 'microsoft'; product = 'edge'; ver = '*'; vsi = ''; vse = ''; vei = ''; vee = '120.0' } '119.0')"
+Assert-Equal 'other products are not touched' 'False' "$(Test-VdLegacyEdgeRow @{ vendor = 'microsoft'; product = 'edge_chromium'; ver = '-'; vsi = ''; vse = ''; vei = ''; vee = '' } '131.0')"
 Assert-Equal 'past inclusive end'        ''  (Test-VdCpeVersion $rng '2.0.1')
 Assert-Equal 'before inclusive start'    ''  (Test-VdCpeVersion $rng '0.9')
 

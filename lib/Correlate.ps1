@@ -138,6 +138,18 @@ function Test-VdCpeVersion($E, [string]$Ver) {
     return $null
 }
 
+# NVD names the old Edge (EdgeHTML, part of Windows 10) "microsoft:edge" and gives it no version.
+# The Edge in an app inventory is the Chromium one, version 79 or later, so such a row does not apply to it.
+function Test-VdLegacyEdgeRow($E, [string]$Ver) {
+    if ([string]$E['vendor'] -ne 'microsoft' -or [string]$E['product'] -ne 'edge') { return $false }
+    if ($E['vsi'] -or $E['vse'] -or $E['vei'] -or $E['vee']) { return $false }
+    $ev = [string]$E['ver']
+    if ($ev -and $ev -ne '*' -and $ev -ne '-') { return $false }
+    $major = 0
+    if (-not [int]::TryParse(($Ver -split '\.')[0], [ref]$major)) { return $false }
+    return ($major -ge 79)
+}
+
 function Get-VdSerialKey([string]$S) {
     if (-not $S) { return $null }
     $t = $S.Trim().ToLowerInvariant()
@@ -403,6 +415,7 @@ function Invoke-VdCorrelate {
         $c = @{}; $p = @{}; $fixes = @{}
         foreach ($pr in $prods) {
             foreach ($en in $pr.entries) {
+                if (Test-VdLegacyEdgeRow $en.e $a.v) { continue }
                 $res = Test-VdCpeVersion $en.e $a.v
                 if ($res -eq 'c') { $c[$en.cve] = 1; if ($en.e['vee']) { $fixes[[string]$en.e['vee']] = 1 } }
                 elseif ($res -eq 'p') { $p[$en.cve] = 1 }

@@ -802,6 +802,16 @@ def page_checks(p):
         ibody = (q.get('body') or [''])[0]
         check('Report on GitHub opens a new issue page, with the status in the text', len(opened) == 1 and opened[0].startswith('https://github.com/') and '/issues/new?' in opened[0] and '**Status**' in ibody and '**My question**' in ibody)
         check('the issue address is short enough for GitHub', len(opened[0]) < 8000 if opened else False)
+        long_log = ['Bworld Secure cleaned run log: x.log', 'System: test', '', 'Time per step (2 seconds or more):']
+        long_log += ['%6d s  Short step %d' % (2, i) for i in range(60)] + ['   311 s  Matching apps', '   400 s  Total', '', 'Log:']
+        long_log += ['2099-01-01 00:00:00 [INFO] Status: devices - 10 after the merge']
+        long_log += ['2099-01-01 00:00:00 [INFO] Status: possible %8d devices  1 CVEs  vendor:product%d' % (100 - i, i) for i in range(20)]
+        pg.evaluate("(t) => { window.__opened = []; document.querySelector('#logText').value = t; }", '\n'.join(long_log))
+        pg.click('#logIssue')
+        opened = pg.evaluate("() => window.__opened")
+        ibody = (parse_qs(urlparse(opened[0]).query).get('body') or [''])[0] if opened else ''
+        check('a long log keeps the slowest step and the total in the issue text', '311 s  Matching apps' in ibody and '400 s  Total' in ibody and '(shortened)' not in ibody)
+        check('a long log shows eight possible products and says how many more', 'vendor:product7' in ibody and 'vendor:product8' not in ibody and '12 more products' in ibody)
         check('the status lines are listed without the log prefix', 'Status: ' not in ibody.split('**Warnings')[0])
         newest = pg.evaluate("() => fetch('api/log').then(r => r.json())")
         if 'Status: Bworld Secure' in newest.get('text', ''):

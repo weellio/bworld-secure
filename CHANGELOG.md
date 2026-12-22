@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.23.2
+
+- **Possible:** CVEs for the old Edge (the one that was part of Windows 10) no longer show as a possible match for the Edge that is installed today. NVD gives these records no version, so every device with Edge was listed.
+- **Report on GitHub:** the issue text now holds the slowest steps and the total run time. Before, a long list of short steps pushed them out of the text. The possible matches are cut to the eight largest products, and the run log keeps them all.
+
 ## 1.23.1
 - **Status lines in the run log.** Every run now ends with lines that start with `Status:`. They hold the numbers that support asks for, so you do not have to look them up on the page.
 - The lines give: devices per source and how many have an Entra device ID, how records were joined, app names with and without a match, the feed counts, and the possible matches per product.

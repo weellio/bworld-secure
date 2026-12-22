@@ -1293,8 +1293,16 @@
   function issueBody(text) {
     const lines = String(text || '').split(/\r?\n/);
     const cut = lines.indexOf('Log:');
-    const head = (cut > 0 ? lines.slice(0, cut) : []).join('\n').trim();
-    const status = lines.filter((l) => /\] Status: /.test(l)).map((l) => l.replace(/^.*?\] Status: /, '')).join('\n');
+    // The slowest steps first, so that a long list of short steps cannot push them out of the text.
+    const headLines = cut > 0 ? lines.slice(0, cut) : [];
+    const isStep = (l) => /^\s*\d+ s {2}/.test(l);
+    const steps = headLines.filter((l) => isStep(l) && !/ s {2}Total$/.test(l)).sort((a, b) => parseInt(b, 10) - parseInt(a, 10));
+    const total = headLines.filter((l) => / s {2}Total$/.test(l));
+    const head = headLines.filter((l) => !isStep(l)).join('\n').trim().replace(/Time per step[^\n]*/, 'Slowest steps:') + '\n'
+      + steps.slice(0, 12).concat(steps.length > 12 ? ['         (' + (steps.length - 12) + ' shorter steps are in the run log)'] : [], total).join('\n');
+    const stAll = lines.filter((l) => /\] Status: /.test(l)).map((l) => l.replace(/^.*?\] Status: /, ''));
+    const possRows = stAll.filter((l) => /^possible {2,}/.test(l));
+    const status = stAll.filter((l) => !/^possible {2,}/.test(l)).concat(possRows.slice(0, 8), possRows.length > 8 ? ['(' + (possRows.length - 8) + ' more products are in the run log)'] : []).join('\n');
     const errs = lines.filter((l) => /\[(ERROR|WARN)\]/.test(l)).slice(0, 12).join('\n');
     const block = (t) => '```\n' + t + '\n```\n';
     let b = '**My question**\n\n(write it here)\n\n**Status**\n\n' + block(status || 'No status lines. This run is from a version before 1.23.1. Select Run now, then try again.');
