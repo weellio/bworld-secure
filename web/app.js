@@ -1288,6 +1288,21 @@
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
   }
 
+  // The text of a GitHub issue, from a cleaned run log: the head, the status lines, and the warnings and errors.
+  // Kept short, because it travels in a web address.
+  function issueBody(text) {
+    const lines = String(text || '').split(/\r?\n/);
+    const cut = lines.indexOf('Log:');
+    const head = (cut > 0 ? lines.slice(0, cut) : []).join('\n').trim();
+    const status = lines.filter((l) => /\] Status: /.test(l)).map((l) => l.replace(/^.*?\] Status: /, '')).join('\n');
+    const errs = lines.filter((l) => /\[(ERROR|WARN)\]/.test(l)).slice(0, 12).join('\n');
+    const block = (t) => '```\n' + t + '\n```\n';
+    let b = '**My question**\n\n(write it here)\n\n**Status**\n\n' + block(status || 'No status lines. This run is from a version before 1.23.1. Select Run now, then try again.');
+    if (errs) b += '\n**Warnings and errors**\n\n' + block(errs);
+    b += '\n**Last run**\n\n' + block(head);
+    return b.length > 4200 ? b.slice(0, 4200) + '\n```\n(shortened)\n' : b;
+  }
+
   // ------------------------------------------------------------------ view: possible matches
   // A CVE names software that is on a device, but no version could be compared. A device with a confirmed
   // match for the same CVE is left out. The list does not depend on the "Include possible matches" box.
@@ -2284,8 +2299,9 @@ body.rpt-doc{margin:28px;background:#fff}
         ${sections}
         <div class="card" id="pageCard"><div class="card-head"><h2>Run without a window</h2></div><div id="pageBody">Loading...</div></div>
         <div class="card" id="logCard"><div class="card-head"><h2>Run log for support</h2></div>
-          <div class="help">Makes a copy of a run log that is safe to share. Server names, database names, accounts, IDs and addresses are replaced with labels. Nothing is sent. Read the text before you share it.</div>
-          <div class="actions"><label for="logPick">Run</label><select id="logPick"><option value="">Last run</option></select><button class="ghost" id="logShow" type="button">Show cleaned run log</button><button class="ghost" id="logCopy" type="button" hidden>Copy</button><button class="ghost" id="logSave" type="button" hidden>Download</button><span id="logMsg" class="muted"></span></div>
+          <div class="help">Makes a copy of a run log that is safe to share. Server names, database names, accounts, IDs and addresses are replaced with labels. The lines that start with Status hold the counts that support asks for. Nothing is sent. Read the text before you share it.</div>
+          <div class="help"><b>Report on GitHub</b> opens a new issue in your browser, with the Status lines filled in. You need a GitHub account. The issue is public. Nothing is posted until you select Create on GitHub.</div>
+          <div class="actions"><label for="logPick">Run</label><select id="logPick"><option value="">Last run</option></select><button class="ghost" id="logShow" type="button">Show cleaned run log</button><button class="ghost" id="logCopy" type="button" hidden>Copy</button><button class="ghost" id="logSave" type="button" hidden>Download</button><button class="ghost" id="logIssue" type="button" hidden>Report on GitHub</button><span id="logMsg" class="muted"></span></div>
           <textarea id="logText" class="logtext" rows="18" readonly spellcheck="false" aria-label="Cleaned run log" hidden></textarea>
         </div>
       </div>
@@ -2302,13 +2318,22 @@ body.rpt-doc{margin:28px;background:#fff}
       if (!r.logs.length) { msg.textContent = 'There is no run log yet. Select Run now first.'; return; }
       const cur = pick.value;
       pick.innerHTML = '<option value="">Last run</option>' + r.logs.map((n) => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(logName(n))}</option>`).join('');
-      logFile = r.name; ta.value = r.text; ta.hidden = false; $('#logCopy').hidden = false; $('#logSave').hidden = false;
+      logFile = r.name; ta.value = r.text; ta.hidden = false; $('#logCopy').hidden = false; $('#logSave').hidden = false; $('#logIssue').hidden = false;
       msg.textContent = `Run of ${logName(r.name)}. Read it, then copy or download it.`;
     });
     $('#logCopy').addEventListener('click', async () => {
       const ta = $('#logText'); let ok = false;
       try { await navigator.clipboard.writeText(ta.value); ok = true; } catch (e) { ta.focus(); ta.select(); try { ok = document.execCommand('copy'); } catch (e2) { ok = false; } }
       $('#logMsg').textContent = ok ? 'Copied.' : 'Could not copy. Select the text and press Ctrl+C.';
+    });
+    // Report on GitHub: opens a new issue in the administrator's browser, with the status lines filled in.
+    // The server sends nothing. The administrator reads the text on GitHub and decides to submit it.
+    $('#logIssue').addEventListener('click', () => {
+      const src = String(((CFG.config || {}).Update || {}).Source || '');
+      const repo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(src) ? src : 'weellio/bworld-secure';
+      const url = `https://github.com/${repo}/issues/new?title=${encodeURIComponent('Status report, version ' + (CFG.version || ''))}&body=${encodeURIComponent(issueBody($('#logText').value))}`;
+      window.open(url, '_blank', 'noopener');
+      $('#logMsg').textContent = 'GitHub opened in a new tab. Read the text there and add your question. Then select Create on GitHub. For the whole log, select Download here and drag the file into the issue.';
     });
     $('#logSave').addEventListener('click', () => {
       const a = document.createElement('a');

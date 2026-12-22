@@ -745,6 +745,22 @@ try {
     Assert-True  'settings: the API is off and not on the network in a new install' ($dc.Api.Enabled -eq $false -and $dc.Api.Network -eq $false)
 } finally { $script:VdData = $savedData3; $script:VdQModel = $null; $script:VdApiStore = $null; Remove-Item $as -Recurse -Force -ErrorAction SilentlyContinue }
 
+# ---------------------------------------------------------------- Status lines for support
+Write-Host 'Status lines: possible matches per product'
+$fg = @(
+    @{ id = 0; k = 'app'; prod = 'Fabrikam Viewer'; cpe = 'fabrikam:viewer'; v = '4.2.0'; c = @{}; p = @{ 'CVE-2099-3000' = 1; 'CVE-2099-3001' = 1 } }
+    @{ id = 1; k = 'app'; prod = 'Fabrikam Viewer'; cpe = 'fabrikam:viewer'; v = ''; c = @{ 'CVE-2099-3001' = 1 }; p = @{ 'CVE-2099-3000' = 1 } }
+    @{ id = 2; k = 'app'; prod = 'Contoso Tool'; cpe = 'contoso:tool'; v = '1.0'; c = @{ 'CVE-2099-3002' = 1 }; p = @{} }
+    @{ id = 3; k = 'app'; prod = 'Acme Agent'; cpe = 'acme:agent'; v = '2.0'; c = @{}; p = @{ 'CVE-2099-3003' = 1 } }
+)
+$fd = @{ 0 = @(0, 1); 1 = @(1, 2); 2 = @(0) }   # the Acme Agent group has no device in view
+$pf = Get-VdPossibleFacts $fg $fd @{ 'CVE-2099-3000' = @{ via = 'cveorg' }; 'CVE-2099-3001' = @{} } 15
+Assert-Equal 'status: possible CVEs, devices and products' '2 3 1' "$($pf.cves) $($pf.devices) $($pf.products)"
+Assert-Equal 'status: one row for each product, with its versions and where the CVE data came from' 'fabrikam:viewer 3 2 2 1 1 1' "$($pf.rows[0].product) $($pf.rows[0].devices) $($pf.rows[0].cves) $($pf.rows[0].versions) $($pf.rows[0].noVersion) $($pf.rows[0].cveorg) $($pf.rows[0].nvd)"
+$pf2 = Get-VdPossibleFacts @($fg[1]) @{ 1 = @(1, 2) } @{} 15
+Assert-Equal 'status: a device with a confirmed match for the same CVE still counts for the other CVE' '1 2' "$($pf2.cves) $($pf2.devices)"
+Assert-Equal 'status: no possible matches gives zeros' '0 0 0' "$((Get-VdPossibleFacts @($fg[2]) $fd @{} 15).cves) $((Get-VdPossibleFacts @($fg[2]) $fd @{} 15).devices) $((Get-VdPossibleFacts @($fg[2]) $fd @{} 15).products)"
+
 # ---------------------------------------------------------------- CVE.org product data
 Write-Host 'CVE.org product data'
 function New-TestAffected([string]$Vendor, [string]$Product, $Versions) { return @{ vendor = $Vendor; product = $Product; versions = @($Versions) } }

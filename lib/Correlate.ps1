@@ -223,6 +223,51 @@ function Select-VdUnmatchedApps([hashtable]$Unmatched, [int]$Top) {
     return @($rows | Sort-Object @{ Expression = { $_.c }; Descending = $true }, @{ Expression = { $_.v }; Descending = $true }, @{ Expression = { $_.n } } | Select-Object -First $Top)
 }
 
+# Possible matches, counted for the run log: software on devices that a CVE names with no version to compare.
+# $GDevs: group id -> the devices in view that have the group. Product names are the public ones from the CVE data.
+function Get-VdPossibleFacts($Groups, $GDevs, $NvdMap, [int]$Top = 15) {
+    $want = @{}
+    foreach ($g in $Groups) { if ($g.p.Count -and $GDevs[$g.id]) { foreach ($c in $g.p.Keys) { $want[$c] = 1 } } }
+    # Devices with a confirmed match, only for the CVEs that also have a possible match.
+    $sure = @{}
+    if ($want.Count) {
+        foreach ($g in $Groups) {
+            $dl = $GDevs[$g.id]
+            if (-not $dl) { continue }
+            foreach ($c in $g.c.Keys) {
+                if (-not $want.ContainsKey($c)) { continue }
+                if (-not $sure.ContainsKey($c)) { $sure[$c] = @{} }
+                foreach ($d in $dl) { $sure[$c][$d] = 1 }
+            }
+        }
+    }
+    $prods = @{}; $allCves = @{}; $allDevs = @{}
+    foreach ($g in $Groups) {
+        $dl = $GDevs[$g.id]
+        if (-not $g.p.Count -or -not $dl) { continue }
+        $cves = @{}; $devs = @{}
+        foreach ($c in $g.p.Keys) {
+            $s = $sure[$c]
+            foreach ($d in $dl) { if (-not $s -or -not $s.ContainsKey($d)) { $cves[$c] = 1; $devs[$d] = 1 } }
+        }
+        if (-not $cves.Count) { continue }
+        $name = if ($g.cpe) { [string]$g.cpe } else { [string]$g.prod }
+        $e = $prods[$name]
+        if (-not $e) { $e = @{ product = $name; cves = @{}; devs = @{}; versions = 0; noVersion = 0 }; $prods[$name] = $e }
+        $e.versions++
+        if (-not [string]$g.v) { $e.noVersion++ }
+        foreach ($c in $cves.Keys) { $e.cves[$c] = 1; $allCves[$c] = 1 }
+        foreach ($d in $devs.Keys) { $e.devs[$d] = 1; $allDevs[$d] = 1 }
+    }
+    $rows = @(foreach ($e in $prods.Values) {
+        $org = 0
+        foreach ($c in $e.cves.Keys) { if ($NvdMap -and $NvdMap[$c] -and [string]$NvdMap[$c]['via'] -eq 'cveorg') { $org++ } }
+        @{ product = $e.product; devices = $e.devs.Count; cves = $e.cves.Count; versions = $e.versions; noVersion = $e.noVersion; cveorg = $org; nvd = $e.cves.Count - $org }
+    })
+    $rows = @($rows | Sort-Object @{ Expression = { $_.devices }; Descending = $true }, @{ Expression = { $_.cves }; Descending = $true }, @{ Expression = { $_.product } })
+    return @{ cves = $allCves.Count; devices = $allDevs.Count; products = $rows.Count; rows = @($rows | Select-Object -First $Top) }
+}
+
 function Invoke-VdCorrelate {
     param($Sources, $Msrc, $Nvd, $Cfg)
     $groups = New-Object System.Collections.ArrayList
@@ -452,6 +497,6 @@ function Invoke-VdCorrelate {
         }
     }
 
-    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count
+    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count; noMatchNames = $unmatched.Count; appVersions = $distinct.Count; appHits = $appGroups.Count
         join = @{ multi = [int]$multi; aad = [int]$m.why.aad; serial = [int]$m.why.serial; name = [int]$m.why.name } }
 }

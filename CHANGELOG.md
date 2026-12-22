@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.23.1
+- **Status lines in the run log.** Every run now ends with lines that start with `Status:`. They hold the numbers that support asks for, so you do not have to look them up on the page.
+- The lines give: devices per source and how many have an Entra device ID, how records were joined, app names with and without a match, the feed counts, and the possible matches per product.
+- The lines hold counts and public product names only. No device, user or server name.
+- Send them with **Settings > Run log for support > Show cleaned run log**, then **Download**.
+- **Report on GitHub.** A new button next to Download opens a new GitHub issue in your browser, with the Status lines, the warnings and the time per step filled in. Add your question and select Create.
+- The server sends nothing to GitHub. Your browser opens the page, you read the text, and you decide. The issue is public, so the text holds counts and public product names only.
+
 ## 1.23.0
 - **New Possible tab.** It lists the CVEs that name software on your devices, where no version could be compared. Before, a new CVE with no version in its record was left out without a word.
 - A possible match is never counted as vulnerable. It stays out of the counts, the Fix first list, the report and the alerts.

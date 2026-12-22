@@ -70,6 +70,7 @@ The run log also has a line "SCCM: ... clients have an Entra device ID". When it
 | An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Find it under **Apps with no match** on the Products tab. Then add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
 | The run log says "slow writer" | The server does not allow PowerShell to compile the fast writer. The run still works. It takes longer. |
 | Too few app matches | Open the **Possible** tab. It lists the CVEs that name your software, where no version could be compared. Tick **Include possible matches** at the top of the page to add them to every count. |
+| Support asks for numbers from your server | Open **Settings > Run log for support**. Select **Show cleaned run log**. Then select **Report on GitHub** to open an issue with the numbers filled in, or **Download** to send the file another way. The lines that start with `Status:` hold the numbers. |
 | The Possible tab is long | Work from the top: it is ordered by priority. Use **Known exploited only** first. A CVE you checked and that does not affect you: open it and select **Accept the risk for this CVE**. |
 | A CVE is on the Possible tab and on a device as vulnerable | Both are right. Some devices have a version in the vulnerable range. Other devices have the software, but with no version to compare. |
 | Too many old devices | Devices not seen for 30 days are hidden by default. Change the number in **Settings > General**. |

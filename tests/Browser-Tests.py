@@ -791,6 +791,21 @@ def page_checks(p):
         pg.click('#logShow')
         pg.wait_for_function("() => !document.querySelector('#logText').hidden")
         check('the cleaned run log shows', 'cleaned run log: collect-' in pg.input_value('#logText'))
+        pg.select_option('#logPick', '')
+        pg.click('#logShow')
+        pg.wait_for_function("() => /Run of /.test(document.querySelector('#logMsg').textContent)")
+        pg.evaluate("() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; }")
+        pg.click('#logIssue')
+        opened = pg.evaluate("() => window.__opened")
+        from urllib.parse import urlparse, parse_qs
+        q = parse_qs(urlparse(opened[0]).query) if opened else {}
+        ibody = (q.get('body') or [''])[0]
+        check('Report on GitHub opens a new issue page, with the status in the text', len(opened) == 1 and opened[0].startswith('https://github.com/') and '/issues/new?' in opened[0] and '**Status**' in ibody and '**My question**' in ibody)
+        check('the issue address is short enough for GitHub', len(opened[0]) < 8000 if opened else False)
+        check('the status lines are listed without the log prefix', 'Status: ' not in ibody.split('**Warnings')[0])
+        newest = pg.evaluate("() => fetch('api/log').then(r => r.json())")
+        if 'Status: Bworld Secure' in newest.get('text', ''):
+            check('the cleaned run log of the last run has the status lines for support', 'Status: possible matches - ' in newest['text'] and 'Status: devices - ' in newest['text'] and 'with an Entra device ID' in newest['text'])
     b.close()
 
 

@@ -295,6 +295,25 @@ try {
     $checks = Get-VdDataChecks $sources $res $cfg
     foreach ($c in $checks) { Write-VdLog "Check: $c" 'WARN' }
 
+    # Status lines for support. They hold counts and public product names only: no device, user or server name.
+    try {
+        Write-VdLog "Status: Bworld Secure $script:VdVersion, PowerShell $($PSVersionTable.PSVersion), demo data $(if ($useDemo) { 'on' } else { 'off' })"
+        foreach ($s in $sources) {
+            $kind = if ($s.demoOf) { "$($s.demoOf) (demo)" } else { [string]$s.kind }
+            $withId = @($s.devices | Where-Object { $_.aadId }).Count; $withSn = @($s.devices | Where-Object { $_.serial }).Count
+            Write-VdLog "Status: source $kind - $($s.devices.Count) devices, $withId with an Entra device ID, $withSn with a serial number, $(@($s.distinctApps).Count) app versions"
+        }
+        Write-VdLog "Status: devices - $($res.devices.Count) after the merge, $($sum.devices) in view, $($res.join.multi) in more than one source (joined by Entra device ID $($res.join.aad), serial number $($res.join.serial), name $($res.join.name))"
+        Write-VdLog "Status: apps - $($res.appVersions) app versions, $($res.appNames) app names, $($res.noMatchNames) names match no product, $($res.appHits) app versions have a CVE or a possible match"
+        Write-VdLog "Status: results - $($fleetCves.Count) CVEs on devices, $($fleetKev.Count) known exploited, $($res.groups.Count) software and system groups, $($sum.exposed) devices with a CVE"
+        Write-VdLog "Status: feeds - CISA $($kev.Map.Count), Microsoft $($msrc.Vulns.Count), NVD and CVE.org $($nvd.Map.Count) (CVE.org added $($cveorg.Added), filled $($cveorg.Filled), no version $($cveorg.NoVersion))"
+        $pf = Get-VdPossibleFacts $res.groups $gDevs $nvd.Map 15
+        Write-VdLog "Status: possible matches - $($pf.cves) CVEs on $($pf.devices) devices, from $($pf.products) products"
+        foreach ($r in $pf.rows) {
+            Write-VdLog ('Status: possible   {0,6} devices {1,5} CVEs (NVD {2}, CVE.org {3}) {4,3} versions{5}  {6}' -f $r.devices, $r.cves, $r.nvd, $r.cveorg, $r.versions, $(if ($r.noVersion) { ", $($r.noVersion) with no version in the inventory" } else { '' }), $r.product)
+        }
+    } catch { Write-VdLog "Status lines not written: $($_.Exception.Message)" 'WARN' }
+
     $meta = @{
         generated = (Get-VdIsoNow); demo = $useDemo; staleDays = [int]$cfg.General.StaleDays; seconds = [int]((Get-Date) - $t0).TotalSeconds
         feeds = @{
