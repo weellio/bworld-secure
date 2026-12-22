@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bworld Secure - which CVEs are on your SCCM and Intune devices</title>
+<meta name="description" content="Bworld Secure compares CISA KEV, Microsoft, NVD and CVE.org data with your SCCM, Intune and Defender devices. Free, read-only, PowerShell 5.1, no install.">
+<link rel="canonical" href="https://security.bworldtools.com/bworld-secure/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Bworld Secure">
+<meta property="og:description" content="Which CVEs are on your SCCM and Intune devices, and what to fix first. Free and read-only.">
+<meta property="og:url" content="https://security.bworldtools.com/bworld-secure/">
+<meta property="og:image" content="https://security.bworldtools.com/bworld-secure/img/vulnerabilities.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/img/favicon.png">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/img/logo.png" alt="" width="30" height="30">Bworld Security Tools</a>
+    <nav aria-label="Main">
+      <a href="/">Tools</a>
+      <a href="/bworld-secure/" aria-current="page">Bworld Secure</a>
+      <a href="https://github.com/weellio/bworld-secure">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap crumb"><a href="/">Tools</a> / Bworld Secure</div>
+  <div class="hero split">
+    <div class="wrap">
+      <div>
+        <p class="kicker">Vulnerability view for SCCM, Intune and Defender</p>
+        <h1>Know which CVEs are on your devices.</h1>
+        <p class="lede">Bworld Secure compares the latest public vulnerability data with your devices. It shows how many devices each CVE affects and what to fix first.</p>
+        <div class="actions">
+          <a class="btn" href="https://github.com/weellio/bworld-secure/releases/latest">Download</a>
+          <a class="btn line" href="https://github.com/weellio/bworld-secure">View the source</a>
+        </div>
+      </div>
+      <figure class="shot">
+        <img src="/bworld-secure/img/vulnerabilities.png" alt="The Vulnerabilities page: headline counts, Windows patch status and the list of CVEs" width="1440" height="900">
+        <figcaption>Demo data. The devices are made up.</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <h2>Built for a careful environment</h2>
+      <div class="facts">
+        <div><h3>Read-only</h3><p>It never changes SCCM, Intune, Defender or any device.</p></div>
+        <div><h3>Local</h3><p>The page answers only on localhost, on the server it runs on.</p></div>
+        <div><h3>Private</h3><p>Results stay in its own folder. There is no telemetry.</p></div>
+        <div><h3>Portable</h3><p>One folder and Windows PowerShell 5.1. No installs and no modules.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Questions it answers</h2>
+      <ul class="qa">
+        <li><b>Which CVEs are on my devices?</b><span>Every CVE, with the number of devices and who found it.</span></li>
+        <li><b>What do I fix first?</b><span>A work list ranked by the devices with a known exploited CVE.</span></li>
+        <li><b>Where do I get the fix?</b><span>The exact KB or version, download links and install steps.</span></li>
+        <li><b>Is a device really patched?</b><span>The Live check asks devices directly and compares the answer with the inventory.</span></li>
+        <li><b>Which devices did a tool miss?</b><span>Devices missing from Defender, unsupported Windows versions and devices not seen lately.</span></li>
+        <li><b>What changed since the last run?</b><span>Alerts by severity, with an option to send them to a SIEM.</span></li>
+        <li><b>How do I report this?</b><span>A management report with targets and a top-10 action plan.</span></li>
+        <li><b>Can my other tools use the data?</b><span>A read-only API and an MCP server for your AI assistant.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>More of the page</h2>
+      <p class="sub">All screenshots show demo data.</p>
+      <div class="shots">
+        <figure class="shot"><img src="/bworld-secure/img/cve.png" alt="A CVE page with the fix and the affected devices" width="1440" height="900" loading="lazy"><figcaption>A CVE with its fix and devices</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/devices.png" alt="The device list with CVE counts" width="1440" height="900" loading="lazy"><figcaption>Every device with its CVE counts</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/report.png" alt="The management report" width="1440" height="900" loading="lazy"><figcaption>The management report</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What it reads</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th>Source</th><th>What</th></tr></thead>
+          <tbody>
+            <tr><th>CISA KEV</th><td>Known exploited vulnerabilities and due dates</td></tr>
+            <tr><th>Microsoft MSRC</th><td>Monthly security updates: CVE, KB and fixed build per Windows version</td></tr>
+            <tr><th>NIST NVD</th><td>Known exploited CVEs and recent critical and high CVEs, with product versions</td></tr>
+            <tr><th>CVE.org</th><td>Product and versions of new CVEs, on the first day</td></tr>
+            <tr><th>FIRST EPSS</th><td>Exploit likelihood per CVE</td></tr>
+            <tr><th>SCCM</th><td>Devices, OS build, installed software and missing updates, by SQL SELECT</td></tr>
+            <tr><th>Intune</th><td>Managed devices and installed apps, by Microsoft Graph</td></tr>
+            <tr><th>Defender</th><td>Onboarded machines and their vulnerability findings</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">You need one source at least. To try it with none, select Run with demo data. The feeds are real and the devices are made up.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What you need</h2>
+      <div class="table">
+        <table>
+          <tbody>
+            <tr><th>Windows</th><td>Windows Server 2016 or newer, or Windows 10 or 11, with Windows PowerShell 5.1</td></tr>
+            <tr><th>A browser</th><td>Edge, Chrome or Firefox on the same computer</td></tr>
+            <tr><th>Internet</th><td>Outbound HTTPS to the public feeds, directly or through a proxy</td></tr>
+            <tr><th>Access</th><td>SQL read access for SCCM. An Entra app registration for Intune or Defender.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Start</h2>
+      <ol class="steps">
+        <li><a href="https://github.com/weellio/bworld-secure/releases/latest">Download the latest release</a> and extract it on the server.</li>
+        <li>Unblock the files: <code>Get-ChildItem &lt;folder&gt; -Recurse | Unblock-File</code></li>
+        <li>Double-click <code>Start Bworld Secure.cmd</code>. Your browser opens the page.</li>
+        <li>Open Settings, fill in each source and use its Test button.</li>
+        <li>Select Save settings, then Run now.</li>
+      </ol>
+      <div class="actions">
+        <a class="btn line" href="https://github.com/weellio/bworld-secure/blob/main/docs/First-Run-Checklist.md">The full first-run checklist</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Documents for each team</h2>
+      <div class="table">
+        <table>
+          <thead><tr><th>Document</th><th>For</th></tr></thead>
+          <tbody>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Security-Review.md">Security review</a></th><td>The security team: access, network, secrets and data at rest</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Permission-Request.md">Permission request</a></th><td>The DBA, Entra admin and firewall team: the exact read-only access</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Change-Request.md">Change request</a></th><td>The change board: a request you can fill in</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/How-It-Works.md">How it works</a></th><td>Admins and developers: the steps of a run and what leaves the server</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/API.md">API and MCP</a></th><td>Anyone who connects a tool or an AI assistant</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Troubleshooting.md">Troubleshooting</a></th><td>Anyone with a problem: what you see and what to do</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Bworld Secure is free under the MIT licence.</span>
+    <nav aria-label="Footer">
+      <a href="/">All security tools</a>
+      <a href="https://github.com/weellio/bworld-secure/issues">Report a problem</a>
+      <a href="https://github.com/weellio/bworld-secure/blob/main/CHANGELOG.md">Changelog</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

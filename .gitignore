@@ -12,3 +12,7 @@ data/
 Thumbs.db
 __pycache__/
 *.pyc
+
+# Upload sign-in for the website. Never commit.
+.env
+.env.*
