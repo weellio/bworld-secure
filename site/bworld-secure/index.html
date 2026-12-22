@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bworld Secure - which CVEs are on your SCCM and Intune devices</title>
-<meta name="description" content="Bworld Secure compares CISA KEV, Microsoft, NVD and CVE.org data with your SCCM, Intune and Defender devices. Free, read-only, PowerShell 5.1, no install.">
+<meta name="description" content="Bworld Secure compares CISA KEV, Microsoft, NVD and CVE.org data with your SCCM, Intune and Defender devices. Free, PowerShell 5.1, no install.">
 <link rel="canonical" href="https://security.bworldtools.com/bworld-secure/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Bworld Secure">
-<meta property="og:description" content="Which CVEs are on your SCCM and Intune devices, and what to fix first. Free and read-only.">
+<meta property="og:description" content="Which CVEs are on your SCCM and Intune devices, and what to fix first. Free and open source.">
 <meta property="og:url" content="https://security.bworldtools.com/bworld-secure/">
 <meta property="og:image" content="https://security.bworldtools.com/bworld-secure/img/vulnerabilities.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -50,9 +50,9 @@
 
   <section>
     <div class="wrap">
-      <h2>Built for a careful environment</h2>
+      <h2>How it runs</h2>
       <div class="facts">
-        <div><h3>Read-only</h3><p>It never changes SCCM, Intune, Defender or any device.</p></div>
+        <div><h3>Open</h3><p>MIT licence. Your security team can read every line of the source.</p></div>
         <div><h3>Local</h3><p>The page answers only on localhost, on the server it runs on.</p></div>
         <div><h3>Private</h3><p>Results stay in its own folder. There is no telemetry.</p></div>
         <div><h3>Portable</h3><p>One folder and Windows PowerShell 5.1. No installs and no modules.</p></div>
@@ -71,7 +71,7 @@
         <li><b>Which devices did a tool miss?</b><span>Devices missing from Defender, unsupported Windows versions and devices not seen lately.</span></li>
         <li><b>What changed since the last run?</b><span>Alerts by severity, with an option to send them to a SIEM.</span></li>
         <li><b>How do I report this?</b><span>A management report with targets and a top-10 action plan.</span></li>
-        <li><b>Can my other tools use the data?</b><span>A read-only API and an MCP server for your AI assistant.</span></li>
+        <li><b>Can my other tools use the data?</b><span>An API and an MCP server for your AI assistant.</span></li>
       </ul>
     </div>
   </section>
@@ -150,7 +150,7 @@
           <thead><tr><th>Document</th><th>For</th></tr></thead>
           <tbody>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Security-Review.md">Security review</a></th><td>The security team: access, network, secrets and data at rest</td></tr>
-            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Permission-Request.md">Permission request</a></th><td>The DBA, Entra admin and firewall team: the exact read-only access</td></tr>
+            <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Permission-Request.md">Permission request</a></th><td>The DBA, Entra admin and firewall team: the exact access to grant</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Change-Request.md">Change request</a></th><td>The change board: a request you can fill in</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/How-It-Works.md">How it works</a></th><td>Admins and developers: the steps of a run and what leaves the server</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/API.md">API and MCP</a></th><td>Anyone who connects a tool or an AI assistant</td></tr>
