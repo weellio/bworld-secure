@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.23.3
+
+- **Possible:** when NVD names a product with no version and CVE.org gives one, the CVE.org version is now compared with the installed version. The device then shows as vulnerable or is left out, and no longer as a possible match.
+- **Run log:** the feeds status line counts the CVEs that got a version this way.
+
 ## 1.23.2
 
 - **Possible:** CVEs for the old Edge (the one that was part of Windows 10) no longer show as a possible match for the Edge that is installed today. NVD gives these records no version, so every device with Edge was listed.

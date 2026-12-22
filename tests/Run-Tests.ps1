@@ -68,6 +68,20 @@ Assert-Equal '7-Zip 24.09 is fixed'      ''  (Test-VdCpeVersion $e7 '24.09')
 Assert-Equal 'no version from NVD = possible' 'p' (Test-VdCpeVersion $nvd['CVE-TEST-0006'].cpes[0] '24.1')
 $rng = @{ vsi = '1.0'; vei = '2.0' }
 Assert-Equal 'inclusive end matches'     'c' (Test-VdCpeVersion $rng '2.0')
+$bareNv = @{ cpes = @(@{ part = 'a'; vendor = 'contoso'; product = 'helper'; ver = '-'; vsi = ''; vse = ''; vei = ''; vee = '' }) }
+$verIt = @{ cpes = @(@{ part = 'a'; vendor = 'contoso'; product = 'contoso_helper'; ver = '*'; vsi = '1.0'; vse = ''; vei = ''; vee = '1.5' }, @{ vendor = 'contoso'; product = 'other'; ver = '*'; vsi = ''; vse = ''; vei = ''; vee = '' }) }
+Assert-Equal 'cve.org versions are added when NVD gives none' 'True 2' "$(Add-VdCveOrgVersions $bareNv $verIt) $(@($bareNv.cpes).Count)"
+Assert-Equal 'cve.org versions are not added twice' 'False 2' "$(Add-VdCveOrgVersions $bareNv $verIt) $(@($bareNv.cpes).Count)"
+Assert-Equal 'an NVD entry with no product is left to the fill step' 'False' "$(Add-VdCveOrgVersions @{ cpes = @() } $verIt)"
+$idxV = New-VdCpeIndex @{ 'CVE-2099-4000' = @{ id = 'CVE-2099-4000'; cpes = $bareNv.cpes } }
+$hc = @{}; $hp = @{}; $hv = @{}; $hm = @{}
+foreach ($pr in (Find-VdProducts $idxV 'Contoso Helper' 'Contoso')) { foreach ($en in $pr.entries) { $r = Test-VdCpeVersion $en.e '2.0'; if ($r -eq 'c') { $hc[$en.cve] = 1 } elseif ($r -eq 'p') { $hp[$en.cve] = 1; $hv[$en.cve] = @{ contoso = 1 } }; if ($r -ne 'p') { $hm["$($en.cve)|contoso"] = 1 } } }
+Assert-Equal 'both the bare and the versioned product are found by name' '1 1' "$($hp.Count) $($hm.Count)"
+Remove-VdDecidedPossible $hc $hp $hv $hm
+Assert-Equal 'a compared version removes the possible match' '0 0' "$($hp.Count) $($hc.Count)"
+$kp = @{ 'CVE-2099-4001' = 1 }
+Remove-VdDecidedPossible @{} $kp @{ 'CVE-2099-4001' = @{ contoso = 1 } } @{ 'CVE-2099-4001|fabrikam' = 1 }
+Assert-Equal 'a compared row of another vendor keeps the possible match' '1' "$($kp.Count)"
 $oldEdge = @{ vendor = 'microsoft'; product = 'edge'; ver = '-'; vsi = ''; vse = ''; vei = ''; vee = '' }
 Assert-Equal 'old Edge row with no version does not fit Chromium Edge' 'True' "$(Test-VdLegacyEdgeRow $oldEdge '131.0.2903.86')"
 Assert-Equal 'old Edge row is kept for an old Edge version' 'False' "$(Test-VdLegacyEdgeRow $oldEdge '44.19041.1')"

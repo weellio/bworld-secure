@@ -718,9 +718,25 @@ function Read-VdCveOrgZip([string]$ZipPath, [datetime]$Oldest) {
 # Adds the CVE.org product data to the NVD map: new CVEs that NVD has not returned, and product rows for
 # CVEs that NVD returned without any. A CVE that NVD has product rows for is left alone. Microsoft CVEs
 # are left to the Microsoft feed.
+function Test-VdCpeRowVersioned($E) {
+    return [bool]($E['vsi'] -or $E['vse'] -or $E['vei'] -or $E['vee'] -or ([string]$E['ver'] -notin '', '*', '-'))
+}
+
+# NVD sometimes names a product and gives no version, while the CVE.org record gives one.
+# The CVE.org rows with a version are added, so that the installed version can be compared.
+function Add-VdCveOrgVersions($Nv, $It) {
+    $have = @($Nv['cpes'])
+    if ($have.Count -eq 0) { return $false }
+    foreach ($e in $have) { if (Test-VdCpeRowVersioned $e) { return $false } }
+    $add = @(@($It['cpes']) | Where-Object { Test-VdCpeRowVersioned $_ })
+    if ($add.Count -eq 0) { return $false }
+    $Nv['cpes'] = $have + $add
+    return $true
+}
+
 function Get-VdCveOrg {
     param($Cfg, $NvdMap, $MsrcVulns)
-    $out = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Days = 0; Errors = (New-Object System.Collections.ArrayList) }
+    $out = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Versioned = 0; Days = 0; Errors = (New-Object System.Collections.ArrayList) }
     $days = [Math]::Min(120, [Math]::Max(0, [int]$Cfg.General.NvdRecentDays))
     if (-not $Cfg.General.CveOrgEnabled -or $days -eq 0) { return $out }
     $out.Enabled = $true
@@ -777,6 +793,7 @@ function Get-VdCveOrg {
     $from = $today.AddDays(-$days)
     foreach ($id in $found.Keys) {
         $it = $found[$id]
+        if ($NvdMap[$id] -and (Add-VdCveOrgVersions $NvdMap[$id] $it)) { $out.Versioned++; continue }
         if ($MsrcVulns -and $MsrcVulns.ContainsKey($id)) { continue }
         if (-not $wantSev.ContainsKey(([string]$it['sev']).ToUpperInvariant())) { continue }
         $pub = [datetime]::MinValue

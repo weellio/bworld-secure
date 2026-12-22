@@ -150,6 +150,19 @@ function Test-VdLegacyEdgeRow($E, [string]$Ver) {
     return ($major -ge 79)
 }
 
+# A possible match is dropped when the same CVE has a row with a version for the same vendor,
+# and that version was compared with the installed one. The comparison is the better answer.
+function Remove-VdDecidedPossible([hashtable]$C, [hashtable]$P, [hashtable]$PVend, [hashtable]$Cmp) {
+    foreach ($cv in @($P.Keys)) {
+        if ($C.ContainsKey($cv)) { $P.Remove($cv); continue }
+        $vs = $PVend[$cv]
+        if (-not $vs -or $vs.Count -eq 0) { continue }
+        $all = $true
+        foreach ($vn in $vs.Keys) { if (-not $Cmp.ContainsKey("$cv|$vn")) { $all = $false; break } }
+        if ($all) { $P.Remove($cv) }
+    }
+}
+
 function Get-VdSerialKey([string]$S) {
     if (-not $S) { return $null }
     $t = $S.Trim().ToLowerInvariant()
@@ -412,16 +425,21 @@ function Invoke-VdCorrelate {
             $un.c += [int]$a.c; $un.v++
             continue
         }
-        $c = @{}; $p = @{}; $fixes = @{}
+        $c = @{}; $p = @{}; $fixes = @{}; $pVend = @{}; $cmp = @{}
         foreach ($pr in $prods) {
             foreach ($en in $pr.entries) {
                 if (Test-VdLegacyEdgeRow $en.e $a.v) { continue }
                 $res = Test-VdCpeVersion $en.e $a.v
                 if ($res -eq 'c') { $c[$en.cve] = 1; if ($en.e['vee']) { $fixes[[string]$en.e['vee']] = 1 } }
-                elseif ($res -eq 'p') { $p[$en.cve] = 1 }
+                elseif ($res -eq 'p') {
+                    $p[$en.cve] = 1
+                    if (-not $pVend.ContainsKey($en.cve)) { $pVend[$en.cve] = @{} }
+                    $pVend[$en.cve][[string]$en.e['vendor']] = 1
+                }
+                if ($res -ne 'p') { $cmp["$($en.cve)|$($en.e['vendor'])"] = 1 }
             }
         }
-        foreach ($cv in @($p.Keys)) { if ($c.ContainsKey($cv)) { $p.Remove($cv) } }
+        Remove-VdDecidedPossible $c $p $pVend $cmp
         if ($c.Count -eq 0 -and $p.Count -eq 0) { continue }
         $fixTo = $null
         foreach ($f in $fixes.Keys) { if (-not $fixTo -or (Compare-VdVersion $f $fixTo) -gt 0) { $fixTo = $f } }

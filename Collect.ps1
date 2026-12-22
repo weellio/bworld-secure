@@ -73,7 +73,7 @@ try {
     Write-VdLog "NVD: $($nvd.Map.Count) CVEs with product data"
 
     # New CVEs wait days or weeks for NVD product data. The CVE record itself has it on the first day.
-    $cveorg = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Days = 0; Errors = @() }
+    $cveorg = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Versioned = 0; Days = 0; Errors = @() }
     if ($cfg.General.CveOrgEnabled) {
         Step 'Downloading CVE.org product data for new CVEs'
         try { $cveorg = Get-VdCveOrg -Cfg $cfg -NvdMap $nvd.Map -MsrcVulns $msrc.Vulns }
@@ -306,7 +306,7 @@ try {
         Write-VdLog "Status: devices - $($res.devices.Count) after the merge, $($sum.devices) in view, $($res.join.multi) in more than one source (joined by Entra device ID $($res.join.aad), serial number $($res.join.serial), name $($res.join.name))"
         Write-VdLog "Status: apps - $($res.appVersions) app versions, $($res.appNames) app names, $($res.noMatchNames) names match no product, $($res.appHits) app versions have a CVE or a possible match"
         Write-VdLog "Status: results - $($fleetCves.Count) CVEs on devices, $($fleetKev.Count) known exploited, $($res.groups.Count) software and system groups, $($sum.exposed) devices with a CVE"
-        Write-VdLog "Status: feeds - CISA $($kev.Map.Count), Microsoft $($msrc.Vulns.Count), NVD and CVE.org $($nvd.Map.Count) (CVE.org added $($cveorg.Added), filled $($cveorg.Filled), no version $($cveorg.NoVersion))"
+        Write-VdLog "Status: feeds - CISA $($kev.Map.Count), Microsoft $($msrc.Vulns.Count), NVD and CVE.org $($nvd.Map.Count) (CVE.org added $($cveorg.Added), filled $($cveorg.Filled), no version $($cveorg.NoVersion), versions added $([int]$cveorg.Versioned))"
         $pf = Get-VdPossibleFacts $res.groups $gDevs $nvd.Map 15
         Write-VdLog "Status: possible matches - $($pf.cves) CVEs on $($pf.devices) devices, from $($pf.products) products"
         foreach ($r in $pf.rows) {
