@@ -2,6 +2,18 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.23.0
+- **New Possible tab.** It lists the CVEs that name software on your devices, where no version could be compared. Before, a new CVE with no version in its record was left out without a word.
+- A possible match is never counted as vulnerable. It stays out of the counts, the Fix first list, the report and the alerts.
+- Each row shows the software, the version on your devices, the number of devices to check, and why it is not confirmed: no version in the CVE record, or no version in the inventory.
+- The tab says what to do: read the vendor advisory, compare the version, then update the software or accept the risk with a reason. An accepted CVE leaves the list until the end date.
+- A CVE with only possible matches opens with a note that it is not confirmed, and lists the devices to check. A CVE with confirmed and possible devices says how many more devices have a possible match.
+- **CVE.org records with no version are now read.** A record that calls a product affected, but gives no version or only source code commits, now gives a possible match. Microsoft products are left to the Microsoft feed.
+- The first run after this update reads the CVE.org daily files again. That run takes a few minutes longer.
+- The **Vulnerabilities** list links to the possible matches and shows how many there are.
+- **API and MCP:** the new `possible_matches` tool, at `/v1/possible`, gives the same list. Each answer says it is not confirmed.
+- **Live check** no longer compares software that has only a possible match. It could not call such a device fixed or still vulnerable.
+
 ## 1.22.0
 - **New Help tab: set up Intune and Defender.** It takes you through the app registration in five steps: choose what to read, send the request, get the certificate in place, fill in Settings, test.
 - Tick what Bworld Secure should read. The page lists the exact permissions for those choices, and nothing more.

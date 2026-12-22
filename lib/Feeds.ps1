@@ -301,20 +301,27 @@ function ConvertTo-VdCveOrgVersion([string]$Text) {
 }
 
 # The "affected" list of a CVE record, as rows shaped like the NVD product rows.
-# Only rows with a version to compare are kept. A product name alone is not enough to call a device vulnerable.
+# A row with a version to compare can call a device vulnerable. A product that the record calls affected
+# without a version to compare gets one row with no version: the matching code files that under
+# "possible", for a person to check, and never under vulnerable.
 function ConvertTo-VdCveOrgRows($Affected) {
     $rows = New-Object System.Collections.ArrayList; $seen = @{}; $looked = 0
+    $bare = New-Object System.Collections.ArrayList
     foreach ($a in $Affected) {
         if ($rows.Count -ge 40 -or $looked -ge 400) { break }
         $product = ConvertTo-VdCveOrgName ([string]$a['product'])
         if (-not $product) { continue }
         $vendor = ConvertTo-VdCveOrgName ([string]$a['vendor'])
         $osNames = $script:VdCveOrgOs["$vendor|$product"]
+        $aff = ([string]$a['defaultStatus'] -eq 'affected'); $got = $false
+        if (-not $osNames) { [void]$bare.Add(@($vendor, $product, $false)) }
+        $mine = $bare.Count - 1
         foreach ($v in $a['versions']) {
             # Some records list thousands of versions. The first few hundred are enough to find the ranges.
             if ($rows.Count -ge 40 -or $looked -ge 400) { break }
             $looked++
             if ([string]$v['status'] -ne 'affected') { continue }
+            $aff = $true
             if ([string]$v['versionType'] -in 'git', 'original_commit_for_fix') { continue }
             $raw = ([string]$v['version']).Trim()
             $lt = ([string]$v['lessThan']).Trim(); $le = ([string]$v['lessThanOrEqual']).Trim()
@@ -341,13 +348,25 @@ function ConvertTo-VdCveOrgRows($Affected) {
             elseif ($start) { $e.ver = $start }
             else { continue }
             $key = "$vendor|$product|$($e.ver)|$($e.vsi)|$($e.vei)|$($e.vee)"
+            $got = $true
             if ($seen.ContainsKey($key)) { continue }
             $seen[$key] = 1
             if ($osNames) { foreach ($on in $osNames) { $o = $e.Clone(); $o.part = 'o'; $o.product = $on; [void]$rows.Add($o) } }
             else { [void]$rows.Add($e) }
         }
+        # Microsoft CVEs come from the Microsoft feed, with the fixed build of each product.
+        if (-not $osNames) { $bare[$mine][2] = ($aff -and -not $got -and $vendor -ne 'microsoft') }
     }
     Set-VdCveOrgBranches $rows
+    # Products with no version to compare. Left out when another entry gave the same product a version.
+    $have = @{}
+    foreach ($e in $rows) { $have["$($e.vendor)|$($e.product)"] = 1 }
+    foreach ($b in $bare) {
+        if ($rows.Count -ge 40) { break }
+        if (-not $b[2] -or $have.ContainsKey("$($b[0])|$($b[1])")) { continue }
+        $have["$($b[0])|$($b[1])"] = 1
+        [void]$rows.Add(@{ part = 'a'; vendor = $b[0]; product = $b[1]; ver = '*'; upd = '*'; vsi = ''; vse = ''; vei = ''; vee = '' })
+    }
     return , $rows.ToArray()
 }
 
@@ -501,16 +520,19 @@ namespace BworldSecure {
         }
         static List<object> Rows(object affected) {
             List<object> rows = new List<object>(); HashSet<string> seen = new HashSet<string>(); int looked = 0;
+            List<string[]> bare = new List<string[]>();
             foreach (object a in Each(affected)) {
                 if (rows.Count >= 40 || looked >= 400) break;
                 string product = Name(S(Get(a, "product")));
                 if (product == "") continue;
                 string vendor = Name(S(Get(a, "vendor")));
                 string[] osNames; Os.TryGetValue(vendor + "|" + product, out osNames);
+                bool aff = string.Equals(S(Get(a, "defaultStatus")), "affected", StringComparison.OrdinalIgnoreCase), got = false;
                 foreach (object v in Each(Get(a, "versions"))) {
                     if (rows.Count >= 40 || looked >= 400) break;
                     looked++;
                     if (!string.Equals(S(Get(v, "status")), "affected", StringComparison.OrdinalIgnoreCase)) continue;
+                    aff = true;
                     string vt = S(Get(v, "versionType")).ToLowerInvariant();
                     if (vt == "git" || vt == "original_commit_for_fix") continue;
                     string raw = S(Get(v, "version")).Trim(), lt = S(Get(v, "lessThan")).Trim(), le = S(Get(v, "lessThanOrEqual")).Trim();
@@ -537,14 +559,24 @@ namespace BworldSecure {
                     else if (start != "") e["ver"] = start;
                     else continue;
                     string key = vendor + "|" + product + "|" + e["ver"] + "|" + e["vsi"] + "|" + e["vei"] + "|" + e["vee"];
+                    got = true;
                     if (!seen.Add(key)) continue;
                     if (osNames != null) {
                         foreach (string on in osNames) { Dictionary<string, object> o = new Dictionary<string, object>(e); o["part"] = "o"; o["product"] = on; rows.Add(o); }
                     }
                     else rows.Add(e);
                 }
+                if (osNames == null && aff && !got && vendor != "microsoft") bare.Add(new[] { vendor, product });
             }
             Branches(rows);
+            // Products with no version to compare. Left out when another entry gave the same product a version.
+            HashSet<string> have = new HashSet<string>();
+            foreach (object o in rows) { Dictionary<string, object> e = (Dictionary<string, object>)o; have.Add(e["vendor"] + "|" + e["product"]); }
+            foreach (string[] b in bare) {
+                if (rows.Count >= 40) break;
+                if (!have.Add(b[0] + "|" + b[1])) continue;
+                rows.Add(Row(b[0], b[1]));
+            }
             return rows;
         }
         static string End(Dictionary<string, object> e) { return (string)e["vee"] + (string)e["vei"]; }
@@ -688,7 +720,7 @@ function Read-VdCveOrgZip([string]$ZipPath, [datetime]$Oldest) {
 # are left to the Microsoft feed.
 function Get-VdCveOrg {
     param($Cfg, $NvdMap, $MsrcVulns)
-    $out = @{ Enabled = $false; Added = 0; Filled = 0; Days = 0; Errors = (New-Object System.Collections.ArrayList) }
+    $out = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Days = 0; Errors = (New-Object System.Collections.ArrayList) }
     $days = [Math]::Min(120, [Math]::Max(0, [int]$Cfg.General.NvdRecentDays))
     if (-not $Cfg.General.CveOrgEnabled -or $days -eq 0) { return $out }
     $out.Enabled = $true
@@ -698,7 +730,7 @@ function Get-VdCveOrg {
     $oldest = $today.AddDays(-125)
     $base = 'https://github.com/CVEProject/cvelistV5/releases/download'
     # Raise this number when the code above reads a record in a new way. Saved daily files with another number are read again.
-    $parser = 3
+    $parser = 4
     $read = { param($p) $j = ConvertFrom-VdJson ([IO.File]::ReadAllText($p, [Text.Encoding]::UTF8)); if ([int]$j['p'] -ne $parser) { throw 'old format' }; , @($j['items']) }
     $usable = { param($p) if (-not (Test-Path $p)) { return $false }; if ($script:VdPreferCache) { return $true }; $fs = [IO.File]::OpenRead($p); try { $b = New-Object byte[] 64; $n = $fs.Read($b, 0, 64) } finally { $fs.Close() }; return ([Text.Encoding]::ASCII.GetString($b, 0, $n) -match ('"p":\s*' + $parser + '\b')) }
     $found = @{}; $failed = 0; $inRow = 0; $lastErr = ''
@@ -756,6 +788,10 @@ function Get-VdCveOrg {
             if ($null -eq $nv['cvss']) { $nv['cvss'] = $it['cvss']; $nv['sev'] = $it['sev'] }
             $out.Filled++
         } else { $NvdMap[$id] = $it; $out.Added++ }
+        # Counted for the log and the Coverage tab: records that name a product and give no version to compare.
+        $bare = $true
+        foreach ($e in $it['cpes']) { if ($e['vsi'] -or $e['vse'] -or $e['vei'] -or $e['vee'] -or ([string]$e['ver'] -notin '', '*', '-')) { $bare = $false; break } }
+        if ($bare) { $out.NoVersion++ }
     }
 
     # Files older than the longest window are of no more use.

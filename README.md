@@ -72,7 +72,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 
 - **Windows:** the device build (for example `10.0.26100.7019`) is compared with the fixed build Microsoft lists for each CVE. A build Microsoft no longer lists is shown as an unsupported version.
 - **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported.
-- **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version data from NVD is a possible match, hidden unless **Include possible matches** is ticked.
+- **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version to compare is a possible match. Possible matches are listed on the **Possible** tab for a check by hand. They are not counted as vulnerable, unless **Include possible matches** is ticked.
 - **New CVEs:** NVD names the affected product days or weeks after a CVE is published. Until then the CVE is matched from its CVE.org record, which names the product and versions on the first day. Only a product with a version to compare is used. The CVE page then shows **Matched with: CVE.org product data**. Switch it off in **Settings > General**.
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
 - **Defender:** Defender findings are added as their own source. Each CVE shows who found it: Bworld Secure, Defender, or both.
@@ -87,6 +87,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | CVE page | Details, how to fix it, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
 | Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
 | Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
+| Possible | CVEs that name software on your devices, where no version could be compared. A list to check by hand. It is not counted as vulnerable. |
 | Fix first | The work list: actions ranked by the devices with a known exploited CVE they fix, with fix steps and device lists. Below it, the devices that cannot get a fix now. |
 | Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |

@@ -204,6 +204,8 @@ function Compare-VdLiveDevice($M, [int]$I, $Facts) {
             if ($kbs.ContainsKey($kb)) { [void]$items.Add((New-VdLiveItem 'kb' "$kb, $($g['prod'])" 'Missing' 'Installed' $kb 'newer' $true 'The update is installed. The inventory has not caught up.' $nC $nK)) }
             else { [void]$items.Add((New-VdLiveItem 'kb' "$kb, $($g['prod'])" 'Missing' 'Not in the installed updates list' $kb 'same' $false 'A newer update can replace this one. Then the device is safe, and this line still says missing.' $nC $nK)) }
         } elseif ($kind -eq 'app' -or $kind -eq 'dfd') {
+            # Software with only a possible match has no confirmed CVE, so there is nothing to call fixed or still vulnerable.
+            if (-not $nC) { continue }
             $prod = [string]$g['prod']
             if ($seen["app|$prod|$inv"]) { continue }; $seen["app|$prod|$inv"] = 1
             $target = ''

@@ -147,7 +147,7 @@ def api_checks(pg):
         pg.goto(BASE + '#/api', wait_until='domcontentloaded', timeout=8000)
         pg.wait_for_selector('#apiKeyForm', timeout=8000)
         check('the API tab shows the status', pg.inner_text('#apiState') != '')
-        check('the API tab lists the nine tools', pg.locator('#apiTools tbody tr').count() == 9)
+        check('the API tab lists the ten tools', pg.locator('#apiTools tbody tr').count() == 10)
         pg.once('dialog', lambda d: d.accept())
         old = pg.locator('button[data-keyname="%s"]' % name)
         if old.count():
@@ -215,7 +215,7 @@ def api_checks(pg):
             check('MCP starts a session', st == 200 and json.loads(body)['result']['protocolVersion'] == '2025-06-18')
             st, body = api_call('POST', '/mcp', key, '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
             tools = [t['name'] for t in json.loads(body)['result']['tools']] if st == 200 else []
-            check('MCP lists the nine tools, all read-only', len(tools) == 9 and 'fix_first' in tools and all(t['annotations']['readOnlyHint'] for t in json.loads(body)['result']['tools']))
+            check('MCP lists the ten tools, all read-only', len(tools) == 10 and 'fix_first' in tools and 'possible_matches' in tools and all(t['annotations']['readOnlyHint'] for t in json.loads(body)['result']['tools']))
             st, body = api_call('POST', '/mcp', key, '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"summary","arguments":{}}}')
             res = json.loads(body).get('result', {}) if st == 200 else {}
             check('MCP answers a tool call', not res.get('isError') and res.get('structuredContent', {}).get('devices', 0) > 0)
@@ -358,7 +358,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,alerts,code,api,devices,products,groups,coverage,live,report,settings,help')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,possible,alerts,code,api,devices,products,groups,coverage,live,report,settings,help')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -571,6 +571,65 @@ def page_checks(p):
     check('Fix first can order by most devices', all(by_dev[i][0] >= by_dev[i + 1][0] for i in range(len(by_dev) - 1)))
     pg.select_option('#planSort', 'kev')
 
+    print('\nPossible matches')
+    # Worked out from the results file, apart from the page code: CVEs with a possible match on a device that is in view,
+    # where that device has no confirmed match for the same CVE.
+    want = pg.evaluate("""() => {
+      const D = window.VULNDASH, stale = (D.meta.staleDays || 30) * 86400000, now = Date.now();
+      const inView = D.devices.map((d) => !(d.ls && now - Date.parse(d.ls) > stale));
+      const devs = D.groups.map(() => []);
+      D.devices.forEach((d, i) => { if (inView[i]) for (const g of d.g || []) devs[g].push(i); });
+      const sure = {}, poss = {};
+      D.groups.forEach((g, gi) => {
+        for (const c of g.c || []) { sure[c] = sure[c] || new Set(); devs[gi].forEach((d) => sure[c].add(d)); }
+        for (const c of g.p || []) { poss[c] = poss[c] || new Set(); devs[gi].forEach((d) => poss[c].add(d)); }
+      });
+      const out = {};
+      for (const c of Object.keys(poss)) { const n = Array.from(poss[c]).filter((d) => !(sure[c] && sure[c].has(d))).length; if (n) out[c] = n; }
+      return out; }""")
+    pg.goto(BASE + '#/possible', wait_until='domcontentloaded')
+    pg.wait_for_selector('#possCard', timeout=8000)
+    got = pg.evaluate("() => { const o = {}; document.querySelectorAll('#possCard tr[data-cve]').forEach(r => { o[r.dataset.cve] = +r.querySelector('td.num a').textContent.replace(/,/g, ''); }); return o; }")
+    check('the Possible tab is selected', pg.get_attribute('#tabs button[data-tab="possible"]', 'aria-selected') == 'true')
+    check('the Possible list has the CVEs and device counts of the results file (%d)' % len(want), got == want if len(want) <= 200 else len(got) == 200)
+    check('the heading gives the same count', pg.inner_text('#possCount').startswith('%s CVE' % format(len(want), ',')))
+    check('the steps say what to do', 'vendor advisory' in pg.inner_text('#possSteps') and 'Accept the risk' in pg.inner_text('#possSteps'))
+    if want:
+        first = pg.get_attribute('#possCard tr[data-cve]', 'data-cve')
+        check('each row says why it is not confirmed', pg.evaluate("() => Array.from(document.querySelectorAll('#possCard tr[data-cve]')).every(r => /No version in the (CVE record|inventory)/.test(r.textContent))"))
+        with pg.expect_download() as pdl:
+            pg.click('#possExport')
+        csv_text = Path(pdl.value.path()).read_text(encoding='utf-8-sig')
+        check('the Possible list downloads as CSV', pdl.value.suggested_filename.startswith('possible-matches-') and first in csv_text and 'Devices to check' in csv_text)
+        pg.fill('#possQ', 'no such software zzzz')
+        pg.wait_for_function("() => !document.querySelector('#possCard tr[data-cve]')", timeout=5000)
+        check('a search that fits nothing says so', 'No possible matches fit these filters' in pg.inner_text('#possCard'))
+        pg.fill('#possQ', first)
+        pg.wait_for_function("() => document.querySelectorAll('#possCard tr[data-cve]').length === 1", timeout=5000)
+        check('a search by CVE finds one row', True)
+        pg.fill('#possQ', '')
+        pg.wait_for_function("(n) => document.querySelectorAll('#possCard tr[data-cve]').length === n", arg=min(len(want), 200), timeout=5000)
+        only = pg.evaluate("(id) => { const D = window.VULNDASH; return !D.groups.some(g => (g.c || []).includes(id)); }", first)
+        pg.click('#possCard tr[data-cve="%s"]' % first)
+        pg.wait_for_selector('#cExport', timeout=8000)
+        if only:
+            check('a possible CVE opens with a note that it is not confirmed', pg.is_visible('#cvePossOnly') and 'not confirmed' in pg.inner_text('#cvePossOnly'))
+            check('its page lists the devices to check (%d)' % want[first], ('%s devices to check' % format(want[first], ',')) in pg.inner_text('#view') or want[first] == 1)
+            check('its page links back to the Possible tab', pg.evaluate("() => !!document.querySelector('#view a[href=\"#/possible\"]')") and pg.get_attribute('#tabs button[data-tab="possible"]', 'aria-selected') == 'true')
+            check('its device table has rows', pg.evaluate("() => document.querySelectorAll('#view tr[data-dev]').length") == min(want[first], 200))
+            pg.goto(BASE + '#/vulns', wait_until='domcontentloaded')
+            pg.wait_for_selector('#vQ', timeout=8000)
+            pg.fill('#vQ', first)
+            pg.wait_for_function("() => !document.querySelector('#vulnList tr[data-cve]')", timeout=5000)
+            check('a possible CVE is not in the Vulnerabilities list', True)
+            pg.fill('#vQ', '')
+            pg.wait_for_selector('#vulnList tr[data-cve]', timeout=5000)
+        pg.goto(BASE + '#/vulns', wait_until='domcontentloaded')
+        pg.wait_for_selector('#vPossLink', timeout=8000)
+        check('the Vulnerabilities list links to the possible matches', pg.inner_text('#vPossLink').startswith(format(len(want), ',') + ' possible') and pg.get_attribute('#vPossLink', 'href') == '#/possible')
+    else:
+        check('with no possible matches the tab says so', 'No possible matches.' in pg.inner_text('#possCard'))
+
     print('\nGroups and Devices')
     pg.goto(BASE + '#/groups', wait_until='domcontentloaded')
     pg.wait_for_selector('#gKey')
@@ -756,6 +815,7 @@ def snapshot_checks(p):
         pg.wait_for_selector('#vulnList tr[data-cve]')
         tabs = pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab)")
         check('the copy has no Settings tab, no API tab and no Live check tab', 'settings' not in tabs and 'api' not in tabs and 'live' not in tabs and 'vulns' in tabs)
+        check('the copy has the Possible tab', 'possible' in tabs)
         check('the copy says it is read-only', pg.inner_text('#runstate') == 'Read-only copy')
         pg.evaluate("() => { location.hash = '#/settings'; }")
         pg.wait_for_timeout(500)

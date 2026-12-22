@@ -28,7 +28,7 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | What you see | What to do |
 |---|---|
 | Test internet feeds fails | Ask the firewall team for the hosts in [Permission-Request.md](Permission-Request.md). Enter a proxy in **Settings > General** if the server uses one. |
-| A CVE that other tools show is missing | Check **Settings > General > Use CVE.org product data for new CVEs** is on, then select **Test internet feeds**. The GitHub line must say OK. Also check the CVE is inside **Recent NVD CVEs (days)** and **Recent NVD severities**. A CVE whose record gives no version to compare cannot be matched until NVD has analysed it. |
+| A CVE that other tools show is missing | Check **Settings > General > Use CVE.org product data for new CVEs** is on, then select **Test internet feeds**. The GitHub line must say OK. Also check the CVE is inside **Recent NVD CVEs (days)** and **Recent NVD severities**. A CVE whose record gives no version to compare is not on the **Vulnerabilities** tab. Look on the **Possible** tab. |
 | The page says CVE.org was not read | The server cannot reach `github.com` or `release-assets.githubusercontent.com`. Ask for both in the proxy allow list, or switch the setting off. The rest of the run is not affected. |
 | NVD is slow | Get a free NVD API key and enter it in **Settings > General**. Without a key, NVD takes a few minutes. |
 | A run is slow, and you do not know why | Open **Settings > Run > Time per step in the last run**. The slowest step is in bold. The run log ends with the same list. |
@@ -69,7 +69,9 @@ The run log also has a line "SCCM: ... clients have an Entra device ID". When it
 |---|---|
 | An app you know is vulnerable is not listed | Its installed name differs from the NVD product name. Find it under **Apps with no match** on the Products tab. Then add a line in **Settings > General > App name fixes**, for example `Acme PDF Studio => acme:pdf_studio`. |
 | The run log says "slow writer" | The server does not allow PowerShell to compile the fast writer. The run still works. It takes longer. |
-| Too few app matches | Tick **Include possible matches** at the top of the page. These are products for which NVD gives no version range. |
+| Too few app matches | Open the **Possible** tab. It lists the CVEs that name your software, where no version could be compared. Tick **Include possible matches** at the top of the page to add them to every count. |
+| The Possible tab is long | Work from the top: it is ordered by priority. Use **Known exploited only** first. A CVE you checked and that does not affect you: open it and select **Accept the risk for this CVE**. |
+| A CVE is on the Possible tab and on a device as vulnerable | Both are right. Some devices have a version in the vulnerable range. Other devices have the software, but with no version to compare. |
 | Too many old devices | Devices not seen for 30 days are hidden by default. Change the number in **Settings > General**. |
 | The same computer shows twice | The sources report different names and serial numbers for it. Check the device in each source. |
 | A fixed CVE is still listed | The page shows the last run. Run again after the devices report their new state to SCCM, Intune or Defender. |

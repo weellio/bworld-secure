@@ -73,12 +73,13 @@ try {
     Write-VdLog "NVD: $($nvd.Map.Count) CVEs with product data"
 
     # New CVEs wait days or weeks for NVD product data. The CVE record itself has it on the first day.
-    $cveorg = @{ Enabled = $false; Added = 0; Filled = 0; Days = 0; Errors = @() }
+    $cveorg = @{ Enabled = $false; Added = 0; Filled = 0; NoVersion = 0; Days = 0; Errors = @() }
     if ($cfg.General.CveOrgEnabled) {
         Step 'Downloading CVE.org product data for new CVEs'
         try { $cveorg = Get-VdCveOrg -Cfg $cfg -NvdMap $nvd.Map -MsrcVulns $msrc.Vulns }
         catch { $cveorg.Enabled = $true; $cveorg.Errors = @($_.Exception.Message); Write-VdLog "CVE.org failed: $($_.Exception.Message)" 'WARN' }
         Write-VdLog "CVE.org: $($cveorg.Days) daily files read. $($cveorg.Added) new CVEs that NVD has not listed yet, and product data for $($cveorg.Filled) CVEs that NVD lists without any"
+        if ($cveorg.NoVersion) { Write-VdLog "CVE.org: $($cveorg.NoVersion) of those records give no version to compare. A device with that software is listed as possible, not as vulnerable" }
     }
 
     # ---- inventory sources (Defender last, so it merges onto SCCM and Intune devices)
@@ -300,7 +301,7 @@ try {
             kev = @{ count = $kev.Map.Count; version = $kev.Version; cached = $kev.FromCache; error = $kev.Error }
             msrc = @{ docs = @($msrc.Docs | ForEach-Object { $_.title }); cves = $msrc.Vulns.Count; errors = @($msrc.Errors) }
             nvd = @{ count = $nvd.Map.Count; errors = @($nvd.Errors); cached = @($nvd.Cached); recentDays = [int]$cfg.General.NvdRecentDays }
-            cveorg = @{ enabled = [bool]$cveorg.Enabled; added = [int]$cveorg.Added; filled = [int]$cveorg.Filled; errors = @($cveorg.Errors) }
+            cveorg = @{ enabled = [bool]$cveorg.Enabled; added = [int]$cveorg.Added; filled = [int]$cveorg.Filled; noVersion = [int]$cveorg.NoVersion; errors = @($cveorg.Errors) }
             epss = @{ date = $epss.Date; error = $epss.Error }
         }
         sources = @($srcStatus); summary = $sum; collections = $collNames.ToArray()

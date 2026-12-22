@@ -58,7 +58,7 @@ function Get-VdQueryModel {
     $grp = @($d['groups']); $nG = $grp.Count
     if ($nG -eq 1 -and $null -eq $grp[0]) { $grp = @(); $nG = 0 }
     $gDevs = New-Object object[] $nG; $gC = New-Object object[] $nG; $gKev = New-Object object[] $nG
-    $cveGroups = New-Object object[] $nV
+    $cveGroups = New-Object object[] $nV; $possGroups = New-Object object[] $nV
     for ($g = 0; $g -lt $nG; $g++) {
         $gDevs[$g] = New-Object 'System.Collections.Generic.List[int]'
         $cs = New-Object 'System.Collections.Generic.List[int]'; $ks = New-Object 'System.Collections.Generic.List[int]'
@@ -70,6 +70,13 @@ function Get-VdQueryModel {
             $cveGroups[$ci].Add($g)
         }
         $gC[$g] = [int[]]$cs.ToArray(); $gKev[$g] = [int[]]$ks.ToArray()
+        # Possible matches: the product name fits, but no version could be compared.
+        foreach ($c in $grp[$g]['p']) {
+            $ci = 0
+            if (-not $vIdx.TryGetValue([string]$c, [ref]$ci) -or $isAcc[$ci]) { continue }
+            if ($null -eq $possGroups[$ci]) { $possGroups[$ci] = New-Object 'System.Collections.Generic.List[int]' }
+            $possGroups[$ci].Add($g)
+        }
     }
     for ($i = 0; $i -lt $nD; $i++) {
         if (-not $inScope[$i]) { continue }
@@ -102,7 +109,7 @@ function Get-VdQueryModel {
     }
 
     $script:VdQModel = @{ stamp = $stamp; meta = $meta; generated = [string]$meta['generated']; demo = [bool]$meta['demo']; ids = $ids; vIdx = $vIdx; vul = $vul; isKev = $isKev; w = $w; cnt = $cnt
-        devs = $devs; inScope = $inScope; nameIdx = $nameIdx; grp = $grp; gDevs = $gDevs; gC = $gC; gKev = $gKev; cveGroups = $cveGroups; dN = $dN; dK = $dK; maskIdx = $null }
+        devs = $devs; inScope = $inScope; nameIdx = $nameIdx; grp = $grp; gDevs = $gDevs; gC = $gC; gKev = $gKev; cveGroups = $cveGroups; possGroups = $possGroups; dN = $dN; dK = $dK; maskIdx = $null }
     return $script:VdQModel
 }
 
@@ -206,6 +213,63 @@ function Search-VdQVulnerabilities($M, $A, [bool]$Mask) {
     return (New-VdQList $M @(foreach ($c in $page) { ConvertTo-VdQVuln $M $c $false }) $sorted.Count ([int]$A.offset) $Mask)
 }
 
+# Possible matches: a CVE names software that is on a device, but no version could be compared.
+# Returns the devices to check for one CVE, and the software behind them. Devices with a confirmed match are left out.
+function Get-VdQPossible($M, [int]$C) {
+    $set = New-Object 'System.Collections.Generic.HashSet[int]'
+    $sw = New-Object System.Collections.ArrayList
+    $pg = $M.possGroups[$C]
+    if ($null -eq $pg) { return @{ set = $set; sw = $sw; noVer = $false } }
+    $sure = New-Object 'System.Collections.Generic.HashSet[int]'
+    if ($null -ne $M.cveGroups[$C]) { foreach ($g in $M.cveGroups[$C]) { $sure.UnionWith([System.Collections.Generic.List[int]]$M.gDevs[$g]) } }
+    $noVer = $false
+    foreach ($g in $pg) {
+        $n = 0
+        foreach ($i in $M.gDevs[$g]) { if (-not $sure.Contains($i)) { $n++; [void]$set.Add($i) } }
+        if (-not $n) { continue }
+        $gr = $M.grp[$g]
+        if (-not [string]$gr['v']) { $noVer = $true }
+        [void]$sw.Add([ordered]@{ product = [string]$(if ($gr['prod']) { $gr['prod'] } else { $gr['l'] }); installedAs = [string]$gr['l']; version = [string]$gr['v']; devices = $n })
+    }
+    return @{ set = $set; sw = $sw; noVer = $noVer }
+}
+
+function Search-VdQPossible($M, $A, [bool]$Mask) {
+    $q = ([string]$A.q).Trim()
+    $sev = @{}; foreach ($s in ([string]$A.severity -split '[,\s]+')) { if ($s) { $sev[$s.ToLowerInvariant()] = 1 } }
+    $cmp = [StringComparison]::OrdinalIgnoreCase
+    $rows = New-Object System.Collections.ArrayList
+    for ($c = 0; $c -lt $M.ids.Count; $c++) {
+        if ($null -eq $M.possGroups[$c]) { continue }
+        if ($A.known_exploited -and -not $M.isKev[$c]) { continue }
+        $v = $M.vul[$c]
+        if ($sev.Count -and -not $sev.ContainsKey(([string]$v['sev']).ToLowerInvariant())) { continue }
+        $p = Get-VdQPossible $M $c
+        if (-not $p.set.Count) { continue }
+        if ($q) {
+            $hit = ([string]$M.ids[$c]).IndexOf($q, $cmp) -ge 0 -or ([string]$v['t']).IndexOf($q, $cmp) -ge 0
+            if (-not $hit) { foreach ($s in $p.sw) { if (([string]$s['product']).IndexOf($q, $cmp) -ge 0 -or ([string]$s['installedAs']).IndexOf($q, $cmp) -ge 0) { $hit = $true; break } } }
+            if (-not $hit) { continue }
+        }
+        [void]$rows.Add(@{ c = $c; n = $p.set.Count; p = $p })
+    }
+    $sorted = @($rows | Sort-Object @{ Expression = { $M.w[$_.c] }; Descending = $true }, @{ Expression = { $_.n }; Descending = $true })
+    $page = Get-VdQPage $sorted ([int]$A.offset) ([int]$A.limit)
+    $items = @(foreach ($r in $page) {
+        $c = $r.c; $v = $M.vul[$c]; $kev = $v['kev']
+        $o = [ordered]@{ id = [string]$M.ids[$c]; title = [string]$v['t']; severity = [string]$v['sev']; cvss = $v['cvss']; epss = $v['epss']
+            knownExploited = [bool]$kev; exploitedElsewhere = [bool]$v['x']; confirmed = $false; devicesToCheck = $r.n
+            software = @($r.p.sw.ToArray() | Sort-Object @{ Expression = { $_['devices'] }; Descending = $true } | Select-Object -First 20)
+            why = $(if ($r.p.noVer) { 'The inventory gives no version for this software.' } else { 'The CVE record gives no version to compare.' })
+            whatToDo = 'Compare the installed version with the vendor advisory. This is a possible match, not a confirmed finding.'
+            published = [string]$v['pub'] }
+        if ($kev -is [System.Collections.IDictionary]) { $o['cisaDueDate'] = [string]$kev['d'] }
+        if ($A.include_devices) { $o['deviceNames'] = @(@(foreach ($i in $r.p.set) { Get-VdQName ([string]$M.devs[$i]['n']) $Mask }) | Sort-Object | Select-Object -First 2000) }
+        $o
+    })
+    return (New-VdQList $M $items $sorted.Count ([int]$A.offset) $Mask)
+}
+
 function Get-VdQVulnerability($M, $A, [bool]$Mask) {
     $c = 0
     if (-not $M.vIdx.TryGetValue(([string]$A.id).Trim(), [ref]$c)) { throw "No vulnerability with the ID '$($A.id)' is in the data." }
@@ -226,6 +290,8 @@ function Get-VdQVulnerability($M, $A, [bool]$Mask) {
     }
     $o['devices'] = $set.Count
     $o['fixes'] = @($fixes | Sort-Object @{ Expression = { $_['devices'] }; Descending = $true })
+    $poss = Get-VdQPossible $M $c
+    if ($poss.set.Count) { $o['possibleDevices'] = $poss.set.Count; $o['possibleNote'] = 'These devices have software that the CVE names, but no version could be compared. Use possible_matches for the list.' }
     $names = @(foreach ($i in $set) { Get-VdQName ([string]$M.devs[$i]['n']) $Mask }) | Sort-Object
     $lim = [int]$A.device_limit
     $o['deviceNames'] = @($names | Select-Object -First $lim)

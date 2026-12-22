@@ -60,9 +60,10 @@
   const state = {
     f: { src: 'all', plat: 'all', stale: false, possible: false, accepted: false },
     v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false, since: '' },
+    p: { q: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false },
     dq: '', dgrp: null, dset: null, gk: 'type', gq: '', chg: 7,
-    sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1] },
-    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25 },
+    sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1], possible: ['risk', -1] },
+    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25, possible: 200 },
     cveFilters: {},
     coverageList: 'notDefender',
     planSort: 'kev',
@@ -203,11 +204,11 @@
   }
 
   // Devices affected by one CVE, with who found it on each device.
-  function devicesForCve(vi) {
+  function devicesForCve(vi, withPoss) {
     const mask = AGG.mask;
-    const pf = state.v.prod.trim().toLowerCase();
+    const pf = withPoss ? '' : state.v.prod.trim().toLowerCase();
     const res = new Map();
-    const lists = state.f.possible ? [M.cveGroups[vi], M.cvePoss[vi]] : [M.cveGroups[vi]];
+    const lists = state.f.possible || withPoss ? [M.cveGroups[vi], M.cvePoss[vi]] : [M.cveGroups[vi]];
     for (const list of lists) for (const gi of list) {
       const g = M.groups[gi];
       if (pf && !g.prodL.includes(pf)) continue;
@@ -471,15 +472,17 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
+  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
     return { tab: TABS.some((t) => t[0] === tab) || tab === 'cve' ? tab : 'vulns', arg: arg ? decodeURIComponent(arg) : '' };
   }
+  // A CVE with no confirmed match on any device, only possible ones.
+  const cvePossOnly = (id) => { if (!M) return false; const vi = M.vIdx.get(id); return vi != null && !M.cveGroups[vi].length && M.cvePoss[vi].length > 0; };
   function renderTabs() {
     const r = route();
-    const cur = r.tab === 'cve' ? 'vulns' : r.tab;
+    const cur = r.tab === 'cve' ? (cvePossOnly(r.arg) ? 'possible' : 'vulns') : r.tab;
     $('#tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}${k === 'alerts' && alertsOpen() ? ` <span class="tabcount" title="Critical and high alerts not marked as handled">${fmt(alertsOpen())}</span>` : ''}</button>`).join('');
     $$('#tabs button').forEach((b) => b.addEventListener('click', () => { location.hash = '#/' + b.dataset.tab; }));
   }
@@ -495,7 +498,7 @@
       <label>Devices from <select id="fSrc">${opt('all', 'All sources', f.src)}${opt('sccm', 'SCCM', f.src)}${opt('intune', 'Intune', f.src)}${opt('defender', 'Defender', f.src)}${opt('nodef', 'Managed, not in Defender', f.src)}${opt('defonly', 'Defender only', f.src)}</select></label>
       <label>Platform <select id="fPlat">${opt('all', 'All', f.plat)}${opt('wc', 'Windows clients', f.plat)}${opt('ws', 'Windows servers', f.plat)}${opt('mac', 'macOS', f.plat)}${opt('ios', 'iOS and iPadOS', f.plat)}${opt('android', 'Android', f.plat)}${opt('other', 'Other', f.plat)}</select></label>
       <label title="Devices not seen for more than ${D.meta.staleDays} days are hidden unless this is ticked"><input type="checkbox" id="fStale" ${f.stale ? 'checked' : ''}> Include devices not seen in ${D.meta.staleDays} days</label>
-      <label title="Software whose name matches a vulnerable product, but where NVD gives no version range to check"><input type="checkbox" id="fPoss" ${f.possible ? 'checked' : ''}> Include possible matches</label>
+      <label title="Adds the CVEs of the Possible tab to every count and list. They name your software, but no version could be compared."><input type="checkbox" id="fPoss" ${f.possible ? 'checked' : ''}> Include possible matches</label>
       ${accActive().length ? `<label title="CVEs and devices someone accepted as a risk until an end date. They are left out unless this is ticked."><input type="checkbox" id="fAcc" ${f.accepted ? 'checked' : ''}> Include accepted risks (${fmt(accActive().length)})</label>` : ''}`;
     const on = (id, fn) => { const el = $(id); if (el) el.addEventListener('change', (e) => { fn(e.target); AGG = null; DSTATS = null; render(); }); };
     on('#fSrc', (t) => { f.src = t.value; });
@@ -600,6 +603,7 @@
     sortRows(rows, sk, sd, get);
     const prodNames = Array.from(new Set(M.groups.filter((g) => g.devs.length && g.ci.length).map((g) => g.prod))).sort((a, b) => a.localeCompare(b));
     const shown = rows.slice(0, state.limit.vulns);
+    const nPoss = possModel().length;
     const foundCell = (v) => {
       const fb = [];
       if (AGG.both[v.i]) fb.push(`Both ${fmt(AGG.both[v.i])}`);
@@ -629,7 +633,7 @@
     const sevBox = SEV_ORDER.map((s) => `<label><input type="checkbox" data-sev="${s}" ${f.sev.has(s) ? 'checked' : ''}> ${s}</label>`).join('');
     view.innerHTML = summaryHtml() + `<div class="two-col">${changesHtml()}${typeStripHtml()}</div>` + `
       <div class="card" id="vulnList">
-        <div class="card-head"><h2>Vulnerabilities on your devices</h2><span class="sub">${fmt(rows.length)} shown. Click a device count for the affected devices.</span><span class="spacer"></span>
+        <div class="card-head"><h2>Vulnerabilities on your devices</h2><span class="sub">${fmt(rows.length)} shown. Click a device count for the affected devices.${nPoss ? ` <a href="#/possible" id="vPossLink">${fmt(nPoss)} possible ${nPoss === 1 ? 'match' : 'matches'}</a> not counted here.` : ''}</span><span class="spacer"></span>
           ${colsBtn('vulns')} <button class="ghost" id="vExport" type="button">Export CSV</button></div>
         <div class="filters inner">
           <label>Search <input type="search" id="vQ" value="${esc(f.q)}" placeholder="CVE, title or product"></label>
@@ -1180,7 +1184,16 @@
     if (vi == null) { view.innerHTML = `<div class="card empty">${esc(id)} is not on any device in the current data. <a href="#/vulns">Back to the list</a></div>`; return; }
     const v = M.vulns[vi];
     if (state.cveFor !== id) { state.cveFor = id; state.cveFilters = {}; state.limit.cvedev = 200; }
-    const hits = devicesForCve(vi);
+    const possOnly = cvePossOnly(id);
+    const hits = devicesForCve(vi, possOnly);
+    // Devices with a possible match that this page does not list yet.
+    let possMore = 0;
+    if (!possOnly && !state.f.possible && M.cvePoss[vi].length) {
+      const s = new Set();
+      for (const gi of M.cvePoss[vi]) for (const d of M.groups[gi].devs) if (AGG.mask[d] && !hits.has(d)) s.add(d);
+      possMore = s.size;
+    }
+    const possNoVer = M.cvePoss[vi].some((gi) => !M.groups[gi].v);
     const all = Array.from(hits.entries()).map(([di, e]) => ({ d: M.devices[di], f: e.f, gs: e.gs }));
     const valOf = (m, r) => (m.k === 'found' ? [FOUND[r.f]] : m.val(r.d));
     const filt = state.cveFilters;
@@ -1229,7 +1242,8 @@
 
     view.innerHTML = `
       <div class="card">
-        <div class="drawer-head"><div><a href="#/vulns">&larr; All vulnerabilities</a><h2 class="mono" style="margin-top:6px">${esc(v.id)}</h2><div>${esc(v.t)}</div></div></div>
+        <div class="drawer-head"><div>${possOnly ? '<a href="#/possible">&larr; Possible matches</a>' : '<a href="#/vulns">&larr; All vulnerabilities</a>'}<h2 class="mono" style="margin-top:6px">${esc(v.id)}</h2><div>${esc(v.t)}</div></div></div>
+        ${possOnly ? `<div class="banner info" id="cvePossOnly" style="margin:12px 0 14px"><div><b>Possible match, not confirmed.</b> ${possNoVer ? 'The inventory gives no version for this software.' : 'The CVE record gives no version to compare.'} Compare the version on the devices below with the vendor advisory.</div></div>` : ''}
         <div class="cve-top">
           <div><dl class="kv">
             <dt>Severity</dt><dd>${sevHtml(v.sev)} ${v.cvss != null ? `· CVSS ${v.cvss.toFixed(1)}` : ''}</dd>
@@ -1244,10 +1258,11 @@
             ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
             <dt>More</dt><dd>${links.join(' · ')}</dd>
           </dl>${accHtml('cve', v.id)}</div>
-          <div><h3>How to fix</h3>${fixHtml || '<div class="muted">No fix data</div>'}${detectHtml(v)}</div>
+          <div><h3>${possOnly ? 'If your version is affected' : 'How to fix'}</h3>${fixHtml || '<div class="muted">No fix data</div>'}${detectHtml(v)}</div>
         </div>
       </div>
-      <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} affected devices</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
+      ${possMore ? `<div class="banner info" id="cvePossMore" style="margin:16px 0 0"><div><b>${fmt(possMore)} more ${possMore === 1 ? 'device has' : 'devices have'} a possible match.</b> ${possMore === 1 ? 'It has' : 'They have'} software that this CVE names, but no version could be compared. <button class="ghost small" id="cPossShow" type="button">Show ${possMore === 1 ? 'it' : 'them'}</button></div></div>` : ''}
+      <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} ${possOnly ? 'devices to check' : 'affected devices'}</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
@@ -1263,6 +1278,7 @@
     $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
     if ($('#cLive', view)) $('#cLive', view).addEventListener('click', () => liveStart(rows.map((r) => r.d.n), `${id}`));
+    if ($('#cPossShow', view)) $('#cPossShow', view).addEventListener('click', () => { state.f.possible = true; AGG = null; DSTATS = null; render(); });
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
@@ -1270,6 +1286,106 @@
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
+  }
+
+  // ------------------------------------------------------------------ view: possible matches
+  // A CVE names software that is on a device, but no version could be compared. A device with a confirmed
+  // match for the same CVE is left out. The list does not depend on the "Include possible matches" box.
+  function possModel() {
+    if (!AGG) aggregate();
+    const mask = AGG.mask;
+    const sure = new Int32Array(M.nD).fill(-1), seen = new Int32Array(M.nD).fill(-1);
+    const rows = [];
+    for (const v of M.vulns) {
+      const pg = M.cvePoss[v.i];
+      if (!pg.length || skipAcc(v)) continue;
+      for (const gi of M.cveGroups[v.i]) for (const d of M.groups[gi].devs) sure[d] = v.i;
+      const devs = [], sw = [];
+      let noVer = false;
+      for (const gi of pg) {
+        const g = M.groups[gi];
+        let n = 0;
+        for (const d of g.devs) {
+          if (!mask[d] || sure[d] === v.i) continue;
+          n++;
+          if (seen[d] !== v.i) { seen[d] = v.i; devs.push(d); }
+        }
+        if (!n) continue;
+        if (!g.v) noVer = true;
+        sw.push({ g, n });
+      }
+      if (!devs.length) continue;
+      sw.sort((a, b) => b.n - a.n);
+      rows.push({ v, devs, sw, noVer, prods: Array.from(new Set(sw.map((s) => s.g.prod))), vers: Array.from(new Set(sw.map((s) => s.g.v).filter(Boolean))) });
+    }
+    return rows;
+  }
+  const possWhy = (r) => (r.noVer ? 'No version in the inventory' : 'No version in the CVE record');
+  const possFrom = (v) => ((v.src || []).includes('cveorg') ? 'CVE.org' : (v.src || []).includes('nvd') ? 'NVD' : '');
+  function renderPossible(view) {
+    const f = state.p;
+    const all = possModel();
+    const q = f.q.toLowerCase();
+    const rows = all.filter((r) => f.sev.has(r.v.sev) && (!f.kev || r.v.kev)
+      && (!q || r.v.id.toLowerCase().includes(q) || String(r.v.t || '').toLowerCase().includes(q) || r.sw.some((s) => s.g.prodL.includes(q) || String(s.g.l || '').toLowerCase().includes(q))));
+    const get = {
+      id: (r) => r.v.id, t: (r) => r.v.t || '', sw: (r) => (r.prods[0] || '').toLowerCase(), sev: (r) => 5 - SEV_ORDER.indexOf(r.v.sev), cvss: (r) => r.v.cvss, epss: (r) => r.v.epss,
+      kev: (r) => (r.v.kev ? 2 : r.v.x ? 1 : 0), devices: (r) => r.devs.length, why: (r) => possWhy(r), from: (r) => possFrom(r.v), pub: (r) => r.v.pub || '', risk: (r) => r.devs.length * r.v.w,
+    };
+    const [sk, sd] = state.sort.possible;
+    sortRows(rows, sk, sd, get);
+    const shown = rows.slice(0, state.limit.possible);
+    const swCell = (r) => {
+      const names = r.prods.slice(0, 2).map(esc).join(', ') + (r.prods.length > 2 ? ` and ${fmt(r.prods.length - 2)} more` : '');
+      const vers = r.vers.length === 1 ? `Version ${esc(r.vers[0])}` : r.vers.length ? `${fmt(r.vers.length)} versions` : 'Version not known';
+      return `<td><b>${names}</b><div class="muted">${vers}</div></td>`;
+    };
+    const cols = [
+      { k: 'id', h: 'CVE', td: (r) => `<td class="mono nowrap">${esc(r.v.id)}</td>` },
+      { k: 'sw', h: 'Software on your devices', td: swCell },
+      { k: 't', h: 'Vulnerability', td: (r) => `<td class="title">${esc(r.v.t || '(no title in the feeds)')}</td>` },
+      { k: 'sev', h: 'Severity', td: (r) => `<td>${sevHtml(r.v.sev)}</td>` },
+      { k: 'cvss', h: 'CVSS', num: true, td: (r) => `<td class="num">${r.v.cvss != null ? r.v.cvss.toFixed(1) : '-'}</td>` },
+      { k: 'epss', h: 'EPSS', num: true, off: true, title: 'Chance of exploitation in the next 30 days', td: (r) => `<td class="num">${epssHtml(r.v)}</td>` },
+      { k: 'kev', h: 'Exploitation', td: (r) => `<td>${exploitHtml(r.v)}</td>` },
+      { k: 'devices', h: 'Devices to check', num: true, td: (r) => `<td class="num"><a href="#/cve/${encodeURIComponent(r.v.id)}">${fmt(r.devs.length)}</a></td>` },
+      { k: 'why', h: 'Why it is not confirmed', td: (r) => `<td>${esc(possWhy(r))}</td>` },
+      { k: 'from', h: 'Data from', off: true, td: (r) => `<td class="nowrap">${esc(possFrom(r.v))}</td>` },
+      { k: 'risk', h: 'Priority', num: true, title: 'Devices x weight. Weight: known exploited +10, exploited +6, severity (Critical 4, High 2, Medium 1, Low 0.5), EPSS x 5', td: (r) => `<td class="num">${fmt(Math.round(r.devs.length * r.v.w))}</td>` },
+      { k: 'pub', h: 'Published', td: (r) => `<td class="nowrap">${esc((r.v.pub || '').slice(0, 10))}</td>` },
+    ];
+    const nDev = new Set(); for (const r of all) for (const d of r.devs) nDev.add(d);
+    const sevBox = SEV_ORDER.map((s) => `<label><input type="checkbox" data-psev="${s}" ${f.sev.has(s) ? 'checked' : ''}> ${s}</label>`).join('');
+    view.innerHTML = `
+      <div class="card" id="possCard">
+        <div class="card-head"><h2>Possible matches</h2><span class="sub" id="possCount">${fmt(all.length)} ${all.length === 1 ? 'CVE' : 'CVEs'} on ${fmt(nDev.size)} ${nDev.size === 1 ? 'device' : 'devices'}. Not counted as vulnerable.</span><span class="spacer"></span>
+          ${colsBtn('possible')} <button class="ghost" id="possExport" type="button">Export CSV</button></div>
+        <div class="help">Each CVE here names software that is on your devices. No version could be compared, so Bworld Secure cannot tell if your version is affected. Check each one by hand.</div>
+        <ol class="steps" id="possSteps">
+          <li>Select a CVE. Open the vendor advisory from its links.</li>
+          <li>Compare the version on your devices with the fixed version in the advisory.</li>
+          <li>Affected: update the software on the listed devices.</li>
+          <li>Not affected: select <b>Accept the risk for this CVE</b> on the CVE page and write why. The CVE leaves this list until the end date.</li>
+        </ol>
+        <div class="filters inner">
+          <label>Search <input type="search" id="possQ" value="${esc(f.q)}" placeholder="CVE, title or software"></label>
+          <span class="sevset">${sevBox}</span>
+          <label><input type="checkbox" id="possKev" ${f.kev ? 'checked' : ''}> Known exploited only</label>
+        </div>
+        ${tableHtml('possible', cols, shown, (r) => `data-cve="${esc(r.v.id)}"`, all.length ? 'No possible matches fit these filters.' : 'No possible matches. Every CVE that names your software gave a version to compare.')}
+        ${moreHtml('possible', shown.length, rows.length)}
+      </div>`;
+    wireTips(view);
+    const rr = () => renderPossible(view);
+    wireSort(view, 'possible', rr); wireMore(view, rr);
+    rowActivate(view, 'tr[data-cve]', (tr) => { location.hash = '#/cve/' + encodeURIComponent(tr.dataset.cve); });
+    let qt;
+    $('#possQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { f.q = e.target.value.trim(); keepFocus('#possQ', rr); }, 250); });
+    $$('[data-psev]', view).forEach((c) => c.addEventListener('change', () => { if (c.checked) f.sev.add(c.dataset.psev); else f.sev.delete(c.dataset.psev); rr(); }));
+    $('#possKev', view).addEventListener('change', (e) => { f.kev = e.target.checked; rr(); });
+    $('#possExport', view).addEventListener('click', () => csvDownload(`possible-matches-${today}.csv`,
+      ['CVE', 'Software', 'Installed versions', 'Title', 'Severity', 'CVSS', 'EPSS', 'Known exploited', 'Exploited', 'Devices to check', 'Why it is not confirmed', 'Data from', 'Published'],
+      rows.map((r) => [r.v.id, r.prods.join('; '), r.vers.join('; '), r.v.t, r.v.sev, r.v.cvss, r.v.epss, r.v.kev ? 'Yes' : 'No', r.v.x ? 'Yes' : 'No', r.devs.length, possWhy(r), possFrom(r.v), (r.v.pub || '').slice(0, 10)])));
   }
 
   // ------------------------------------------------------------------ view: devices
@@ -3189,6 +3305,7 @@ body.rpt-doc{margin:28px;background:#fff}
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
     else if (r.tab === 'plan') renderPlan(view);
+    else if (r.tab === 'possible') renderPossible(view);
     else if (r.tab === 'alerts') renderAlerts(view);
     else if (r.tab === 'devices') renderDevices(view);
     else if (r.tab === 'products') renderProducts(view);

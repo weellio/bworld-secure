@@ -177,6 +177,7 @@ Each row is one MCP tool and one API path. They give the same answer.
 | `search_devices` | `/v1/devices` | Devices with patch status and counts, worst first | `q`, `known_exploited`, `servers_only`, `platform`, `patch_status`, `site`, `department` | Vulnerabilities and devices |
 | `get_device` | `/v1/devices/{name}` | One device: what to fix on it, product by product | `vulnerability_limit` | Vulnerabilities and devices |
 | `fix_first` | `/v1/fixfirst` | The ranked work list, one action for each product | `include_devices` | Vulnerabilities and devices |
+| `possible_matches` | `/v1/possible` | CVEs that name software on your devices, where no version could be compared. Not confirmed: a person must check. | `q`, `severity`, `known_exploited`, `include_devices` | Vulnerabilities and devices |
 | `list_alerts` | `/v1/alerts` | What changed in the last runs, newest first | `open_only`, `severity`, `days` | Alerts |
 | `list_code_projects` | `/v1/code/projects` | Code projects with vulnerable libraries, malicious packages and passwords in the code | `q`, `only_with_findings`, `outside_approved_places` | Code scan |
 | `find_library` | `/v1/code/libraries` | Every code project that uses a library, with the version | `q` (needed) | Code scan |

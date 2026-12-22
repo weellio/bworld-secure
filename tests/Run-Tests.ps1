@@ -534,16 +534,18 @@ try {
     $now = (Get-Date).ToUniversalTime()
     $fx = @{
         devices = @(
-            @{ n = 'SRV-APP-01'; g = @(0, 1); ls = $now.ToString('o'); srv = $true; os = 'Windows Server 2022'; u = 'CONTOSO\admin1'; own = 'Dana Fox'; src = @('sccm') }
+            @{ n = 'SRV-APP-01'; g = @(0, 1, 2); ls = $now.ToString('o'); srv = $true; os = 'Windows Server 2022'; u = 'CONTOSO\admin1'; own = 'Dana Fox'; src = @('sccm') }
             @{ n = 'WS-0002'; g = @(0); ls = $now.ToString('o'); srv = $false; os = 'Windows 11'; u = 'CONTOSO\user2'; own = 'Sam Lee'; src = @('intune') }
-            @{ n = 'WS-OLD'; g = @(0, 1); ls = $now.AddDays(-90).ToString('o'); srv = $false; os = 'Windows 10'; u = ''; own = ''; src = @('sccm') }
+            @{ n = 'WS-OLD'; g = @(0, 1, 2); ls = $now.AddDays(-90).ToString('o'); srv = $false; os = 'Windows 10'; u = ''; own = ''; src = @('sccm') }
         )
         groups = @(
             @{ k = 'app'; l = '7-Zip 23.01'; prod = '7-Zip'; v = '23.01'; fix = 'Update to 24.09 or later'; c = @('CVE-2099-1000'); p = @() }
             @{ k = 'os'; l = 'Windows Server 2022'; prod = 'Windows Server 2022'; v = '10.0.20348.1'; fix = ''; kb = '5009999'; st = 'behind'; c = @('CVE-2099-2000'); p = @() }
+            @{ k = 'app'; l = 'Fabrikam Viewer 4.2'; prod = 'Fabrikam Viewer'; v = '4.2.0'; fix = 'Update to the latest vendor release'; c = @(); p = @('CVE-2099-3000', 'CVE-2099-1000') }
         )
         vulns = @{
             'CVE-2099-1000' = @{ t = '7-Zip flaw'; sev = 'High'; cvss = 7.8; epss = 0.1; pct = 0.9; kev = $null; x = $false; kb = @(); prod = '7-Zip'; pub = '2099-01-01T00:00:00'; desc = 'A test flaw.' }
+            'CVE-2099-3000' = @{ t = 'Fabrikam Viewer flaw'; sev = 'Critical'; cvss = 9.0; epss = 0.2; pct = 0.9; kev = $null; x = $false; kb = @(); prod = ''; pub = '2099-01-20T00:00:00'; desc = 'A record with no version.' }
             'CVE-2099-2000' = @{ t = 'Windows flaw'; sev = 'Critical'; cvss = 9.8; epss = 0.5; pct = 0.99; kev = @{ d = '2099-02-01'; r = 'Known'; act = 'Apply updates' }; x = $true; kb = @('5009999'); prod = 'Windows Server 2022'; pub = '2099-01-15T00:00:00'; desc = '' }
         }
         meta = @{ generated = $now.ToString('yyyy-MM-ddTHH:mm:ssZ'); demo = $true; staleDays = 30; summary = @{ devices = 2; cves = 2 } }
@@ -585,6 +587,16 @@ try {
     Assert-Equal 'a limit that is not a number gives 400' 400 (Invoke-VdApiTool 'search_devices' @{ limit = 'many' } $all).status
     Assert-Equal 'an unknown tool gives 404' 404 (Invoke-VdApiTool 'delete_everything' @{} $all).status
     Assert-Equal 'a key without the code area gets 403 on a code tool' 403 (Invoke-VdApiTool 'find_library' @{ q = 'lodash' } $msk).status
+    $ps = Invoke-VdApiTool 'possible_matches' @{ include_devices = 'true' } $all
+    Assert-True  'possible: one CVE on one device, not confirmed' ($ps.status -eq 200 -and $ps.data.total -eq 1 -and $ps.data.items[0].id -eq 'CVE-2099-3000' -and $ps.data.items[0].devicesToCheck -eq 1 -and $ps.data.items[0].confirmed -eq $false)
+    Assert-True  'possible: the software, its version and the device are named' ($ps.data.items[0].software[0].product -eq 'Fabrikam Viewer' -and $ps.data.items[0].software[0].version -eq '4.2.0' -and @($ps.data.items[0].deviceNames) -contains 'SRV-APP-01' -and @($ps.data.items[0].deviceNames).Count -eq 1)
+    Assert-True  'possible: a device with a confirmed match for the CVE is not listed again' (@($ps.data.items | Where-Object { $_.id -eq 'CVE-2099-1000' }).Count -eq 0)
+    Assert-Equal 'possible: a search that fits nothing gives nothing' 0 (Invoke-VdApiTool 'possible_matches' @{ q = 'no such software' } $all).data.total
+    Assert-Equal 'possible: a search by software name finds it' 1 (Invoke-VdApiTool 'possible_matches' @{ q = 'fabrikam' } $all).data.total
+    Assert-True  'possible: masked names for a masked key' (@((Invoke-VdApiTool 'possible_matches' @{ include_devices = 'true' } $msk).data.items[0].deviceNames)[0] -cmatch '^device-[0-9a-f]{10}$')
+    Assert-True  'possible: never counted as a vulnerability' ((Invoke-VdApiTool 'search_vulnerabilities' @{ q = 'CVE-2099-3000' } $all).data.total -eq 0 -and (Invoke-VdApiTool 'search_devices' @{ q = 'SRV-APP-01' } $all).data.items[0].vulnerabilities -eq 2)
+    $pv = Invoke-VdApiTool 'get_vulnerability' @{ id = 'CVE-2099-3000' } $all
+    Assert-True  'possible: the CVE answer says 0 devices and 1 possible' ($pv.status -eq 200 -and $pv.data.devices -eq 0 -and $pv.data.possibleDevices -eq 1)
     $ff = Invoke-VdApiTool 'fix_first' @{} $all
     Assert-True  'fix first: the action with a known exploited CVE is first' ($ff.status -eq 200 -and @($ff.data.items).Count -ge 1 -and $ff.data.items[0].knownExploitedVulnerabilities -eq 1 -and $ff.data.items[0].devices -eq 1)
 
@@ -601,8 +613,8 @@ try {
     Assert-True  'masked: a masked vulnerability answer has no real name' (-not ((ConvertTo-VdJson (Invoke-VdApiTool 'get_vulnerability' @{ id = 'CVE-2099-1000' } $msk).data) -match 'SRV-APP-01|WS-0002|CONTOSO'))
 
     # Every tool only reads, and every tool has a path.
-    Assert-Equal 'tools: nine tools' 9 @($script:VdApiTools).Count
-    Assert-True  'tools: every tool has a name, an area, a path and a description' (@($script:VdApiTools | Where-Object { $_.name -cmatch '^[a-z_]+$' -and $script:VdApiAreas -contains $_.area -and $_.path -like '/v1/*' -and $_.desc }).Count -eq 9)
+    Assert-Equal 'tools: ten tools' 10 @($script:VdApiTools).Count
+    Assert-True  'tools: every tool has a name, an area, a path and a description' (@($script:VdApiTools | Where-Object { $_.name -cmatch '^[a-z_]+$' -and $script:VdApiAreas -contains $_.area -and $_.path -like '/v1/*' -and $_.desc }).Count -eq 10)
     Assert-True  'tools: no tool name sounds like a change' (@($script:VdApiTools | Where-Object { $_.name -match 'set|add|delete|remove|update|create|write|run' }).Count -eq 0)
     $hit = Resolve-VdApiPath '/v1/vulnerabilities/CVE-2099-1000' @{}
     Assert-True  'paths: an id in the path reaches the right tool' ($hit -and $hit.tool.name -eq 'get_vulnerability')
@@ -617,9 +629,9 @@ try {
     $init2 = ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}' $all).body
     Assert-Equal 'MCP: an unknown version gets the newest one' $script:VdMcpVersions[0] $init2['result']['protocolVersion']
     Assert-Equal 'MCP: a notification gets 202' 202 (Invoke-VdMcp '{"jsonrpc":"2.0","method":"notifications/initialized"}' $all).status
-    Assert-Equal 'MCP: the tool list has every tool for a full key' 9 @((ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $all).body)['result']['tools']).Count
+    Assert-Equal 'MCP: the tool list has every tool for a full key' 10 @((ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $all).body)['result']['tools']).Count
     $tl = @((ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $msk).body)['result']['tools'])
-    Assert-True  'MCP: a key sees only the tools of its areas' ($tl.Count -gt 0 -and $tl.Count -lt 9 -and @($tl | Where-Object { $_['name'] -eq 'find_library' }).Count -eq 0)
+    Assert-True  'MCP: a key sees only the tools of its areas' ($tl.Count -gt 0 -and $tl.Count -lt 10 -and @($tl | Where-Object { $_['name'] -eq 'find_library' }).Count -eq 0)
     Assert-True  'MCP: every tool says it only reads' (@($tl | Where-Object { $_['annotations'] -and $_['annotations']['readOnlyHint'] -eq $true -and $_['inputSchema']['type'] -eq 'object' }).Count -eq $tl.Count)
     $call = ConvertFrom-VdJson (Invoke-VdMcp '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_devices","arguments":{"limit":1}}}' $all).body
     Assert-True  'MCP: a tool call gives text and structured content' ($call['result']['content'][0]['type'] -eq 'text' -and $call['result']['structuredContent']['count'] -eq 1 -and -not $call['result']['isError'])
@@ -668,7 +680,7 @@ try {
     $ok = @{ n = 'SRV-APP-01'; status = 'ok'; why = ''; ip = '10.0.0.1'; ms = 100; os = 'Windows Server 2022'; boot = ''; kbs = @(); apps = @(@{ name = '7-Zip 23.01 (x64)'; ver = '23.01' }); build = '10.0.20348.1' }
     $c1 = Compare-VdLiveDevice $lm $li $ok
     Assert-Equal 'live: the same build and version agree with the inventory' 'same' $c1.res
-    Assert-Equal 'live: the Windows build and the program are both compared' 2 @($c1.items).Count
+    Assert-Equal 'live: the Windows build and the program are both compared, the possible match is not' 2 @($c1.items).Count
     $f2 = $ok.Clone(); $f2.build = '10.0.20348.9'
     $c2 = Compare-VdLiveDevice $lm $li $f2
     Assert-True  'live: a newer build than the inventory means the inventory is old' ($c2.res -eq 'old' -and @($c2.items | Where-Object { $_.k -eq 'os' })[0].res -eq 'newer')
@@ -745,8 +757,16 @@ Assert-Equal 'cve.org: one exact version' 'a acme:tool ver=1.2.3 from= before= u
 Assert-Equal 'cve.org: a range written as text' 'a acme:tool ver=* from= before=4.0 upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'prior to 4.0'; status = 'affected' }))
 Assert-Equal 'cve.org: every later version' 'a acme:tool ver=* from=5.0 before= upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = '5.0'; status = 'affected'; lessThan = '*' }))
 Assert-Equal 'cve.org: a fixed version is not a vulnerable one' '' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = '4.0'; status = 'unaffected' }))
-Assert-Equal 'cve.org: no version to compare, no row' '' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' }))
-Assert-Equal 'cve.org: source code commits are skipped' '' (Get-TestRows (New-TestAffected 'Linux' 'Linux' @{ version = '1da177e4c3f4'; status = 'affected'; lessThan = '9f2a1b3c4d5e'; versionType = 'git' }))
+Assert-Equal 'cve.org: no version to compare gives a row with no version' 'a acme:tool ver=* from= before= upto=' (Get-TestRows (New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' }))
+Assert-Equal 'cve.org: source code commits give a row with no version' 'a linux:linux ver=* from= before= upto=' (Get-TestRows (New-TestAffected 'Linux' 'Linux' @{ version = '1da177e4c3f4'; status = 'affected'; lessThan = '9f2a1b3c4d5e'; versionType = 'git' }))
+Assert-Equal 'cve.org: a product that is affected by default, with no versions, gives a row with no version' 'a acme:tool ver=* from= before= upto=' (Get-TestRows @{ vendor = 'Acme'; product = 'Tool'; defaultStatus = 'affected' })
+Assert-Equal 'cve.org: a product with no versions and no default status gives no row' '' (Get-TestRows @{ vendor = 'Acme'; product = 'Tool' })
+Assert-Equal 'cve.org: a row with no version is left out when the product has a version elsewhere' 'a acme:tool ver=* from= before=2.0 upto=' (Get-TestRows @((New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' }), (New-TestAffected 'Acme' 'Tool' @{ version = '0'; status = 'affected'; lessThan = '2.0' })))
+Assert-Equal 'cve.org: one row with no version for each product' 'a acme:tool ver=* from= before= upto=' (Get-TestRows @((New-TestAffected 'Acme' 'Tool' @{ version = 'all'; status = 'affected' }), (New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' })))
+Assert-Equal 'cve.org: a Microsoft product with no version gives no row' '' (Get-TestRows (New-TestAffected 'Microsoft' 'Microsoft 365 Apps for Enterprise' @{ version = 'N/A'; status = 'affected' }))
+Assert-Equal 'cve.org: an Apple system with no version gives no row' '' (Get-TestRows (New-TestAffected 'Apple' 'macOS' @{ version = 'unspecified'; status = 'affected' }))
+$bareRow = @(ConvertTo-VdCveOrgRows @((New-TestAffected 'Acme' 'Tool' @{ version = 'unspecified'; status = 'affected' })))[0]
+Assert-Equal 'cve.org: a row with no version is a possible match, never a vulnerable one' 'p p' "$(Test-VdCpeVersion $bareRow '1.0') $(Test-VdCpeVersion $bareRow '')"
 Assert-Equal 'cve.org: a product called n/a is skipped' '' (Get-TestRows (New-TestAffected 'Acme' 'n/a' @{ version = '1.0'; status = 'affected' }))
 Assert-Equal 'cve.org: Apple systems become system rows' 'o apple:iphone_os ver=* from= before=26.2 upto= ; o apple:ipados ver=* from= before=26.2 upto=' (Get-TestRows (New-TestAffected 'Apple' 'iOS and iPadOS' @{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }))
 
@@ -773,7 +793,8 @@ $recs = @(
     (New-TestRecord 'CVE-2099-0005' $recent (New-TestAffected '7-Zip' '7-Zip' @{ version = '0'; status = 'affected'; lessThan = '26.00' }) 8.1 $null),
     (New-TestRecord 'CVE-2099-0006' $recent (New-TestAffected 'Contoso' 'Widget' @{ version = '0'; status = 'affected'; lessThan = '3.0' }) 9.1 $null),
     (New-TestRecord 'CVE-2099-0008' $recent (New-TestAffected 'Apple' 'macOS' @(@{ version = 'unspecified'; status = 'affected'; lessThan = '26.2' }, @{ version = 'unspecified'; status = 'affected'; lessThan = '15.7.3' })) 7.8 $null),
-    (New-TestRecord 'CVE-2099-0007' $recent (New-TestAffected 'Microsoft' 'Office' @{ version = '16.0.0'; status = 'affected'; lessThan = '16.0.5000' }) 8.8 $null)
+    (New-TestRecord 'CVE-2099-0007' $recent (New-TestAffected 'Microsoft' 'Office' @{ version = '16.0.0'; status = 'affected'; lessThan = '16.0.5000' }) 8.8 $null),
+    (New-TestRecord 'CVE-2099-0009' $recent (New-TestAffected 'Fabrikam' 'Viewer' @{ version = 'all versions'; status = 'affected' }) 9.0 $null)   # no version to compare
 )
 $one = ConvertTo-VdCveOrgCompact (ConvertFrom-VdJson (ConvertTo-VdJson $recs[0])) ((Get-Date).AddDays(-125))
 Assert-Equal 'cve.org: the CISA score is used when the publisher gives none' 'Critical 9.6' "$($one.sev) $($one.cvss)"
@@ -798,13 +819,13 @@ try {
     $slow = Read-VdCveOrgZip $zipFile $oldest
     $script:VdCveOrgFast = $null
     Assert-True  'cve.org: the compiled reader starts on this computer' $fastOn
-    Assert-Equal 'cve.org: a daily file keeps recent records that have a score and a version' 6 $slow.Count
+    Assert-Equal 'cve.org: a daily file keeps recent records that have a score and a product' 7 $slow.Count
     Assert-Equal 'cve.org: the compiled reader and the PowerShell reader agree' (& $flat $slow) (& $flat $fast)
 
     # The saved daily files are merged into the NVD data without any download.
     $script:VdCache = $cz; $script:VdPreferCache = $true
     $day = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-dd')
-    [IO.File]::WriteAllText((Join-Path $cz "cveorg-$day.json"), ('{"p":3,"items":' + (ConvertTo-VdJson $slow) + '}'))
+    [IO.File]::WriteAllText((Join-Path $cz "cveorg-$day.json"), ('{"p":4,"items":' + (ConvertTo-VdJson $slow) + '}'))
     $cfgC = Get-VdDefaultConfig
     Assert-True 'settings: CVE.org product data is on in a new install' ($cfgC.General.CveOrgEnabled -eq $true)
     $nvdC = @{
@@ -812,7 +833,11 @@ try {
         'CVE-2099-0006' = @{ id = 'CVE-2099-0006'; sev = 'Critical'; cvss = 9.1; published = $recent; desc = 'NVD lists this one with no product'; cpes = @() }
     }
     $rC = Get-VdCveOrg -Cfg $cfgC -NvdMap $nvdC -MsrcVulns @{ 'CVE-2099-0007' = @{} }
-    Assert-Equal 'cve.org: two new CVEs added, one filled in' '2 1' "$($rC.Added) $($rC.Filled)"
+    Assert-Equal 'cve.org: three new CVEs added, one filled in, one with no version' '3 1 1' "$($rC.Added) $($rC.Filled) $($rC.NoVersion)"
+    $idxB = New-VdCpeIndex $nvdC
+    $bp = @{}; $bc = @{}
+    foreach ($p in (Find-VdProducts $idxB 'Fabrikam Viewer 4.2' 'Fabrikam Ltd')) { foreach ($en in $p.entries) { $r = Test-VdCpeVersion $en.e '4.2.0'; if ($r -eq 'p') { $bp[$en.cve] = 1 } elseif ($r -eq 'c') { $bc[$en.cve] = 1 } } }
+    Assert-True  'cve.org: software named in a record with no version is a possible match' ($bp.ContainsKey('CVE-2099-0009') -and -not $bc.Count)
     Assert-Equal 'cve.org: no errors when it works from saved files' 0 $rC.Errors.Count
     Assert-True  'cve.org: a CVE that NVD never returned is added' ($nvdC.ContainsKey('CVE-2099-0001') -and $nvdC['CVE-2099-0001']['via'] -eq 'cveorg')
     Assert-True  'cve.org: a medium CVE is left out when only critical and high are wanted' (-not $nvdC.ContainsKey('CVE-2099-0002'))
