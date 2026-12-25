@@ -101,6 +101,9 @@ def security_checks():
         ('GET cannot make an API key', 'GET', '/api/apikeys', {}, None, 'localhost', 405),
         ('an API key cannot be made without the app header', 'POST', '/api/apikeys', {'Content-Type': 'application/json'}, '{"action":"create","name":"x y","areas":["vuln"]}', 'localhost', 400),
         ('the key file is not served', 'GET', '/data/api-keys.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
+        ('the AI model cannot be asked without the app header', 'POST', '/api/ai', {'Content-Type': 'application/json'}, '{"cve":"CVE-2099-0001","kind":"plan"}', 'localhost', 400),
+        ('another website cannot ask the AI model', 'POST', '/api/ai', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{"cve":"CVE-2099-0001","kind":"plan"}', 'localhost', 403),
+        ('the saved plans file is not served', 'GET', '/data/ai-notes.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
         ('preflight from another origin', 'OPTIONS', '/api/run', {'Origin': 'https://evil.example'}, None, 'localhost', 403),
         ('POST without the app header', 'POST', '/api/settings', {'Content-Type': 'text/plain'}, '{}', 'localhost', 400),
         ('POST from another origin', 'POST', '/api/run', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{}', 'localhost', 403),
@@ -367,6 +370,47 @@ def page_checks(p):
     pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
     pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c)", arg=cve)
     check('a vulnerability page opens (' + cve + ')', True)
+
+    # AI help: off until someone switches it on. The plan and the runbook are tested with a made-up answer.
+    pg.wait_for_function("() => { const b = document.querySelector('#aiBox'); return b && b.innerText.includes('Plan and runbook'); }", timeout=8000)
+    t = pg.inner_text('#aiBox')
+    check('a vulnerability page has the Plan and runbook box', 'Switch on AI help in Settings' in t or 'Write a plan' in t or 'Plan' in t)
+    made = {'ok': True, 'enabled': True, 'model': 'test-model', 'busy': '', 'error': '', 'errorKind': '',
+            'plan': {'summary': 'Old versions let an attacker run code. Update to the fixed version.', 'steps': ['Get the fixed version.', 'Test it.', 'Deploy it.'],
+                     'workaround': 'Block the app at the firewall.', 'restart': 'no', 'watch': 'Add-ins can stop.', 'at': '2099-01-02T03:04:05Z', 'model': 'test-model'},
+            'runbook': {'goal': 'Every device runs the fixed version.', 'at': '2099-01-02T03:05:05Z', 'model': 'test-model', 'done': ['No device reports the old version.'],
+                        'phases': [{'name': n, 'steps': [{'do': 'Do the %s step.' % n, 'cmd': 'setup.exe /S <b id="aiInject">x</b>' if n == 'Roll out' else '', 'result': 'The %s step worked.' % n}]}
+                                   for n in ['Prepare', 'Test on one device', 'Roll out', 'Check', 'Undo']]}}
+    asked = []
+
+    def ai_route(r):
+        if r.request.method == 'POST':
+            asked.append(r.request.post_data)
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': False, 'error': 'The AI model is still writing for other vulnerabilities. Wait until one has finished.'}))
+        else:
+            r.fulfill(status=200, content_type='application/json', body=json.dumps(made))
+    pg.route('**/api/ai*', ai_route)
+    pg.evaluate("() => { location.hash = '#/vulns'; }")
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.wait_for_selector('#aiRunbook', timeout=8000)
+    t = pg.inner_text('#aiBox')
+    check('the plan shows its summary, steps, workaround and restart', 'Old versions let an attacker run code' in t and 'Deploy it.' in t and 'Until it is fixed:' in t and 'Restart: Not needed' in t)
+    check('the runbook shows its five parts in order', all(('%d. %s' % (i + 1, n)) in t for i, n in enumerate(['Prepare', 'Test on one device', 'Roll out', 'Check', 'Undo'])))
+    check('every runbook step shows its result', pg.evaluate("() => document.querySelectorAll('#aiRunbook .ai-res').length") == 5 and 'Result: The Check step worked.' in t)
+    check('the runbook ends with a count from this tool', 'Done when' in t and ('Bworld Secure lists no device for %s after the next run. Now:' % cve) in t)
+    check('text from the AI model is shown as text, never as page code', pg.query_selector('#aiInject') is None and 'setup.exe /S <b id="aiInject">x</b>' in t)
+    check('the plan and the runbook say which model wrote them', 'Written by test-model on 2099-01-02.' in t)
+    check('the runbook can be copied and downloaded', pg.query_selector('#aiCopy') is not None and pg.query_selector('#aiSave') is not None)
+    with pg.expect_download() as dl:
+        pg.click('#aiSave')
+    saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
+    check('the downloaded runbook has the plan, the parts, the commands and the results', ('# Runbook for ' + cve) in saved and '## Plan' in saved and '## 3. Roll out' in saved and 'Command: setup.exe /S' in saved and 'Result: The Undo step worked.' in saved and '## Done when' in saved)
+    pg.click('#aiBox [data-ai="runbook"]')
+    pg.wait_for_selector('#aiBox .ai-err', timeout=8000)
+    check('a refusal from the server is shown, and the plan stays', 'still writing for other vulnerabilities' in pg.inner_text('#aiBox .ai-err') and pg.query_selector('#aiPlan') is not None)
+    check('the request names the CVE and the kind, and nothing else', len(asked) == 1 and json.loads(asked[0]) == {'cve': cve, 'kind': 'runbook'})
+    pg.unroute('**/api/ai*')
     # Every fix must say how to get it with any tool, and must not judge by which tool patches.
     found = pg.evaluate("""() => {
           const out = { boxes: 0, ways: 0, sccm: 0, intune: 0, wsus: 0, old: 0, where: 0 };
@@ -765,6 +809,7 @@ def page_checks(p):
     check('Live check settings are present', pg.query_selector('#cfg-Live-Enabled') is not None and pg.query_selector('#cfg-Live-MaxDevices') is not None and pg.query_selector('#cfg-Live-Threads') is not None)
     check('API and MCP settings are present, and the API is off until someone ticks it', pg.query_selector('#cfg-Api-Enabled') is not None and pg.query_selector('#cfg-Api-Port') is not None and pg.query_selector('#cfg-Api-Network') is not None and pg.query_selector('#cfg-Api-AllowedIps') is not None and pg.query_selector('#cfg-Api-WindowsGroup') is not None)
     check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('#cfg-Code-ApprovedHosts') is not None and pg.query_selector('[data-test="codekit"]') is not None)
+    check('AI help settings are present', pg.query_selector('#cfg-Ai-Enabled') is not None and pg.query_selector('#cfg-Ai-Provider') is not None and pg.query_selector('#cfg-Ai-Address') is not None and pg.query_selector('#cfg-Ai-Model') is not None and pg.query_selector('#cfg-Ai-ApiKey') is not None and pg.query_selector('[data-test="ai"]') is not None)
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.
@@ -777,6 +822,11 @@ def page_checks(p):
         ('a read-only copy inside the program folder', 'api/settings', {'Snapshot': {'Path': str(ROOT / 'web')}}),
         ('a read-only copy switched on with no folder', 'api/settings', {'Snapshot': {'Enabled': True, 'Path': ''}}),
         ('a branch name with odd characters', 'api/settings', {'Update': {'Branch': 'main;calc'}}),
+        ('AI help with an address that is no web address', 'api/settings', {'Ai': {'Enabled': True, 'Provider': 'Compatible', 'Address': 'ftp://ai.example.com', 'Model': 'm'}}),
+        ('AI help with a key over plain http to another computer', 'api/settings', {'Ai': {'Enabled': True, 'Provider': 'Compatible', 'Address': 'http://10.1.2.3:8000/v1', 'Model': 'm', 'ApiKey': 'test-key-123'}}),
+        ('AI help with no model name', 'api/settings', {'Ai': {'Enabled': True, 'Provider': 'Compatible', 'Address': 'http://localhost:11434/v1', 'Model': ''}}),
+        ('AI help with an unknown kind of model', 'api/settings', {'Ai': {'Provider': 'Other'}}),
+        ('a request to the AI model for something that is no plan or runbook', 'api/ai', {'cve': 'CVE-2099-0001', 'kind': 'essay'}),
         ('a schedule every 5 hours', 'api/schedule', {'enable': True, 'time': '05:30', 'password': '', 'every': 5}),
     ]
     for name, path, body in bad:

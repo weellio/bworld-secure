@@ -24,6 +24,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\ApiAccess.ps1')
 . (Join-Path $PSScriptRoot 'lib\ApiTools.ps1')
 . (Join-Path $PSScriptRoot 'lib\LiveScan.ps1')
+. (Join-Path $PSScriptRoot 'lib\Ai.ps1')
 
 $ErrorActionPreference = 'Stop'
 $script:Web = Join-Path $PSScriptRoot 'web'
@@ -80,7 +81,7 @@ $script:Choices = @{
     'Siem.Protocol' = @('UDP', 'TCP'); 'Siem.Format' = @('CEF', 'JSON'); 'Siem.MinSeverity' = @('Info', 'Low', 'Medium', 'High', 'Critical')
     'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
     'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
-    'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch')
+    'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch'); 'Ai.Provider' = @('Compatible', 'Anthropic')
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535)
@@ -153,6 +154,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
     }
     if ($cfg.Snapshot.Enabled -and -not $cfg.Snapshot.Path) { [void]$errors.Add('Fill in the folder for the read-only copy, or switch it off.') }
     if ([int]$cfg.Api.Port -eq [int]$cfg.Web.Port) { [void]$errors.Add('The API port must differ from the port of the page.') }
+    if ($cfg.Ai.Enabled) { $why = Test-VdAiConfig $cfg; if ($why) { [void]$errors.Add($why) } }
     if ($cfg.Siem.Enabled -and -not $cfg.Siem.Server) { [void]$errors.Add('Fill in the SIEM server, or switch off Send alerts by syslog.') }
     return @{ cfg = $cfg; errors = $errors }
 }
@@ -275,6 +277,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'defender' { try { return Test-VdDefender $Cfg } catch { throw (Add-VdSignInHint $_.Exception.Message) } }
         'snapshot' { return Publish-VdSnapshot $Cfg }
         'siem'     { return Send-VdSiemTest $Cfg }
+        'ai'       { return Test-VdAi $Cfg }
         'codekit'  { return Publish-VdCodeKit $Cfg }
         'apisetup' { $msg = Invoke-VdApiSetup $Cfg; $saved = Get-VdConfig; if ($saved.Api.Enabled) { Start-VdApi $saved }; return $msg }
         'email'    { return Send-VdMail $Cfg 'Bworld Secure test email' '<p style="font-family:Segoe UI,Arial,sans-serif">This is a test from Bworld Secure. The daily summary will look like this message: same sender, same people.</p>' }
@@ -338,7 +341,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
     if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|ai|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -456,6 +459,18 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             try {
                 if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 (Stop-VdLiveScan) }
                 else { Send-VdJson $Ctx 200 (Start-VdLiveScan $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['title'])) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/ai$' {
+            # The plan and the runbook of one CVE. A POST asks the AI model to write one. Only public CVE facts are sent.
+            try {
+                if ($method -eq 'POST') {
+                    $b = Read-VdBody $Ctx
+                    $id = ([string]$b['cve']).Trim()
+                    Start-VdAiJob $Cfg (Get-VdQueryModel) $id ([string]$b['kind'])
+                } else { $id = ([string]$req.QueryString['cve']).Trim() }
+                Send-VdJson $Ctx 200 (Get-VdAiState $Cfg $id)
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

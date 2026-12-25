@@ -14,10 +14,10 @@ $script:VdLogs    = Join-Path $script:VdData 'logs'
 $script:VdConfigPath = Join-Path $script:VdRoot 'config.json'
 foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force $d | Out-Null } }
 
-$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword')
+$script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword', 'Ai.ApiKey')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.23.4'
+$script:VdVersion = '1.24.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -209,6 +209,7 @@ function Get-VdDefaultConfig {
         Alerts   = @{ Watch = ''; SpikeDevices = 25; EpssPct = 50; KeepDays = 90 }
         Code     = @{ Enabled = $false; KitPath = ''; Folders = ''; ApprovedHosts = ''; KeepDays = 90 }
         Api      = @{ Enabled = $false; Port = 5529; Network = $false; CertThumbprint = ''; WindowsGroup = ''; AllowedIps = ''; RatePerMinute = 120 }
+        Ai       = @{ Enabled = $false; Provider = 'Compatible'; Address = 'http://localhost:11434/v1'; Model = ''; ApiKey = '' }
         Siem     = @{ Enabled = $false; Server = ''; Port = 514; Protocol = 'UDP'; Format = 'CEF'; MinSeverity = 'Low'; WriteFile = $false }
     }
 }

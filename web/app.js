@@ -1258,7 +1258,7 @@
             ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
             <dt>More</dt><dd>${links.join(' · ')}</dd>
           </dl>${accHtml('cve', v.id)}</div>
-          <div><h3>${possOnly ? 'If your version is affected' : 'How to fix'}</h3>${fixHtml || '<div class="muted">No fix data</div>'}${detectHtml(v)}</div>
+          <div><h3>${possOnly ? 'If your version is affected' : 'How to fix'}</h3>${fixHtml || '<div class="muted">No fix data</div>'}${SERVER && !SNAP ? '<div id="aiBox"></div>' : ''}${detectHtml(v)}</div>
         </div>
       </div>
       ${possMore ? `<div class="banner info" id="cvePossMore" style="margin:16px 0 0"><div><b>${fmt(possMore)} more ${possMore === 1 ? 'device has' : 'devices have'} a possible match.</b> ${possMore === 1 ? 'It has' : 'They have'} software that this CVE names, but no version could be compared. <button class="ghost small" id="cPossShow" type="button">Show ${possMore === 1 ? 'it' : 'them'}</button></div></div>` : ''}
@@ -1283,9 +1283,101 @@
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
     resultsWire(v, view);
+    aiWire(v, view);
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
+  }
+
+  // ------------------------------------------------------------------ AI help: the plan and the runbook of one CVE
+  // The AI model writes text from public CVE facts. The counts on this page still come from the last run.
+  const AI = { id: '', st: null, timer: 0 };
+  const aiStamp = (x) => `Written by ${esc(x.model || 'the AI model')} on ${esc(String(x.at || '').slice(0, 10))}.`;
+  const AI_RESTART = { yes: 'Needed', no: 'Not needed', unknown: 'Check the vendor advisory' };
+  function aiPlanHtml(p) {
+    return `<div class="fixbox ai" id="aiPlan"><div class="what">Plan</div><div>${esc(p.summary)}</div>
+      <ol class="steps">${(p.steps || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      ${p.workaround ? `<div class="ai-line"><b>Until it is fixed:</b> ${esc(p.workaround)}</div>` : ''}
+      <div class="ai-line"><b>Restart:</b> ${esc(AI_RESTART[p.restart] || AI_RESTART.unknown)}</div>
+      ${p.watch ? `<div class="ai-line"><b>Watch for:</b> ${esc(p.watch)}</div>` : ''}
+      <div class="sub">${aiStamp(p)} Check it against the vendor advisory before you act.</div></div>`;
+  }
+  const aiDoneLine = (v, n) => `Bworld Secure lists no device for ${v.id} after the next run. Now: ${fmt(n)} ${n === 1 ? 'device' : 'devices'}.`;
+  function aiRunbookHtml(rb, v, n) {
+    return `<div class="fixbox ai" id="aiRunbook"><div class="what">Runbook</div>${rb.goal ? `<div>${esc(rb.goal)}</div>` : ''}
+      ${(rb.phases || []).map((ph, i) => `<h4 class="ai-ph">${i + 1}. ${esc(ph.name)}</h4><ol class="steps">${(ph.steps || []).map((s) =>
+        `<li>${esc(s.do)}${s.cmd ? `<div>${cmd(s.cmd)}</div>` : ''}<div class="ai-res"><b>Result:</b> ${esc(s.result)}</div></li>`).join('')}</ol>`).join('')}
+      <h4 class="ai-ph">Done when</h4><ul class="ai-done">${(rb.done || []).map((d) => `<li>${esc(d)}</li>`).join('')}<li>${esc(aiDoneLine(v, n))}</li></ul>
+      <div class="sub">${aiStamp(rb)} Check each command before you run it.</div></div>`;
+  }
+  // The runbook as plain text, to paste into a change request or to save as a file.
+  function aiRunbookText(v, st, n) {
+    const p = st.plan, rb = st.runbook, L = [`# Runbook for ${v.id}`, v.t || '', ''];
+    if (rb.goal) L.push(`Goal: ${rb.goal}`, '');
+    if (p) {
+      L.push('## Plan', p.summary, '');
+      (p.steps || []).forEach((s, i) => L.push(`${i + 1}. ${s}`));
+      if (p.workaround) L.push('', `Until it is fixed: ${p.workaround}`);
+      L.push(`Restart: ${AI_RESTART[p.restart] || AI_RESTART.unknown}`);
+      if (p.watch) L.push(`Watch for: ${p.watch}`);
+      L.push('');
+    }
+    (rb.phases || []).forEach((ph, i) => {
+      L.push(`## ${i + 1}. ${ph.name}`);
+      (ph.steps || []).forEach((s, k) => { L.push(`${k + 1}. ${s.do}`); if (s.cmd) L.push(`   Command: ${s.cmd}`); L.push(`   Result: ${s.result}`); });
+      L.push('');
+    });
+    L.push('## Done when');
+    for (const d of rb.done || []) L.push(`- ${d}`);
+    L.push(`- ${aiDoneLine(v, n)}`, '', `Written by ${rb.model || 'an AI model'} on ${String(rb.at || '').slice(0, 10)}. Check each command before you run it.`);
+    return L.join('\r\n');
+  }
+  function aiBoxHtml(v, st, n) {
+    if (!st) return '';
+    const head = '<h3 class="detect-h">Plan and runbook</h3>';
+    if (!st.enabled && !st.plan) return `${head}<div class="help">An AI model can write a plan for this vulnerability, and then a step-by-step runbook. <a href="#/settings">Switch on AI help in Settings</a>.</div>`;
+    const busy = st.busy ? `<div class="ai-busy" role="status">The AI model is writing the ${esc(st.busy)}. A local model can take a few minutes.</div>` : '';
+    const err = st.error && !st.busy ? `<div class="ai-err" role="alert">${esc(st.error)}</div>` : '';
+    const can = st.enabled && !st.busy;
+    const btn = (kind, label) => `<button class="ghost" type="button" data-ai="${kind}">${label}</button>`;
+    let acts = '';
+    if (can && !st.plan) acts = `${btn('plan', 'Write a plan')} <span class="sub">Sends the public facts of this CVE to ${esc(st.model || 'the AI model')}. No device names.</span>`;
+    else if (can && !st.runbook) acts = `${btn('runbook', 'Write the runbook')} ${btn('plan', 'Write the plan again')}`;
+    else if (can) acts = `${btn('runbook', 'Write the runbook again')} ${btn('plan', 'Write the plan again')}`;
+    const out = st.runbook ? '<button class="ghost" type="button" id="aiCopy">Copy the runbook</button> <button class="ghost" type="button" id="aiSave">Download the runbook</button> <span class="muted copymsg" id="aiMsg" aria-live="polite"></span>' : '';
+    return `${head}${st.plan ? aiPlanHtml(st.plan) : ''}${st.runbook ? aiRunbookHtml(st.runbook, v, n) : ''}${busy}${err}
+      ${out ? `<div class="actions">${out}</div>` : ''}${acts ? `<div class="actions">${acts}</div>` : ''}`;
+  }
+  function aiWire(v, view) {
+    const box = $('#aiBox', view);
+    if (!box) return;
+    const n = AGG.count[v.i] || 0;
+    const here = () => state.cveFor === v.id && document.body.contains(box);
+    const paint = () => {
+      box.innerHTML = aiBoxHtml(v, AI.st, n);
+      $$('[data-ai]', box).forEach((b) => b.addEventListener('click', () => {
+        const kind = b.dataset.ai;
+        if (kind === 'plan' && AI.st && AI.st.runbook && !window.confirm('A new plan removes the runbook, because the runbook was written for the old plan. Write a new plan?')) return;
+        load({ cve: v.id, kind });
+      }));
+      if ($('#aiCopy', box)) $('#aiCopy', box).addEventListener('click', async () => {
+        let ok = false; try { await navigator.clipboard.writeText(aiRunbookText(v, AI.st, n)); ok = true; } catch (e) { ok = false; }
+        $('#aiMsg', box).textContent = ok ? 'Copied.' : 'Could not copy. Use Download the runbook.';
+      });
+      if ($('#aiSave', box)) $('#aiSave', box).addEventListener('click', () => saveFile(`${v.id}-runbook.txt`, new Blob(['\ufeff' + aiRunbookText(v, AI.st, n)], { type: 'text/plain' })));
+    };
+    const load = async (post) => {
+      clearTimeout(AI.timer);
+      const r = await api(post ? '/api/ai' : `/api/ai?cve=${encodeURIComponent(v.id)}`, post);
+      if (!here()) return;
+      if (r && r.ok) { AI.id = v.id; AI.st = r; }
+      else if (AI.id === v.id && AI.st) AI.st = Object.assign({}, AI.st, { error: (r && r.error) || 'The page got no answer.', busy: '' });
+      else { AI.id = v.id; AI.st = { enabled: true, error: (r && r.error) || 'The page got no answer.', busy: '' }; }
+      paint();
+      if (AI.st.busy) AI.timer = setTimeout(() => { if (here()) load(); }, 2500);
+    };
+    if (AI.id === v.id && AI.st) paint(); else { AI.id = ''; AI.st = null; }
+    load();
   }
 
   // The text of a GitHub issue, from a cleaned run log: the head, the status lines, and the warnings and errors.
@@ -2185,6 +2277,13 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'WindowsGroup', label: 'Windows group that needs no key', type: 'text', help: 'Optional, for the API only. Members of this group, such as CONTOSO\\Security Team, can sign in with their Windows account and see real names. Leave it empty to ask everyone for a key.' },
       { k: 'RatePerMinute', label: 'Requests each minute, for each key', type: 'number', help: 'Default 120. More than this gets the answer "too many requests".' },
     ], tests: [['apisetup', 'Set up the network address']] },
+    { sec: 'Ai', title: 'AI help', fields: [
+      { k: 'Enabled', label: 'Switch on AI help', type: 'bool', help: 'Adds a Plan and a Runbook to each vulnerability page, written by the AI model below. Only public facts of the CVE are sent: its text, the product, the fixed version and the update. No device name, user name or device count is sent.' },
+      { k: 'Provider', label: 'AI model from', type: 'select', options: [['Compatible', 'Local or OpenAI-type address'], ['Anthropic', 'Claude (Anthropic)']], help: 'A local model keeps everything on your own network.' },
+      { k: 'Address', label: 'Address', type: 'text', help: 'Not used for Claude. Examples: http://localhost:11434/v1 for Ollama, http://localhost:1234/v1 for LM Studio.' },
+      { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows, such as llama3.1. Leave it empty for Claude to use claude-opus-5-5.' },
+      { k: 'ApiKey', label: 'Key', type: 'secret', help: 'Leave it empty for a local model that needs no key.' },
+    ], tests: [['ai', 'Test the AI model']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
       { k: 'Enabled', label: 'Send alerts by syslog', type: 'bool', help: 'After each run, the new alerts go to your SIEM or log collector. Demo runs send nothing.' },
       { k: 'Server', label: 'SIEM server', type: 'text', help: 'The computer name or IP address of the syslog collector.' },

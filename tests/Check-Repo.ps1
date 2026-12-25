@@ -29,7 +29,7 @@ foreach ($f in $scripts) {
 Write-Host "Checked $($scripts.Count) PowerShell scripts."
 
 # Files that every install needs. An update refuses a package without them.
-foreach ($need in 'Serve.ps1', 'Collect.ps1', 'Start Bworld Secure.cmd', 'LICENSE', 'CHANGELOG.md', 'lib\Common.ps1', 'lib\Update.ps1', 'lib\Support.ps1', 'lib\Snapshot.ps1', 'web\mcp-bridge.ps1', 'LiveScan.ps1', 'lib\LiveScan.ps1', 'lib\Events.ps1', 'lib\CodePack.ps1', 'lib\Query.ps1', 'lib\ApiAccess.ps1', 'lib\ApiTools.ps1', 'lib\ApiSetup.ps1', 'Api.ps1', 'web\api.html', 'codescan\Scan-Code.ps1', 'codescan\Scan my code.cmd', 'web\index.html', 'web\app.js', 'web\app.css', 'web\detect.js', 'web\logo.png', 'web\favicon.png') {
+foreach ($need in 'Serve.ps1', 'Collect.ps1', 'Start Bworld Secure.cmd', 'LICENSE', 'CHANGELOG.md', 'lib\Common.ps1', 'lib\Update.ps1', 'lib\Support.ps1', 'lib\Snapshot.ps1', 'web\mcp-bridge.ps1', 'LiveScan.ps1', 'lib\LiveScan.ps1', 'lib\Events.ps1', 'lib\Ai.ps1', 'lib\CodePack.ps1', 'lib\Query.ps1', 'lib\ApiAccess.ps1', 'lib\ApiTools.ps1', 'lib\ApiSetup.ps1', 'Api.ps1', 'web\api.html', 'codescan\Scan-Code.ps1', 'codescan\Scan my code.cmd', 'web\index.html', 'web\app.js', 'web\app.css', 'web\detect.js', 'web\logo.png', 'web\favicon.png') {
     if (-not (Test-Path -LiteralPath (Join-Path $root $need))) { [void]$bad.Add("$need is missing.") }
 }
 

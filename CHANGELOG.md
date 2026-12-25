@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.24.0
+
+- **AI help (new, off by default):** a vulnerability page can now get a **Plan** and then a **Runbook**, written by an AI model you choose in **Settings > AI help**. The plan is the short answer. The runbook is the complete how-to in five parts, and every step has a result you can check.
+- **Your choice of model:** a local model (Ollama, LM Studio or any OpenAI-type address) or Claude. With a local model, nothing leaves your network.
+- **What is sent:** public facts of the CVE only. No device name, user name or device count.
+- **What the AI does not do:** it does not decide what is vulnerable, and it changes nothing. Counts and "fixed" still come from the run.
+- **Runbook:** copy it or download it for a change request.
+
 ## 1.23.4
 
 - **License:** from this version, Bworld Secure is under the PolyForm Internal Use License 1.0.0. You may use and change it inside your own company, free of charge. You may not distribute it or sell it. Versions 1.23.3 and older stay under the MIT License.

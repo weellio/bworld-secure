@@ -909,6 +909,93 @@ $certs = @(Get-VdCertList)
 $badCert = @($certs | Where-Object { -not $_.thumbprint -or $_.thumbprint -notmatch '^[0-9A-F]{40}$' -or -not $_.store -or $_.expires -notmatch '^\d{4}-\d\d-\d\d$' })
 Assert-Equal "the certificate list is well formed ($($certs.Count) with a private key)" 0 $badCert.Count
 
+# ---------------------------------------------------------------- AI help: plan and runbook
+Write-Host 'AI help'
+. (Join-Path $PSScriptRoot '..\lib\Query.ps1')
+. (Join-Path $PSScriptRoot '..\lib\Ai.ps1')
+Assert-Equal 'a local address passes' '' (Test-VdAiAddress 'http://localhost:11434/v1' $false)
+Assert-Equal 'an https address with a key passes' '' (Test-VdAiAddress 'https://ai.example.com/v1' $true)
+Assert-True  'an address that is no web address is refused' ([bool](Test-VdAiAddress 'ftp://ai.example.com' $false))
+Assert-True  'an empty address is refused' ([bool](Test-VdAiAddress ' ' $false))
+Assert-True  'a key over plain http to another computer is refused' ([bool](Test-VdAiAddress 'http://10.1.2.3:8000/v1' $true))
+Assert-Equal 'plain http to another computer with no key passes' '' (Test-VdAiAddress 'http://10.1.2.3:8000/v1' $false)
+Assert-Equal 'a key over plain http on this computer passes' '' (Test-VdAiAddress 'http://127.0.0.1:1234/v1' $true)
+Assert-True  'a password in the address is refused' ([bool](Test-VdAiAddress 'https://me:pw@ai.example.com/v1' $false))
+$ac = Get-VdDefaultConfig
+Assert-True  'AI help is off in a new install' (-not $ac.Ai.Enabled)
+Assert-True  'a local model needs a model name' ((Test-VdAiConfig $ac) -match 'model name')
+$ac.Ai.Model = 'llama3.1'
+Assert-Equal 'a local model with a name passes' '' (Test-VdAiConfig $ac)
+$ac.Ai.Model = 'bad name;calc'
+Assert-True  'a model name with odd characters is refused' ([bool](Test-VdAiConfig $ac))
+$ac.Ai.Model = ''; $ac.Ai.Provider = 'Anthropic'
+Assert-True  'Claude needs a key' ((Test-VdAiConfig $ac) -match 'key')
+$ac.Ai.ApiKey = Protect-VdSecret 'test-key-123'
+Assert-Equal 'Claude with a key passes' '' (Test-VdAiConfig $ac)
+$rq = New-VdAiRequest $ac 'sys' 'user text' 16000
+Assert-Equal 'Claude: the address' 'https://api.anthropic.com/v1/messages' $rq.uri
+Assert-Equal 'Claude: the default model' 'claude-opus-5-5' $rq.model
+Assert-Equal 'Claude: the key goes in its header' 'test-key-123' $rq.headers['x-api-key']
+Assert-True  'Claude: the key is not in the body' ($rq.body -notmatch 'test-key-123')
+Assert-True  'Claude: the body has the system text and one user message' ($rq.body -match '"system":"sys"' -and $rq.body -match '"role":"user"' -and $rq.body -match '"max_tokens":16000')
+$ac.Ai.Provider = 'Compatible'; $ac.Ai.ApiKey = ''; $ac.Ai.Model = 'llama3.1'; $ac.Ai.Address = 'http://localhost:11434/v1/'
+$rq = New-VdAiRequest $ac 'sys' 'user text' 16000
+Assert-Equal 'local model: the address' 'http://localhost:11434/v1/chat/completions' $rq.uri
+Assert-Equal 'local model: no key header when there is no key' 0 $rq.headers.Count
+Assert-True  'local model: the answer is asked for in one piece' ($rq.body -match '"stream":false')
+
+Assert-Equal 'the text of a Claude answer' 'ab' (Get-VdAiReplyText 'Anthropic' '{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":"a"},{"type":"text","text":"b"}]}')
+Assert-Equal 'the text of a local answer, without its reasoning' '{"x":1}' (Get-VdAiReplyText 'Compatible' '{"choices":[{"finish_reason":"stop","message":{"content":"<think>hm</think>{\"x\":1}"}}]}').Trim()
+$threw = ''; try { [void](Get-VdAiReplyText 'Anthropic' '{"stop_reason":"refusal","content":[]}') } catch { $threw = $_.Exception.Message }
+Assert-True  'a declined answer is reported' ($threw -match 'declined')
+$threw = ''; try { [void](Get-VdAiReplyText 'Compatible' '{"choices":[{"finish_reason":"length","message":{"content":"{"}}]}') } catch { $threw = $_.Exception.Message }
+Assert-True  'a cut-off answer is reported' ($threw -match 'cut off')
+$threw = ''; try { [void](Get-VdAiReplyText 'Compatible' '<html>login</html>') } catch { $threw = $_.Exception.Message }
+Assert-True  'an answer that is not JSON is reported' ($threw -match 'JSON')
+
+$pj = ConvertFrom-VdAiJson ('Here you go:' + "`n" + '```json' + "`n" + '{"summary":"S","steps":["one","two"],"restart":"Yes, after install","workaround":"","watch":"W","extra":"dropped"}' + "`n" + '```')
+$pl = ConvertTo-VdAiPlan $pj
+Assert-Equal 'plan: the summary' 'S' $pl.summary
+Assert-Equal 'plan: the steps' 2 @($pl.steps).Count
+Assert-Equal 'plan: restart is yes, no or unknown' 'yes' $pl.restart
+Assert-True  'plan: a part that was not asked for is dropped' (-not $pl.ContainsKey('extra'))
+Assert-Equal 'plan: an odd restart value becomes unknown' 'unknown' (ConvertTo-VdAiPlan (ConvertFrom-VdAiJson '{"summary":"S","steps":["one"],"restart":"maybe"}')).restart
+$threw = ''; try { [void](ConvertTo-VdAiPlan (ConvertFrom-VdAiJson '{"summary":"S","steps":[]}')) } catch { $threw = $_.Exception.Message }
+Assert-True  'plan: no steps is refused' ($threw -match 'no steps')
+$threw = ''; try { [void](ConvertFrom-VdAiJson 'Sure, here is some advice.') } catch { $threw = $_.Exception.Message }
+Assert-True  'an answer with no JSON is refused' ($threw -match 'form that was asked')
+Assert-Equal 'text loses control characters and is cut to size' 'ab' (ConvertTo-VdAiText ("a" + [char]7 + "bcdef") 2)
+Assert-Equal 'a list where text was asked for gives no text' '' (ConvertTo-VdAiText @('x', 'y') 50)
+
+$rbJson = '{"goal":"G","phases":[{"name":"Check","steps":[{"do":"c","result":"rc"}]},{"name":"Roll out","steps":[{"do":"r","cmd":"x.exe /S","result":"rr"}]},{"name":"Test on one device","steps":[{"do":"t","result":"rt"}]},{"name":"Party","steps":[{"do":"p","result":"rp"}]}],"done":["D1"]}'
+$rb = ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson)
+Assert-Equal 'runbook: the parts come in the fixed order, and an unknown part is dropped' 'Test on one device|Roll out|Check' (@($rb.phases | ForEach-Object { $_.name }) -join '|')
+Assert-Equal 'runbook: a command is kept with its step' 'x.exe /S' $rb.phases[1].steps[0].cmd
+Assert-Equal 'runbook: every step keeps its result' 'rt' $rb.phases[0].steps[0].result
+$threw = ''; try { [void](ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson.Replace('"result":"rr"', '"result":""'))) } catch { $threw = $_.Exception.Message }
+Assert-True  'runbook: a step with no result is refused' ($threw -match 'no result')
+$threw = ''; try { [void](ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson.Replace('"name":"Check"', '"name":"Other"'))) } catch { $threw = $_.Exception.Message }
+Assert-True  'runbook: a missing Check part is refused' ($threw -match "no 'Check' part")
+$threw = ''; try { [void](ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson.Replace('"done":["D1"]', '"done":[]'))) } catch { $threw = $_.Exception.Message }
+Assert-True  'runbook: no finish line is refused' ($threw -match 'finished')
+
+# What is sent holds the CVE and the fix, and nothing about the devices.
+$fvIdx = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::OrdinalIgnoreCase); $fvIdx['CVE-2099-0001'] = 0
+$fg0 = New-Object 'System.Collections.Generic.List[int]'; $fg0.Add(0); $fg0.Add(1)
+$fcg = New-Object 'System.Collections.Generic.List[int]'; $fcg.Add(0)
+$fm = @{ vIdx = $fvIdx; ids = @('CVE-2099-0001'); cnt = @(2); possGroups = @($null); cveGroups = @($fcg); gDevs = @($fg0)
+    vul = @(@{ t = 'Acme App flaw'; sev = 'High'; cvss = 8.1; epss = 0.1; kev = $null; prod = 'Acme App'; desc = 'A flaw.'; pub = '2099-01-01'; kb = @('5012345') })
+    grp = @(@{ k = 'app'; prod = 'Acme App'; v = '1.0'; fix = 'Update to 2.0 or later' })
+    devs = @(@{ n = 'SECRET-PC-01'; u = 'jane.doe' }, @{ n = 'SECRET-PC-02'; u = 'john.roe' }) }
+$facts = ConvertTo-VdJson (Get-VdAiFacts $fm 'cve-2099-0001' (Get-VdDefaultConfig))
+Assert-True  'the facts hold the fix and the update' ($facts -match 'Update to 2.0 or later' -and $facts -match 'KB5012345' -and $facts -match '"installedVersion":"1.0"')
+Assert-True  'the facts hold no device name, user name or device count' ($facts -notmatch 'SECRET-PC' -and $facts -notmatch 'jane' -and $facts -notmatch '"devices"')
+$prompt = New-VdAiPrompt (Get-VdAiFacts $fm 'CVE-2099-0001' (Get-VdDefaultConfig)) 'runbook' $pl
+Assert-True  'the runbook request names the five parts and carries the plan' ($prompt -match 'Prepare, Test on one device, Roll out, Check, Undo' -and $prompt -match '"summary":"S"')
+$threw = ''; try { Start-VdAiJob (Get-VdDefaultConfig) $fm 'CVE-2099-0001' 'plan' } catch { $threw = $_.Exception.Message }
+Assert-True  'nothing is asked while AI help is off' ($threw -match 'AI help is off')
+Assert-True  'the state of an odd ID reads no file' ($null -eq (Get-VdAiState (Get-VdDefaultConfig) '..\..\config').plan)
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

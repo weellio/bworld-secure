@@ -84,7 +84,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Page | What it shows |
 |---|---|
 | Vulnerabilities | Headline counts, Windows patch status, what changed, workstations against servers, and every CVE on your devices. Filter by product, severity, known exploited and who found it. Click a device count for the CVE page. |
-| CVE page | Details, how to fix it, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
+| CVE page | Details, how to fix it, an optional AI plan and runbook, and the affected devices broken down by source, OS and build, patch status, model, last seen, primary user, site, department, SCCM collection and who found it. Click a bar to filter. |
 | Devices | Every device with its CVE counts. Click a device for its fixes and CVEs. |
 | Products | Every product with vulnerabilities and the devices affected. Below it: the most installed apps that match nothing. |
 | Possible | CVEs that name software on your devices, where no version could be compared. A list to check by hand. It is not counted as vulnerable. |
@@ -382,6 +382,34 @@ Tell your security team before a large check. One server that asks hundreds of d
 
 With demo data the devices do not exist, so the answers are made up. The page says so.
 
+## AI help: plan and runbook
+
+An AI model of your choice can write two things for a vulnerability. It is off until you switch it on.
+
+| Step | What you get |
+|---|---|
+| **Plan** | The short answer: the risk, 3 to 6 steps, a workaround until the fix is on, whether a restart is needed, and what to watch for. |
+| **Runbook** | The complete how-to for that plan, in five parts: Prepare, Test on one device, Roll out, Check, Undo. Every step has a result you can see or measure. It ends with **Done when**. |
+
+1. Open **Settings > AI help**. Pick a local model or Claude, fill in the address, the model name and the key, and select **Test the AI model**.
+2. Tick **Switch on AI help** and select **Save**.
+3. Open a vulnerability. Under **How to fix**, select **Write a plan**.
+4. Read the plan. Then select **Write the runbook**.
+5. **Copy the runbook** or **Download the runbook**, for a change request.
+
+| Question | Answer |
+|---|---|
+| What is sent to the AI model? | Public facts of the CVE: its text, severity, the product, the installed and fixed version, the update number, and the tools to roll out with. |
+| What is never sent? | Device names, user names, device counts, your company name and your settings. |
+| Can it stay on my network? | Yes. Use a local model, such as Ollama or LM Studio. Then nothing leaves your network. |
+| Which AI models work? | Any address that speaks the OpenAI chat format, and Claude from Anthropic. |
+| Does the AI decide what is vulnerable? | No. Matching, counts and "fixed" still come from the run. The last **Done when** line is the device count from Bworld Secure. |
+| Can it change a device? | No. It writes text. A person runs each step. |
+| Is the text always right? | No. An AI model can be wrong. Check each command and each version against the vendor advisory before you use it. |
+| Does each view cost money? | No. A plan and a runbook are saved in `data\ai-notes.json` and shown again. **Write it again** asks the model again. |
+
+A runbook is refused when a step has no result, or when the Test, Roll out or Check part is missing. Select **Write the runbook again**, or use a larger model.
+
 ## API and MCP
 
 Your other tools and your AI assistant can read Bworld Secure data. It is off until you switch it on, and it is read-only.
@@ -511,6 +539,7 @@ Set the organization name, your name, the targets and the fix-time targets in **
 
 - **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
 - **Live check:** off by default. When you use it, the server connects to the devices you picked, over WMI, and only reads.
+- **AI help:** off by default. When you use it, the server sends public facts of one CVE to the AI address you set. No device name, user name or count is sent.
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
@@ -623,6 +652,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
 | `data\livescan.json` | The result of the last live check |
+| `data\ai-notes.json` | The plans and runbooks that the AI model wrote, when AI help is on |
 | `data\api-keys.json` | The hashes of the API keys, and the secret for masked names. No key is stored. |
 | `data\api-requests.log` | Every API and MCP request: when, which key, from which address, and what was asked |
 | `data\digest.json` | Totals from the last email summary, to show what changed |

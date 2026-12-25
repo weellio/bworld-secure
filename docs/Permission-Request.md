@@ -194,6 +194,7 @@ Delete the app registration, or remove its certificate or secret. Optionally del
 | graph.microsoft.com | Microsoft | Intune devices and app inventory |
 | api.securitycenter.microsoft.com | Microsoft | Defender devices, vulnerabilities and software |
 | *.blob.core.windows.net | Microsoft | Download of Intune and Defender report exports (time-limited SAS links) |
+| api.anthropic.com, or the AI address you set | Anthropic, or your AI provider | Only when **Settings > AI help** is on and that provider is picked. Public CVE facts go out, and a plan or runbook comes back. Not needed for a local model |
 
 If the server uses a proxy, Bworld Secure can use it. Enter the proxy address in **Settings > General**.
 
