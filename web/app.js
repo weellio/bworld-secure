@@ -25,7 +25,7 @@
     unknown: { label: 'Patch level not reported', color: 'var(--none)', order: 5, dark: true },
     none: { label: 'Not assessed', color: 'var(--none)', order: 6, dark: true },
   };
-  const SRC_NAMES = { sccm: 'SCCM', intune: 'Intune', defender: 'Defender' };
+  const SRC_NAMES = { sccm: 'SCCM', intune: 'Intune', defender: 'Defender', local: 'This computer' };
   const KIND_NAMES = { os: 'Operating system', app: 'Installed software', kb: 'Missing update (SCCM)', dfd: 'Defender finding' };
 
   // Fix-time targets in days per severity. The last run sends them; Settings can change them.
@@ -131,7 +131,7 @@
       if (!f.accepted && d.acc) continue;
       const s = d.src;
       const hasD = s.includes('defender');
-      const managed = s.includes('sccm') || s.includes('intune');
+      const managed = s.includes('sccm') || s.includes('intune') || s.includes('local');
       if (f.src === 'sccm' && !s.includes('sccm')) continue;
       if (f.src === 'intune' && !s.includes('intune')) continue;
       if (f.src === 'defender' && !hasD) continue;
@@ -279,6 +279,7 @@
   function srcLabel(d) {
     const s = d.src;
     const base = s.includes('sccm') ? 'SCCM' : s.includes('intune') ? 'Intune' : '';
+    if (!base && s.includes('local')) return 'This computer';
     if (!base) return 'Defender only';
     return s.includes('defender') ? `${base} + Defender` : `${base}, not in Defender`;
   }
@@ -1858,9 +1859,10 @@
       unsupported: { label: 'Unsupported Windows version', help: 'Windows versions that no longer get monthly security updates.', test: (d) => d.status === 'unsupported' },
       stale: { label: `Not seen in ${D.meta.staleDays} days`, help: 'Hidden from other views unless the stale filter is on.', test: (d) => d.stale, ignoreMask: true },
     };
-    const by = { SCCM: 0, Intune: 0, 'Defender only': 0 };
-    for (const d of M.devices) if (mask[d.i]) by[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : 'Defender only']++;
+    const by = { SCCM: 0, Intune: 0, 'This computer': 0, 'Defender only': 0 };
+    for (const d of M.devices) if (mask[d.i]) by[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : d.src.includes('local') ? 'This computer' : 'Defender only']++;
     const parts = [{ label: 'SCCM', n: by.SCCM, color: 'var(--s1)' }, { label: 'Intune', n: by.Intune, color: 'var(--s2)' }, { label: 'Defender only', n: by['Defender only'], color: 'var(--s3)' }];
+    if (by['This computer']) parts.push({ label: 'This computer', n: by['This computer'], color: 'var(--none)' });
     const counts = {};
     for (const k of Object.keys(lists)) counts[k] = M.devices.filter((d) => (lists[k].ignoreMask ? true : mask[d.i]) && lists[k].test(d)).length;
     const cur = lists[state.coverageList] ? state.coverageList : 'notDefender';
@@ -1954,13 +1956,13 @@ body.rpt-doc{margin:28px;background:#fff}
     const mask = AGG.mask, N = AGG.maskN;
     const lists = (g) => { const a = state.f.possible ? Array.from(g.ci).concat(Array.from(g.pi)) : Array.from(g.ci); return state.f.accepted ? a : a.filter((c) => !M.vulns[c].acc); };
     let withKev = 0, withAny = 0, windows = 0, notDef = 0, defOnly = 0;
-    const st = {}, src = { SCCM: 0, Intune: 0, 'Defender only': 0 };
+    const st = {}, src = { SCCM: 0, Intune: 0, 'This computer': 0, 'Defender only': 0 };
     for (const d of M.devices) {
       if (!mask[d.i]) continue;
       const s = ds[d.i]; if (s.kev) withKev++; if (s.n) withAny++;
       if (d.pl === 'Windows') { windows++; st[d.status] = (st[d.status] || 0) + 1; }
-      const managed = d.src.includes('sccm') || d.src.includes('intune');
-      src[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : 'Defender only']++;
+      const managed = d.src.includes('sccm') || d.src.includes('intune') || d.src.includes('local');
+      src[d.src.includes('sccm') ? 'SCCM' : d.src.includes('intune') ? 'Intune' : d.src.includes('local') ? 'This computer' : 'Defender only']++;
       if ((d.pl === 'Windows' || d.pl === 'macOS' || d.pl === 'Linux') && managed && !d.src.includes('defender')) notDef++;
       if (!managed) defOnly++;
     }
@@ -2092,7 +2094,7 @@ body.rpt-doc{margin:28px;background:#fff}
     ${R.kevProducts.length ? `<h3>Products behind the known exploited exposure (devices)</h3>${rptBars(R.kevProducts.map(([l, n]) => [l, n, RX.s1, `${pct(n, R.N)}%`]))}` : ''}
     ${R.hist.length > 1 ? `<h3>Trend</h3>${rptTrend(R.hist)}` : ''}
     <div class="rpt-grid2">
-      <div><h3>Where devices come from</h3>${rptBars([['SCCM', R.src.SCCM, RX.s1], ['Intune', R.src.Intune, RX.s2], ['Defender only', R.src['Defender only'], RX.s3]])}</div>
+      <div><h3>Where devices come from</h3>${rptBars([['SCCM', R.src.SCCM, RX.s1], ['Intune', R.src.Intune, RX.s2], ['Defender only', R.src['Defender only'], RX.s3]].concat(R.src['This computer'] ? [['This computer', R.src['This computer'], RX.none]] : []))}</div>
       <div><h3>Coverage to close</h3><table><tbody>
         <tr><td>Computers not in Defender</td><td class="n">${fmt(R.notDef)}</td></tr>
         <tr><td>Devices only in Defender (not managed)</td><td class="n">${fmt(R.defOnly)}</td></tr>
@@ -2227,6 +2229,10 @@ body.rpt-doc{margin:28px;background:#fff}
     { sec: 'Defender', title: 'Defender', fields: [
       { k: 'Enabled', label: 'Read Defender', type: 'bool', help: 'Adds Defender vulnerability findings and machines. Uses the Azure app above.' },
     ], tests: [['defender', 'Test Defender connection']] },
+    { sec: 'Local', title: 'This computer', fields: [
+      { k: 'Enabled', label: 'Read this computer', type: 'bool', help: 'Adds the computer that runs Bworld Secure as one device: its Windows build and its installed programs. Needs no SCCM, Intune or Defender.' },
+      { k: 'CheckUpdates', label: 'Ask Windows Update what is missing', type: 'bool', help: 'Searches for updates that this computer still needs. It installs nothing. The search can add a few minutes to a run.' },
+    ], tests: [['local', 'Test this computer']] },
     { sec: 'Report', title: 'Management report', fields: [
       { k: 'OrgName', label: 'Organization name', type: 'text', help: 'Shown on the report cover.' },
       { k: 'PreparedBy', label: 'Prepared by', type: 'text', help: 'Your name or team, shown on the report cover.' },

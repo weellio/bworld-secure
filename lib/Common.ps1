@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword', 'Ai.ApiKey')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.24.0'
+$script:VdVersion = '1.25.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -201,6 +201,7 @@ function Get-VdDefaultConfig {
         Azure    = @{ Cloud = 'Global'; TenantId = ''; ClientId = ''; AuthMode = 'Certificate'; ClientSecret = ''; CertThumbprint = '' }
         Intune   = @{ Enabled = $false; IncludeApps = $true; IncludeUserDetails = $true; IncludeUpdateRings = $false }
         Defender = @{ Enabled = $false }
+        Local    = @{ Enabled = $false; CheckUpdates = $true }
         Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30; SlaCritical = 15; SlaHigh = 30; SlaMedium = 60; SlaLow = 90 }
         Email    = @{ Enabled = $false; SmtpServer = ''; Port = 25; UseSsl = $true; SmtpUser = ''; SmtpPassword = ''; From = ''; To = ''; SendWhen = 'Always'; OnFailure = $true }
         Web      = @{ Port = 5525 }

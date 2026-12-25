@@ -455,6 +455,7 @@ function Invoke-VdCorrelate {
             $rows = switch ($src.kind) {
                 'sccm'   { Get-VdSccmInstalls $src ([string[]]@($matchedNames.Keys)) }
                 'intune' { Write-VdLog "Intune: finding the devices with the $($matchedNames.Count) matched app names"; Get-VdIntuneInstalls $src $matchedNames }
+                'local'  { Get-VdLocalInstalls $src $matchedNames }
                 'demo'   { Get-VdDemoInstalls $src $matchedNames }
             }
             foreach ($r in $rows) {
@@ -475,16 +476,18 @@ function Invoke-VdCorrelate {
     Write-VdLog 'Matching: installed apps placed on devices'
 
     # ---- Missing KBs that SCCM reports (Office, .NET, SQL, Exchange and other non-OS fixes)
-    if ($Cfg.Sccm.UseUpdateCompliance) {
+    $kbKinds = @('local')
+    if ($Cfg.Sccm.UseUpdateCompliance) { $kbKinds += 'sccm', 'demo' }
+    if ($true) {
         $kbs = New-Object System.Collections.ArrayList
         foreach ($kb in $Msrc.KbIndex.Keys) {
             foreach ($cve in $Msrc.KbIndex[$kb].Keys) { if (-not $Msrc.OsCves.ContainsKey($cve)) { [void]$kbs.Add($kb); break } }
         }
-        foreach ($src in $Sources | Where-Object { $_.kind -in 'sccm', 'demo' }) {
+        foreach ($src in $Sources | Where-Object { $_.kind -in $kbKinds }) {
             if ($kbs.Count -eq 0) { break }
             Write-VdLog "Matching: missing updates reported by $($src.name)"
             try {
-                $rows = if ($src.kind -eq 'sccm') { Get-VdSccmRequiredKbs $src ([string[]]$kbs) } else { Get-VdDemoRequiredKbs $src ([string[]]$kbs) }
+                $rows = if ($src.kind -eq 'sccm') { Get-VdSccmRequiredKbs $src ([string[]]$kbs) } elseif ($src.kind -eq 'local') { Get-VdLocalRequiredKbs $src ([string[]]$kbs) } else { Get-VdDemoRequiredKbs $src ([string[]]$kbs) }
             } catch { [void]$src.warnings.Add("Could not read update compliance: $($_.Exception.Message)"); Write-VdLog "Update compliance failed: $($_.Exception.Message)" 'WARN'; continue }
             foreach ($r in $rows) {
                 $dev = $m.idMap[$r[0]]

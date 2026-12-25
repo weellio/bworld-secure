@@ -16,6 +16,7 @@ param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
 . (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
+. (Join-Path $PSScriptRoot 'lib\Local.ps1')
 . (Join-Path $PSScriptRoot 'lib\Correlate.ps1')
 . (Join-Path $PSScriptRoot 'lib\Demo.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
@@ -92,6 +93,7 @@ try {
     } else {
         $readers = @(
             @{ on = $cfg.Sccm.Enabled; name = 'SCCM'; kind = 'sccm'; step = 'Reading SCCM inventory'; fn = { Get-VdSccmInventory $cfg } },
+            @{ on = $cfg.Local.Enabled; name = 'This computer'; kind = 'local'; step = 'Reading this computer'; fn = { Get-VdLocalInventory $cfg } },
             @{ on = $cfg.Intune.Enabled; name = 'Intune'; kind = 'intune'; step = 'Reading Intune inventory'; fn = { Get-VdIntuneInventory $cfg } },
             @{ on = $cfg.Defender.Enabled; name = 'Defender'; kind = 'defender'; step = 'Reading Defender vulnerability data'; fn = { Get-VdDefenderInventory $cfg } }
         )

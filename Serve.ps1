@@ -14,6 +14,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
+. (Join-Path $PSScriptRoot 'lib\Local.ps1')
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Support.ps1')
@@ -278,6 +279,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'snapshot' { return Publish-VdSnapshot $Cfg }
         'siem'     { return Send-VdSiemTest $Cfg }
         'ai'       { return Test-VdAi $Cfg }
+        'local'    { return Test-VdLocal $Cfg }
         'codekit'  { return Publish-VdCodeKit $Cfg }
         'apisetup' { $msg = Invoke-VdApiSetup $Cfg; $saved = Get-VdConfig; if ($saved.Api.Enabled) { Start-VdApi $saved }; return $msg }
         'email'    { return Send-VdMail $Cfg 'Bworld Secure test email' '<p style="font-family:Segoe UI,Arial,sans-serif">This is a test from Bworld Secure. The daily summary will look like this message: same sender, same people.</p>' }

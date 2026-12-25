@@ -2,6 +2,13 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.25.0
+
+- **This computer (new source, off by default):** Bworld Secure can now check the computer it runs on. Turn on **Settings > This computer > Read this computer**. It reads the Windows build and the installed programs, and it can ask Windows Update which updates are missing. It needs no SCCM, Intune or Defender.
+- **Use it for:** one PC at home or in a small office, a server that no tool manages, or a first try with real data.
+- **It reads only:** the Windows Update search installs nothing. The missing updates are listed in the run log.
+- **AI help:** with this computer as the only source, the runbook describes a manual install.
+
 ## 1.24.0
 
 - **AI help (new, off by default):** a vulnerability page can now get a **Plan** and then a **Runbook**, written by an AI model you choose in **Settings > AI help**. The plan is the short answer. The runbook is the complete how-to in five parts, and every step has a result you can check.

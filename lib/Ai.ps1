@@ -70,6 +70,7 @@ function Get-VdAiFacts($M, [string]$Id, $Cfg) {
     $tools = @()
     if ($Cfg.Sccm.Enabled) { $tools += 'SCCM' }
     if ($Cfg.Intune.Enabled) { $tools += 'Intune' }
+    if ($Cfg.Local.Enabled) { $tools += 'Manual install on this computer' }
     if (-not $tools.Count) { $tools = @('SCCM', 'Intune') }
     $tools += 'Any other tool'
     $o = [ordered]@{ id = [string]$v['id']; title = [string]$v['title']; description = [string]$v['description']; severity = [string]$v['severity']; cvss = $v['cvss']

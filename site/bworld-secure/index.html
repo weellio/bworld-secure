@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bworld Secure - which CVEs are on your SCCM and Intune devices</title>
-<meta name="description" content="Bworld Secure compares CISA KEV, Microsoft, NVD and CVE.org data with your SCCM, Intune and Defender devices. Free, PowerShell 5.1, no install.">
+<meta name="description" content="Bworld Secure compares CISA KEV, Microsoft, NVD and CVE.org data with your SCCM, Intune and Defender devices, and writes a plan and a runbook for each fix. Free, PowerShell 5.1, no install.">
 <link rel="canonical" href="https://security.bworldtools.com/bworld-secure/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Bworld Secure">
@@ -67,12 +67,39 @@
         <li><b>Which CVEs are on my devices?</b><span>Every CVE, with the number of devices and who found it.</span></li>
         <li><b>What do I fix first?</b><span>A work list ranked by the devices with a known exploited CVE.</span></li>
         <li><b>Where do I get the fix?</b><span>The exact KB or version, download links and install steps.</span></li>
+        <li><b>How do I fix this one?</b><span>Ask for a plan, then a runbook with a clear result for every step.</span></li>
         <li><b>Is a device really patched?</b><span>The Live check asks devices directly and compares the answer with the inventory.</span></li>
         <li><b>Which devices did a tool miss?</b><span>Devices missing from Defender, unsupported Windows versions and devices not seen lately.</span></li>
         <li><b>What changed since the last run?</b><span>Alerts by severity, with an option to send them to a SIEM.</span></li>
         <li><b>How do I report this?</b><span>A management report with targets and a top-10 action plan.</span></li>
         <li><b>Can my other tools use the data?</b><span>An API and an MCP server for your AI assistant.</span></li>
+        <li><b>Can I check one computer?</b><span>Turn on This computer. It needs no SCCM, Intune or Defender.</span></li>
       </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>A plan, then a runbook</h2>
+      <p class="sub">Open a CVE and ask for help. An AI model you choose writes the fix for that one vulnerability.</p>
+      <div class="pair">
+        <dl>
+          <dt>Plan</dt>
+          <dd>The short answer. What to do, a stopgap until the fix is in, and whether to expect a restart.</dd>
+          <dt>Runbook</dt>
+          <dd>Five parts: prepare, test on one device, roll out, check and undo. Each step states the result you should see. Copy it or download it for a change request.</dd>
+          <dt>Your model</dt>
+          <dd>Use a local model through Ollama or LM Studio, or Claude with your own key. With a local model, the question stays on your network.</dd>
+          <dt>What the model gets</dt>
+          <dd>Public facts about the CVE and the fix. No device names, no user names and no counts.</dd>
+          <dt>What it cannot do</dt>
+          <dd>It changes nothing, and it does not decide what is vulnerable. The device counts still come from the run.</dd>
+        </dl>
+        <figure class="shot">
+          <img src="/bworld-secure/img/ai-runbook.png" alt="A plan and the first parts of a runbook for a Chrome vulnerability" width="1492" height="1895" loading="lazy">
+          <figcaption>Written by a 14B local model on a desktop PC in about a minute. Demo data.</figcaption>
+        </figure>
+      </div>
     </div>
   </section>
 
@@ -103,6 +130,7 @@
             <tr><th>SCCM</th><td>Devices, OS build, installed software and missing updates, by SQL SELECT</td></tr>
             <tr><th>Intune</th><td>Managed devices and installed apps, by Microsoft Graph</td></tr>
             <tr><th>Defender</th><td>Onboarded machines and their vulnerability findings</td></tr>
+            <tr><th>This computer</th><td>The Windows build, installed programs and missing updates of the computer it runs on</td></tr>
           </tbody>
         </table>
       </div>

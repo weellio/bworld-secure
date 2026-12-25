@@ -65,6 +65,7 @@ The request, review and notice documents are templates. Replace the parts in `<a
 | CM_SysSupport views (optional) | Owner, department, office, job title and manager of each SCCM device, and the Lenovo model name | SQL SELECT on two views in the TOOLS database |
 | Intune | Managed devices, installed apps, user department and office, and optionally update rings | Microsoft Graph, app-only sign-in |
 | Defender | Onboarded machines and their vulnerability findings | Defender for Endpoint API, app-only sign-in |
+| This computer (optional) | The Windows build, the installed programs and the missing updates of the computer that runs Bworld Secure | Registry read and a Windows Update search |
 
 The permissions each team grants are in [docs/Permission-Request.md](docs/Permission-Request.md).
 
@@ -384,6 +385,8 @@ With demo data the devices do not exist, so the answers are made up. The page sa
 
 ## AI help: plan and runbook
 
+![A plan and a runbook for one CVE, written by a local model](docs/img/ai-runbook.png)
+
 An AI model of your choice can write two things for a vulnerability. It is off until you switch it on.
 
 | Step | What you get |
@@ -435,6 +438,23 @@ Then ask your assistant, for example, *"What should we patch first this week?"* 
 | Where is the help for people who connect? | Open the API address in a browser. That page has the steps and examples, and holds no data. |
 
 The full guide is in [docs/API.md](docs/API.md).
+
+## This computer
+
+Bworld Secure can check the computer it runs on. You need no SCCM, Intune or Defender for this.
+
+1. Open **Settings > This computer**.
+2. Tick **Read this computer**.
+3. Select **Test this computer**. The message shows the Windows build and the number of programs.
+4. Select **Save settings**, then **Run now**.
+
+| Question | Answer |
+|---|---|
+| What does it read? | The Windows build, the installed programs and the serial number. |
+| What does "Ask Windows Update what is missing" do? | It searches for updates this computer still needs. It installs nothing. |
+| Where is the list of missing updates? | In the run log, in lines that start with "This computer: missing". |
+| Can I use it with SCCM or Intune? | Yes. The computer is joined with its SCCM or Intune record by serial number or name. |
+| Does it change the computer? | No. |
 
 ## Data checks
 

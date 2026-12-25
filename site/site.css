@@ -97,6 +97,11 @@ ol.steps { margin: 22px 0 0; padding: 0; list-style: none; counter-reset: s; max
 ol.steps li { counter-increment: s; position: relative; padding: 12px 0 12px 52px; border-bottom: 1px solid var(--line); }
 ol.steps li::before { content: counter(s, decimal-leading-zero); position: absolute; left: 0; top: 12px; font: 700 16px/1.6 Consolas, "Cascadia Mono", monospace; color: var(--mark); }
 code { font: 14px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--wash); padding: 2px 5px; overflow-wrap: anywhere; }
+.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px; align-items: start; }
+.pair dl { margin: 0; }
+.pair dt { font-weight: 700; margin-top: 20px; }
+.pair dt:first-child { margin-top: 0; }
+.pair dd { margin: 4px 0 0; color: var(--ink-2); }
 .note { border-left: 4px solid var(--good); padding: 4px 0 4px 16px; margin-top: 24px; color: var(--ink-2); }
 
 footer { border-top: 2px solid var(--line-strong); padding: 26px 0 40px; font-size: 15px; color: var(--ink-2); }
@@ -111,6 +116,7 @@ footer nav { display: flex; gap: 20px; flex-wrap: wrap; }
   .facts div:nth-child(3) { border-left: 0; padding-left: 0; }
   .facts div:nth-child(n+3) { border-top: 1px solid var(--line); }
   .shots, .qa { grid-template-columns: 1fr; }
+  .pair { grid-template-columns: 1fr; gap: 26px; }
   .tool { grid-template-columns: 56px minmax(0, 1fr); gap: 16px; }
   .tool img { width: 56px; height: 56px; }
   .tool .btn { grid-column: 2; justify-self: start; }

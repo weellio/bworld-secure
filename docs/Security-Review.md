@@ -79,6 +79,10 @@ The live check asks devices directly, to verify the inventory. It is off by defa
 
 **Detection tools.** One server that queries many devices over WMI in a short time matches the pattern of lateral movement. Tell the security operations team the server name and when checks will run, or ask for an exclusion for this server.
 
+## Optional: this computer as a source
+
+Off by default. When on, Bworld Secure reads the uninstall registry keys and the Windows version key of the computer it runs on, and the serial number and model by CIM. It can also run a Windows Update search (`IsInstalled=0`). The search downloads and installs nothing. No new network address is used by Bworld Secure itself; the Windows Update Agent contacts the update service that the computer already uses.
+
 ## Optional AI help
 
 AI help writes a plan and a runbook for one CVE. It is off by default and runs only when an administrator selects **Write a plan** or **Write the runbook** on a vulnerability page.

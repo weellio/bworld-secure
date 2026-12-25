@@ -144,7 +144,7 @@ function Get-VdCleanLog($Cfg, [string]$Name) {
     $head = New-Object System.Collections.ArrayList
     [void]$head.Add("Bworld Secure $script:VdVersion cleaned run log: $Name")
     [void]$head.Add("System: $os, PowerShell $($PSVersionTable.PSVersion)")
-    [void]$head.Add(('Sources: SCCM {0}, Intune {1}, Defender {2}, demo data {3}' -f (& $onOff $Cfg.Sccm.Enabled), (& $onOff $Cfg.Intune.Enabled), (& $onOff $Cfg.Defender.Enabled), (& $onOff $Cfg.General.DemoMode)))
+    [void]$head.Add(('Sources: SCCM {0}, Intune {1}, Defender {2}, this computer {4}, demo data {3}' -f (& $onOff $Cfg.Sccm.Enabled), (& $onOff $Cfg.Intune.Enabled), (& $onOff $Cfg.Defender.Enabled), (& $onOff $Cfg.General.DemoMode), (& $onOff $Cfg.Local.Enabled)))
     [void]$head.Add(('Options: CM_SysSupport views {0}, NVD key {1}, proxy {2}, SCCM software from {3}' -f (& $yesNo ([string]$Cfg.Sccm.ToolsDatabase).Trim()), (& $yesNo ([string]$Cfg.General.NvdApiKey)), (& $yesNo ([string]$Cfg.General.ProxyUrl).Trim()), $Cfg.Sccm.SoftwareSource))
     [void]$head.Add('')
     [void]$head.Add('Time per step (2 seconds or more):')

@@ -996,6 +996,36 @@ $threw = ''; try { Start-VdAiJob (Get-VdDefaultConfig) $fm 'CVE-2099-0001' 'plan
 Assert-True  'nothing is asked while AI help is off' ($threw -match 'AI help is off')
 Assert-True  'the state of an odd ID reads no file' ($null -eq (Get-VdAiState (Get-VdDefaultConfig) '..\..\config').plan)
 
+# ---------------------------------------------------------------- this computer as a source
+Write-Host 'This computer'
+. (Join-Path $PSScriptRoot '..\lib\Local.ps1')
+Assert-True  'this computer is off in a new install' (-not (Get-VdDefaultConfig).Local.Enabled)
+Assert-Equal 'the build gets its four parts' '10.0.19045.5011' (Get-VdLocalBuild @{ CurrentMajorVersionNumber = 10; CurrentMinorVersionNumber = 0; CurrentBuildNumber = '19045'; UBR = 5011 })
+Assert-Equal 'an old Windows reads its version text' '6.3.9600.20000' (Get-VdLocalBuild @{ CurrentVersion = '6.3'; CurrentBuild = '9600'; UBR = 20000 })
+Assert-Equal 'no build number gives no build' '' (Get-VdLocalBuild @{ ProductName = 'Windows' })
+Assert-Equal 'Windows 11 is named by its build' 'Microsoft Windows 11 Pro' (Get-VdLocalOsName @{ ProductName = 'Windows 10 Pro'; CurrentBuildNumber = '26100' })
+Assert-Equal 'Windows 10 keeps its name' 'Microsoft Windows 10 Home' (Get-VdLocalOsName @{ ProductName = 'Windows 10 Home'; CurrentBuildNumber = '19045' })
+Assert-Equal 'a server keeps its name' 'Microsoft Windows Server 2016 Standard' (Get-VdLocalOsName @{ ProductName = 'Windows Server 2016 Standard'; CurrentBuildNumber = '14393' })
+$la = ConvertTo-VdLocalApp @{ DisplayName = ' Acme Reader '; DisplayVersion = '1.2.3'; Publisher = 'Acme' }
+Assert-True  'a program becomes an app row' ($la.n -eq 'Acme Reader' -and $la.v -eq '1.2.3' -and $la.p -eq 'Acme')
+Assert-True  'an entry with no name is left out' ($null -eq (ConvertTo-VdLocalApp @{ DisplayVersion = '1.0' }))
+Assert-True  'a system component is left out' ($null -eq (ConvertTo-VdLocalApp @{ DisplayName = 'Part'; SystemComponent = 1 }))
+Assert-True  'an update entry is left out' ($null -eq (ConvertTo-VdLocalApp @{ DisplayName = 'Fix'; ReleaseType = 'Security Update' }) -and $null -eq (ConvertTo-VdLocalApp @{ DisplayName = 'Fix'; ParentKeyName = 'Acme' }))
+$ls = @{ apps = @(@{ n = 'Acme Reader'; v = '1.2.3' }, @{ n = 'Other'; v = '2' }); missing = @(@{ kb = '5001111'; title = 'A' }, @{ kb = '5001111'; title = 'A again' }, @{ kb = ''; title = 'No number' }, @{ kb = '5002222'; title = 'B' }) }
+$li = @(Get-VdLocalInstalls $ls @{ 'Acme Reader' = 1 })
+Assert-True  'only the matched app names are placed on this computer' ($li.Count -eq 1 -and $li[0][0] -eq 'local:1' -and $li[0][1] -eq 'Acme Reader' -and $li[0][2] -eq '1.2.3')
+$lk = @(Get-VdLocalRequiredKbs $ls ([string[]]@('5001111', '5009999')))
+Assert-True  'a missing update is reported once, and only when asked for' ($lk.Count -eq 1 -and $lk[0][1] -eq '5001111')
+$lc = Get-VdDefaultConfig; $lc.Local.CheckUpdates = $false
+$lsrc = Get-VdLocalInventory $lc
+Assert-True  'this computer is one Windows device with a build' ($lsrc.kind -eq 'local' -and @($lsrc.devices).Count -eq 1 -and $lsrc.devices[0].platform -eq 'Windows' -and $lsrc.devices[0].build -match '^\d+\.\d+\.\d+')
+Assert-True  'Windows Update is not asked when the setting is off' (@($lsrc.missing).Count -eq 0 -and $lsrc.warnings.Count -eq 0)
+Assert-True  'the test names the Windows build' ((Test-VdLocal $lc) -match 'build \d+\.\d+\.\d+')
+$lf = Get-VdAiFacts $fm 'CVE-2099-0001' $lc
+Assert-True  'with no source, the AI is told SCCM and Intune' (($lf.rollOutTools -join ',') -eq 'SCCM,Intune,Any other tool')
+$lc.Local.Enabled = $true
+Assert-True  'with this computer only, the AI is told a manual install' (((Get-VdAiFacts $fm 'CVE-2099-0001' $lc).rollOutTools -join ',') -eq 'Manual install on this computer,Any other tool')
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color
