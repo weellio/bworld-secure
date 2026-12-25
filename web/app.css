@@ -336,6 +336,11 @@ pre.help-req { max-height: none; user-select: text; }
 .fixbox.ai .sub { margin-top: 8px; }
 .fixbox.ai .steps { margin-top: 2px; }
 .ai-fix { margin-top: 10px; }
+.logo-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.logo-field img { max-height: 44px; max-width: 180px; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; }
+.color-field { display: flex; align-items: center; gap: 8px; }
+.color-field input[type="color"] { width: 40px; height: 30px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius); background: none; flex: none; }
+.color-field input[type="text"] { max-width: 120px; }
 .ai-ph { margin: 12px 0 2px; font-size: 13.5px; }
 .ai-res { color: var(--ink-2); font-size: 12.5px; margin-top: 2px; }
 .ai-done { margin: 4px 0 0; padding-left: 20px; }

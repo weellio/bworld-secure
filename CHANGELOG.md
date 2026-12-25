@@ -2,6 +2,19 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.27.0
+
+- **Your brand on every document (new):** the management report, the plan and the runbook now carry your logo, your colors and your font. Set them in **Settings > Management report**.
+- **Three ways to fill it in:**
+  - **Take the colors from the logo:** upload a PNG or JPEG. The page reads the two main colors from the picture. Nothing is sent anywhere.
+  - **Read the colors from the website:** fill in the company website. Bworld Secure reads the home page and its style sheets once, and picks the two most used brand colors.
+  - **Read the brand guide with the AI model:** paste the text of the brand guide. The AI model of **Settings > AI help** fills in the colors, the font and how the organization writes.
+- **Nothing is saved until you select Save settings.** Check the values first. You can also type every value by hand.
+- **Plan and runbook as documents:** **Download the plan** and **Download the runbook** now save an HTML document with your brand. The plan has lines for the approval signatures. The runbook has check boxes. **Copy** still gives plain text.
+- **Voice:** fill in **How the organization writes**, such as "plain, direct, no hype". The AI model writes new plans and runbooks that way.
+- **Email summary:** the top line takes the main color.
+- With no brand set, everything looks as before.
+
 ## 1.26.0
 
 - **Plan and runbook now start from the run.** First the run finds what is wrong. Then you pick what to repair. The AI model writes for those findings: the installed versions, the number of devices, servers or workstations, and which source lists them.

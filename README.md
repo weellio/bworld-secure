@@ -398,9 +398,9 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 2. Tick **Switch on AI help** and select **Save**.
 3. Select **Run now**, and wait for the run to finish.
 4. Open **Fix first** and select the action you want to repair. Or open one vulnerability.
-5. Select **Write a plan**. Read it. **Copy the plan** or **Download the plan** for the change request.
+5. Select **Write a plan**. Read it. **Copy the plan** gives plain text. **Download the plan** saves a document with your logo and colors, and lines for the approval signatures.
 6. When the change is approved, select **Write the runbook**.
-7. **Copy the runbook** or **Download the runbook** for the technicians.
+7. **Copy the runbook** or **Download the runbook** for the technicians. The download is a document with your logo, the commands and a check box for each **Done when** line.
 
 | Question | Answer |
 |---|---|
@@ -559,6 +559,31 @@ Export options:
 - **Copy summary:** plain text for an email or a chat message.
 
 Set the organization name, your name, the targets and the fix-time targets in **Settings > Management report**. The trend chart appears once there are two or more daily runs.
+
+### Your logo and colors
+
+![A change plan with a made-up company logo and colors, and lines for approval](docs/img/brand-plan.png)
+
+The report, the plan and the runbook can carry your brand. Open **Settings > Management report**.
+
+| Field | What it does |
+|---|---|
+| **Logo** | PNG or JPEG. Shown at the top of each document. The picture is made smaller and saved with the settings. |
+| **Main color** | The top line and the headings. |
+| **Second color** | The number tiles of the report. |
+| **Font** | Arial, Calibri, Georgia, Times New Roman or Verdana. |
+| **How the organization writes** | A few words, such as "plain, direct, no hype". The AI model writes new plans and runbooks that way. |
+| **Company website** | Only read when you select **Read the colors from the website**. |
+
+There are three ways to fill in the fields. Each one only fills in the form. Check the values, then select **Save settings**.
+
+| Button | What happens | What leaves this computer |
+|---|---|---|
+| **Take the colors from the logo** | The page reads the two main colors from the logo picture. | Nothing. |
+| **Read the colors from the website** | Bworld Secure reads the home page and up to five of its style sheets, and picks the two most used brand colors. | One read of the public website you filled in. |
+| **Read the brand guide with the AI model** | Paste the text of the brand guide. The AI model fills in the colors, the font and how the organization writes. Needs **Settings > AI help**. | The pasted text goes to your AI model. With a local model it stays on your network. |
+
+Leave the fields empty for the standard look.
 
 ## Security
 

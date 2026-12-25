@@ -17,7 +17,7 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword', 'Ai.ApiKey')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.26.0'
+$script:VdVersion = '1.27.0'
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {
@@ -202,7 +202,7 @@ function Get-VdDefaultConfig {
         Intune   = @{ Enabled = $false; IncludeApps = $true; IncludeUserDetails = $true; IncludeUpdateRings = $false }
         Defender = @{ Enabled = $false }
         Local    = @{ Enabled = $false; CheckUpdates = $true }
-        Report   = @{ OrgName = ''; PreparedBy = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30; SlaCritical = 15; SlaHigh = 30; SlaMedium = 60; SlaLow = 90 }
+        Report   = @{ OrgName = ''; PreparedBy = ''; Logo = ''; Color = ''; Accent = ''; Font = ''; Voice = ''; Website = ''; TargetPatchPct = 95; TargetKevPct = 5; TargetDays = 30; SlaCritical = 15; SlaHigh = 30; SlaMedium = 60; SlaLow = 90 }
         Email    = @{ Enabled = $false; SmtpServer = ''; Port = 25; UseSsl = $true; SmtpUser = ''; SmtpPassword = ''; From = ''; To = ''; SendWhen = 'Always'; OnFailure = $true }
         Web      = @{ Port = 5525 }
         Update   = @{ Source = 'weellio/bworld-secure'; Channel = 'Release'; Branch = 'main'; GitHubToken = ''; SigningThumbprint = '' }

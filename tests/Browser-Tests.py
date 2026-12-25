@@ -104,6 +104,8 @@ def security_checks():
         ('the AI model cannot be asked without the app header', 'POST', '/api/ai', {'Content-Type': 'application/json'}, '{"cve":"CVE-2099-0001","kind":"plan"}', 'localhost', 400),
         ('another website cannot ask the AI model', 'POST', '/api/ai', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{"cve":"CVE-2099-0001","kind":"plan"}', 'localhost', 403),
         ('the saved plans file is not served', 'GET', '/data/ai-notes.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
+        ('another website cannot make this server read a website', 'POST', '/api/brand', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{"from":"website","url":"https://www.contoso.com"}', 'localhost', 403),
+        ('GET cannot ask for branding', 'GET', '/api/brand', {}, None, 'localhost', 405),
         ('preflight from another origin', 'OPTIONS', '/api/run', {'Origin': 'https://evil.example'}, None, 'localhost', 403),
         ('POST without the app header', 'POST', '/api/settings', {'Content-Type': 'text/plain'}, '{}', 'localhost', 400),
         ('POST from another origin', 'POST', '/api/run', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{}', 'localhost', 403),
@@ -409,11 +411,14 @@ def page_checks(p):
     with pg.expect_download() as dl:
         pg.click('#aiBox [data-aiout="saveplan"]')
     saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
-    check('the downloaded plan has the findings, the steps and the way back', ('# Plan: ' + cve) in saved and 'What the run found: 12 devices' in saved and '3. Deploy it.' in saved and 'How it is undone: Put the old version back.' in saved)
+    check('the plan downloads as a document', dl.value.suggested_filename == cve + '-plan.html' and saved.startswith('<!DOCTYPE html>') and '<h1>Change plan</h1>' in saved)
+    check('the plan document has the findings, the steps, the way back and the approval lines', cve in saved and '12 devices: 2 servers and 10 workstations' in saved and '<li>Deploy it.</li>' in saved and 'Put the old version back.' in saved and 'Approved by' in saved)
+    check('the plan document needs nothing from the web', 'http://' not in saved and 'https://' not in saved and '<script' not in saved)
     with pg.expect_download() as dl:
         pg.click('#aiBox [data-aiout="save"]')
     saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
-    check('the downloaded runbook has the plan, the parts, the commands and the results', ('# Runbook for ' + cve) in saved and '## Plan' in saved and '## 3. Roll out' in saved and 'Command: setup.exe /S' in saved and 'Result: The Undo step worked.' in saved and '## Done when' in saved)
+    check('the runbook document has the parts, the commands and the results', '<h1>Runbook</h1>' in saved and '<h2>3. Roll out</h2>' in saved and 'class="rpt-cmd">setup.exe /S &lt;b id=' in saved and '<b>Result:</b> The Undo step worked.' in saved and '<h2>Done when</h2>' in saved)
+    check('text from the AI model cannot become page code in the document', '<b id="aiInject">' not in saved)
     pg.click('#aiBox [data-ai="runbook"]')
     pg.wait_for_selector('#aiBox .ai-err', timeout=8000)
     check('a refusal from the server is shown, and the plan stays', 'still writing for other vulnerabilities' in pg.inner_text('#aiBox .ai-err') and pg.query_selector('#aiBox .ai-plan') is not None)
@@ -435,7 +440,33 @@ def page_checks(p):
     pg.wait_for_selector('#planCard .ai-fix .ai-err', timeout=8000)
     last = json.loads(asked[-1])
     check('the request for an action names the action and the kind, and nothing else', sorted(last.keys()) == ['fix', 'kind'] and last['kind'] == 'runbook' and '|' in last['fix'])
+    # Branding: the report, the plan and the runbook take the logo and the colors of the settings.
+    logo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+    def brand_route(r):
+        if r.request.method != 'GET':
+            r.continue_()
+            return
+        resp = r.fetch()
+        j = json.loads(resp.text().lstrip('\ufeff'))
+        j['config']['Report'].update({'OrgName': 'Contoso Test', 'Logo': logo, 'Color': '#aa0011', 'Accent': '#00aa55', 'Font': 'Georgia'})
+        r.fulfill(status=200, content_type='application/json', body=json.dumps(j))
+    pg.route('**/api/settings', brand_route)
+    pg.evaluate("() => { location.hash = '#/report'; }")
+    pg.wait_for_selector('.rpt-cover img.rpt-logo', timeout=10000)
+    css = pg.evaluate("() => document.querySelector('#rptCss').textContent")
+    check('the report shows the logo and the organization name', pg.inner_text('.rpt-cover .rpt-brand').strip().lower() == 'contoso test' and pg.evaluate("() => document.querySelector('.rpt-cover img.rpt-logo').naturalWidth") == 1)
+    check('the report uses the two colors and the font', 'border-top:8px solid #aa0011' in css and '.rpt-kpi{border-top-color:#00aa55}' in css and 'font-family:Georgia' in css)
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.wait_for_selector('#aiBox [data-aiout="saveplan"]', timeout=8000)
+    with pg.expect_download() as dl:
+        pg.click('#aiBox [data-aiout="saveplan"]')
+    saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
+    check('the plan document has the logo, the name and the colors', ('<img class="rpt-logo" src="' + logo) in saved and 'Contoso Test' in saved and '#aa0011' in saved and 'font-family:Georgia' in saved)
+    pg.unroute('**/api/settings')
     pg.unroute('**/api/ai*')
+    pg.evaluate("() => { location.hash = '#/vulns'; }")
+    pg.wait_for_selector('#vulnList tr[data-cve]')
     pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
     pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c) && !!document.querySelector('#cExport')", arg=cve)
     # Every fix must say how to get it with any tool, and must not judge by which tool patches.
@@ -838,6 +869,18 @@ def page_checks(p):
     check('Code scan settings are present', pg.query_selector('#cfg-Code-KitPath') is not None and pg.query_selector('#cfg-Code-ApprovedHosts') is not None and pg.query_selector('[data-test="codekit"]') is not None)
     check('AI help settings are present', pg.query_selector('#cfg-Ai-Enabled') is not None and pg.query_selector('#cfg-Ai-Provider') is not None and pg.query_selector('#cfg-Ai-Address') is not None and pg.query_selector('#cfg-Ai-Model') is not None and pg.query_selector('#cfg-Ai-ApiKey') is not None and pg.query_selector('[data-test="ai"]') is not None)
     check('This computer settings are present, and it is off until someone ticks it', pg.query_selector('#cfg-Local-Enabled') is not None and pg.query_selector('#cfg-Local-CheckUpdates') is not None and pg.query_selector('[data-test="local"]') is not None and not pg.is_checked('#cfg-Local-Enabled'))
+    check('branding settings are present', all(pg.query_selector(s) is not None for s in ['#cfg-Report-Logo-file', '#cfg-Report-Color', '#cfg-Report-Color-pick', '#cfg-Report-Accent', '#cfg-Report-Font', '#cfg-Report-Voice', '#cfg-Report-Website', '#brLogo', '#brSite', '#brRead', '#brGuide']))
+    pg.evaluate("""() => {
+          const cv = document.createElement('canvas'); cv.width = 40; cv.height = 20;
+          const cx = cv.getContext('2d');
+          cx.fillStyle = '#103060'; cx.fillRect(0, 0, 30, 20);
+          cx.fillStyle = '#f08020'; cx.fillRect(30, 0, 10, 20);
+          document.querySelector('#cfg-Report-Logo').value = cv.toDataURL('image/png');
+        }""")
+    pg.click('#brLogo')
+    pg.wait_for_function("() => document.querySelector('#res-Brand').textContent.includes('Taken from the logo')", timeout=5000)
+    check('the colors are taken from the logo', pg.input_value('#cfg-Report-Color') == '#103060' and pg.input_value('#cfg-Report-Accent') == '#f08020' and pg.input_value('#cfg-Report-Color-pick') == '#103060')
+    pg.evaluate("() => { for (const k of ['Logo', 'Color', 'Accent']) document.querySelector('#cfg-Report-' + k).value = ''; }")
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.

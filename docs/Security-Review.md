@@ -97,6 +97,20 @@ AI help writes a plan and a runbook for one Fix first action or one CVE, from wh
 | What comes back | Text. It is cut to a fixed shape and size, saved in `data\ai-notes.json`, and shown as text. It is never run, and it never changes a count or a match. |
 | Risk | The text can be wrong. Each plan and runbook says which model wrote it, and tells the reader to check it against the vendor advisory. |
 
+## Optional branding
+
+An administrator can set a logo, two colors, a font and a few words on writing style in **Settings > Management report**. The report, the plan and the runbook then use them. Three buttons can fill in the form. Each runs only when an administrator selects it, and saves nothing by itself.
+
+| Topic | Detail |
+|---|---|
+| Logo | PNG or JPEG only. The browser redraws it on a canvas and stores the result as a PNG data address in `config.json`, at most 300,000 characters. The server accepts only that shape. An SVG or a web address is refused. |
+| Colors from the logo | Done in the browser. Nothing is sent. |
+| Colors from the website | One HTTPS GET of the address the administrator typed, and up to five style sheets from the same host. 20 seconds and 1 MB at most for each. Only `https://` is read. An IP address, `localhost`, a name with no dot and an address with a user name are refused. Only color codes are taken from the answer, and the answer is not stored. This is the one place where an administrator picks an outbound host that is not in the list above. |
+| Limit of that check | A redirect is followed, and the name is not resolved first. A public name that points to an internal address is not stopped. Only an administrator on this computer can start the read, and only color codes come back. |
+| Brand guide | The pasted text (at most 20,000 characters) goes to the AI model of **Settings > AI help** in one request. It needs AI help switched on. The text is not saved. A color that the model names but the text does not hold is marked for the administrator. |
+| Writing style | The words in **How the organization writes** (at most 300 characters) are sent with each plan and runbook request. The organization name and the logo are never sent to the AI model. |
+| In the documents | Colors are checked as `#rrggbb` and the font comes from a fixed list, so no free text reaches a style sheet. The downloaded documents hold no script. |
+
 ## Optional API
 
 The API and MCP address lets other tools and AI assistants read results. It is off by default. The full guide is in [API.md](API.md).

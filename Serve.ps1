@@ -15,6 +15,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
 . (Join-Path $PSScriptRoot 'lib\Local.ps1')
+. (Join-Path $PSScriptRoot 'lib\Brand.ps1')
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Support.ps1')
@@ -83,6 +84,7 @@ $script:Choices = @{
     'Sccm.SqlAuth' = @('Windows', 'Sql'); 'Sccm.SoftwareSource' = @('ARP', 'InstalledSoftware')
     'Azure.AuthMode' = @('Secret', 'Certificate'); 'Azure.Cloud' = @('Global', 'USGovGCC', 'USGov', 'USGovDoD')
     'Email.SendWhen' = @('Always', 'Changes'); 'Update.Channel' = @('Release', 'Branch'); 'Ai.Provider' = @('Compatible', 'Anthropic')
+    'Report.Font' = @('', 'Arial', 'Calibri', 'Georgia', 'Times New Roman', 'Verdana')
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535)
@@ -134,6 +136,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
                 if ($parts | Where-Object { $_ -notin 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW' }) { [void]$errors.Add('Recent NVD severities must be CRITICAL, HIGH, MEDIUM or LOW.'); continue }
                 $s = $parts -join ','
             }
+            if ($name -like 'Report.*') { $why = Test-VdBrandSetting $name $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Sccm.ToolsDatabase' -and $s -and $s -notmatch '^[A-Za-z0-9_-]{1,128}$') { [void]$errors.Add('The CM_SysSupport database name can only use letters, numbers, - and _ (for example TOOLS).'); continue }
             if ($name -eq 'Code.KitPath' -and $s) { $why = Test-VdKitPath $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Code.Folders') { $why = Test-VdCodeFoldersText $s; if ($why) { [void]$errors.Add($why); continue } }
@@ -342,8 +345,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|ai|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
@@ -387,6 +390,17 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
             try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Invoke-VdTest ([string]$body['target']) $m.cfg) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/brand$' {
+            # Proposes branding for the report: from the company website (counted colors), or from a brand guide (AI model).
+            # It saves nothing. The page puts the answer in the form, and an administrator selects Save.
+            $b = Read-VdBody $Ctx
+            try {
+                $r = if ([string]$b['from'] -eq 'guide') { Read-VdBrandGuide $Cfg ([string]$b['text']) } else { Get-VdBrandFromWebsite ([string]$b['url']) }
+                $r['ok'] = $true
+                Send-VdJson $Ctx 200 $r
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }
         '^/api/run$' {

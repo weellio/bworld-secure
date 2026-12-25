@@ -1400,7 +1400,7 @@
       $$('[data-aiout]', box).forEach((b) => b.addEventListener('click', async () => {
         const what = b.dataset.aiout, plan = what.endsWith('plan');
         const text = plan ? aiPlanText(T, st) : aiRunbookText(T, st);
-        if (what.startsWith('save')) { saveFile(`${T.file}-${plan ? 'plan' : 'runbook'}.txt`, new Blob(['\ufeff' + text], { type: 'text/plain' })); return; }
+        if (what.startsWith('save')) { saveFile(`${T.file}-${plan ? 'plan' : 'runbook'}.html`, new Blob([aiDocHtml(T, st, plan ? 'plan' : 'runbook', await reportCfg())], { type: 'text/html' })); return; }
         let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; }
         $('.ai-msg', box).textContent = ok ? 'Copied.' : 'Could not copy. Use Download.';
       }));
@@ -2118,9 +2118,9 @@ body.rpt-doc{margin:28px;background:#fff}
     const srcOk = (D.meta.sources || []).filter((s) => s.ok).map((s) => `${s.name}: ${fmt(s.devices)} devices`).join('; ');
     return `<div class="rpt">
   <section class="rpt-cover">
-    <div class="rpt-brand">Bworld Secure</div>
+    ${rptBrandHtml(c)}
     <h1>Vulnerability status report</h1>
-    <div class="rpt-meta">${esc(c.OrgName ? c.OrgName + ' · ' : '')}${esc(longDate(R.gen))}${c.PreparedBy ? ` · Prepared by ${esc(c.PreparedBy)}` : ''}</div>
+    <div class="rpt-meta">${esc(longDate(R.gen))}${c.PreparedBy ? ` · Prepared by ${esc(c.PreparedBy)}` : ''}</div>
     <div class="rpt-scope">Scope: ${esc(scopeText(R))}</div>
     ${D.meta.demo ? '<div class="rpt-demo">Demo data: the devices in this report are made up.</div>' : ''}
   </section>
@@ -2184,13 +2184,195 @@ body.rpt-doc{margin:28px;background:#fff}
 </div>`;
   }
 
-  async function renderReport(view) {
+  // ------------------------------------------------------------------ branding of the report, the plan and the runbook
+  // The logo, two colors and a font from Settings > Management report. Empty values keep the standard look.
+  const BRAND_FONTS = { Arial: 'Arial,Helvetica,sans-serif', Calibri: 'Calibri,"Segoe UI",Arial,sans-serif', Georgia: 'Georgia,"Times New Roman",serif', 'Times New Roman': '"Times New Roman",Times,serif', Verdana: 'Verdana,Geneva,sans-serif' };
+  const hexOk = (h) => /^#[0-9a-f]{6}$/i.test(String(h || ''));
+  const logoOk = (s) => /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(String(s || ''));
+  const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const rgbHex = (r, g, b) => '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  function hexLum(h) {
+    const [r, g, b] = hexRgb(h).map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  // A brand color for text on white paper: made darker until it can be read.
+  function inkOf(h) {
+    let [r, g, b] = hexRgb(h), out = h;
+    for (let i = 0; i < 24 && 1.05 / (hexLum(out) + 0.05) < 4.5; i++) { r *= 0.9; g *= 0.9; b *= 0.9; out = rgbHex(r, g, b); }
+    return out;
+  }
+  function hexHsl(h) {
+    const [r, g, b] = hexRgb(h).map((v) => v / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+    if (d < 0.00001) return { h: 0, s: 0, l };
+    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    const hue = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: hue / 6, s, l };
+  }
+  // The same choice as the server makes for a website: the dark, strong color used most is the main color,
+  // and a brighter color with another hue is the second color. Greys, near white and near black are left out.
+  function pickBrand(counts) {
+    const rows = [];
+    for (const [c, n] of counts) { const x = hexHsl(c); if (x.s > 0.18 && x.l > 0.12 && x.l < 0.9) rows.push(Object.assign({ c, n }, x)); }
+    if (!rows.length) {
+      // A black or grey logo: its darkest much-used color is the main color.
+      const dark = Array.from(counts).filter(([c]) => hexHsl(c).l < 0.5).sort((a, b) => b[1] - a[1])[0];
+      return { primary: dark ? dark[0] : '', accent: '' };
+    }
+    const by = (a, b) => b.n - a.n || a.l - b.l;
+    const darks = rows.filter((r) => r.l < 0.42).sort(by);
+    const main = darks[0] || rows.slice().sort(by)[0];
+    const brights = rows.filter((r) => r.c !== main.c && r.l >= 0.42 && r.s > 0.35).sort((a, b) => b.n - a.n || b.s - a.s);
+    const gap = (a, b) => { const d = Math.abs(a.h - b.h); return d > 0.5 ? 1 - d : d; };
+    const acc = brights.find((r) => gap(r, main) > 0.06) || brights[0];
+    return { primary: main.c, accent: acc ? acc.c : '' };
+  }
+  function loadImage(src) { return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('The picture could not be read.')); im.src = src; }); }
+  // Counts the colors of a logo. Clear pixels are skipped, and close colors count as one.
+  async function logoColors(dataUrl) {
+    const im = await loadImage(dataUrl), w = Math.min(96, im.naturalWidth), h = Math.max(1, Math.round(im.naturalHeight * w / im.naturalWidth));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0, w, h);
+    const px = cx.getImageData(0, 0, w, h).data, groups = new Map();
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      const q = (v) => Math.round(v / 16);
+      const k = (q(px[i]) << 16) | (q(px[i + 1]) << 8) | q(px[i + 2]);
+      const g = groups.get(k) || [0, 0, 0, 0];
+      g[0]++; g[1] += px[i]; g[2] += px[i + 1]; g[3] += px[i + 2];
+      groups.set(k, g);
+    }
+    // Each group counts under its own average color, so a flat logo color comes out exact.
+    const counts = new Map();
+    for (const g of groups.values()) { const c = rgbHex(g[1] / g[0], g[2] / g[0], g[3] / g[0]); counts.set(c, (counts.get(c) || 0) + g[0]); }
+    return counts;
+  }
+  // Makes an uploaded picture small enough to save with the settings. Always a PNG, so nothing else rides along.
+  async function logoShrink(file) {
+    if (!/^image\/(png|jpeg)$/.test(file.type)) throw new Error('Pick a PNG or JPEG picture.');
+    if (file.size > 8 * 1024 * 1024) throw new Error('The picture is larger than 8 MB.');
+    const src = await new Promise((ok, bad) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => bad(new Error('The file could not be read.')); fr.readAsDataURL(file); });
+    const im = await loadImage(src);
+    for (const max of [520, 360, 240, 160]) {
+      const k = Math.min(1, max / im.naturalWidth, (max / 2) / im.naturalHeight);
+      const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.naturalWidth * k)); cv.height = Math.max(1, Math.round(im.naturalHeight * k));
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+      const out = cv.toDataURL('image/png');
+      if (out.length <= 260000) return out;
+    }
+    throw new Error('The picture stays too large. Use a simpler logo.');
+  }
+  const DOC_CSS = `
+.rpt-logo{display:block;max-height:64px;max-width:280px;margin:0 0 12px}
+.rpt-steps{padding-left:22px;margin:6px 0}.rpt-steps li{margin:7px 0}
+.rpt-cmd{display:block;font-family:Consolas,"Courier New",monospace;font-size:12.5px;background:#f3f3f3;border:1px solid #e0e0e0;padding:5px 8px;margin:4px 0;white-space:pre-wrap;word-break:break-all}
+.rpt-res{color:#5c5c5c;font-size:12.5px;margin-top:2px}
+.rpt-kv{display:grid;grid-template-columns:190px 1fr;gap:8px 16px}.rpt-kv .k{font-weight:600}
+.rpt-check{list-style:none;padding:0;margin:6px 0}.rpt-check li{margin:7px 0;padding-left:26px;position:relative}
+.rpt-check li:before{content:"";position:absolute;left:0;top:3px;width:13px;height:13px;border:1.5px solid #191919}
+.rpt-sign{display:grid;grid-template-columns:2fr 1fr;gap:34px 28px;margin-top:40px}.rpt-sign div{border-top:1px solid #191919;padding-top:4px;font-size:12px;color:#5c5c5c}
+@media print{.rpt h2{break-after:avoid}.rpt-steps li,.rpt-kv,.rpt-sign{break-inside:avoid}}`;
+  function rptCss(c) {
+    c = c || {};
+    let x = RPT_CSS + DOC_CSS;
+    if (BRAND_FONTS[c.Font]) x += `\n.rpt{font-family:${BRAND_FONTS[c.Font]}}`;
+    if (hexOk(c.Color)) x += `\n.rpt-brand{color:${inkOf(c.Color)}}.rpt h2{border-bottom-color:${c.Color}}.rpt-cover{border-top:8px solid ${c.Color};padding-top:16px}`;
+    const a = hexOk(c.Accent) ? c.Accent : hexOk(c.Color) ? c.Color : '';
+    if (a) x += `\n.rpt-kpi{border-top-color:${a}}`;
+    return x;
+  }
+  const rptBrandHtml = (c) => `${logoOk(c.Logo) ? `<img class="rpt-logo" src="${c.Logo}" alt="${esc(c.OrgName || 'Logo')}">` : ''}<div class="rpt-brand">${esc(c.OrgName || 'Bworld Secure')}</div>`;
+  // The report settings, read once. Saving the settings reads them again.
+  let RPTCFG = null;
+  async function reportCfg() {
+    if (RPTCFG) return RPTCFG;
     let cfg = Object.assign({}, RPT_DEFAULTS);
     if (SERVER) { const j = await api('api/settings'); if (j && j.config && j.config.Report) cfg = Object.assign(cfg, j.config.Report); }
+    RPTCFG = cfg;
+    return cfg;
+  }
+  // The plan or the runbook as a document with the company look, to print or to save as a PDF.
+  function aiDocHtml(T, st, kind, c) {
+    const p = st.plan || {}, rb = st.runbook || {}, x = kind === 'plan' ? p : rb;
+    const title = kind === 'plan' ? 'Change plan' : 'Runbook';
+    const when = x.at ? new Date(x.at) : new Date();
+    const scope = aiScope(p.basis);
+    const kv = (l, v) => (v ? `<div class="k">${l}</div><div>${esc(v)}</div>` : '');
+    let body;
+    if (kind === 'plan') {
+      body = `<p class="rpt-lead">${esc(p.summary)}</p>
+${scope ? `<h2>What the scan found</h2><p>${esc(scope)}</p>` : ''}
+${p.why ? `<h2>Why it matters</h2><p>${esc(p.why)}</p>` : ''}
+<h2>What will be done</h2><ol class="rpt-steps">${(p.steps || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+<h2>What to expect</h2><div class="rpt-kv">${kv('What people will notice', p.impact)}${kv('Restart', AI_RESTART[p.restart] || AI_RESTART.unknown)}${kv('What can go wrong', p.watch)}${kv('How it is undone', p.rollback)}${kv('Until it is done', p.workaround)}${kv('It worked when', p.success)}</div>
+<h2>Approval</h2><div class="rpt-sign"><div>Requested by</div><div>Date</div><div>Approved by</div><div>Date</div></div>`;
+    } else {
+      body = `${rb.goal ? `<p class="rpt-lead">${esc(rb.goal)}</p>` : ''}
+${scope ? `<h2>What the scan found</h2><p>${esc(scope)}</p>` : ''}
+${(rb.phases || []).map((ph, i) => `<h2>${i + 1}. ${esc(ph.name)}</h2><ol class="rpt-steps">${(ph.steps || []).map((s) =>
+    `<li>${esc(s.do)}${s.cmd ? `<code class="rpt-cmd">${esc(s.cmd)}</code>` : ''}<div class="rpt-res"><b>Result:</b> ${esc(s.result)}</div></li>`).join('')}</ol>`).join('')}
+<h2>Done when</h2><ul class="rpt-check">${(rb.done || []).concat([aiDoneLine(T)]).map((d) => `<li>${esc(d)}</li>`).join('')}</ul>`;
+    }
+    const note = kind === 'plan' ? 'Check it against the vendor advisory before you act.' : 'Check each command before you run it.';
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}: ${esc(T.name)}</title><style>${rptCss(c)}</style></head><body class="rpt-doc"><div class="rpt">
+<section class="rpt-cover">${rptBrandHtml(c)}<h1>${title}</h1>
+<div class="rpt-meta">${esc(T.name)} · ${esc(longDate(when))}${c.PreparedBy ? ` · Prepared by ${esc(c.PreparedBy)}` : ''}</div>
+${T.title ? `<div class="rpt-scope">${esc(T.title)}</div>` : ''}${D.meta.demo ? '<div class="rpt-demo">Demo data: the devices in this document are made up.</div>' : ''}</section>
+${body}
+<div class="rpt-foot">Written by ${esc(x.model || 'an AI model')} on ${esc(String(x.at || '').slice(0, 10))}. ${note} · Bworld Secure</div>
+</div></body></html>`;
+  }
+  // Settings > Management report: the logo, the color pickers and the three ways to fill them in.
+  function wireBrand(view) {
+    const el = (k) => $(`#cfg-Report-${k}`, view);
+    if (!el('Logo')) return;
+    const res = $('#res-Brand', view), say = (t) => { res.textContent = t; };
+    const showLogo = () => { const v = el('Logo').value, im = $('#cfg-Report-Logo-img', view); im.hidden = !v; if (v) im.src = v; else im.removeAttribute('src'); $('#cfg-Report-Logo-rm', view).hidden = !v; };
+    const setColor = (k, v) => { el(k).value = v || ''; const pk = $(`#cfg-Report-${k}-pick`, view); if (hexOk(v)) pk.value = v; };
+    for (const k of ['Color', 'Accent']) {
+      const pk = $(`#cfg-Report-${k}-pick`, view);
+      pk.addEventListener('input', () => { el(k).value = pk.value; });
+      el(k).addEventListener('input', () => { if (hexOk(el(k).value)) pk.value = el(k).value; });
+    }
+    const fill = (r) => {
+      if (r.primary) setColor('Color', r.primary);
+      if (r.primary) setColor('Accent', r.accent || '');
+      if (r.font) el('Font').value = r.font;
+      if (r.voice) el('Voice').value = r.voice;
+      if (r.name && !el('OrgName').value) el('OrgName').value = r.name;
+      say(r.note || 'Check the values, then select Save settings.');
+    };
+    $('#cfg-Report-Logo-file', view).addEventListener('change', async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { el('Logo').value = await logoShrink(f); showLogo(); say('Logo added. Select Save settings to keep it.'); } catch (err) { say(err.message); }
+      e.target.value = '';
+    });
+    $('#cfg-Report-Logo-rm', view).addEventListener('click', () => { el('Logo').value = ''; showLogo(); say('Logo removed. Select Save settings to keep that.'); });
+    $('#brLogo', view).addEventListener('click', async () => {
+      if (!logoOk(el('Logo').value)) { say('Add a logo first.'); return; }
+      try {
+        const pick = pickBrand(await logoColors(el('Logo').value));
+        if (!pick.primary) { say('The logo has no color to take. Fill in the colors.'); return; }
+        fill({ primary: pick.primary, accent: pick.accent, note: 'Taken from the logo. Check the colors, then select Save settings.' });
+      } catch (err) { say(err.message); }
+    });
+    const ask = async (btn, body, busy) => {
+      btn.disabled = true; say(busy);
+      const r = await api('api/brand', body);
+      btn.disabled = false;
+      if (r && r.ok) fill(r); else say((r && r.error) || 'The page got no answer.');
+    };
+    $('#brSite', view).addEventListener('click', (e) => ask(e.currentTarget, { from: 'website', url: el('Website').value }, 'Reading the website...'));
+    $('#brRead', view).addEventListener('click', (e) => ask(e.currentTarget, { from: 'guide', text: $('#brGuide', view).value }, 'The AI model is reading the brand guide. A local model can take a minute.'));
+  }
+
+  async function renderReport(view) {
+    RPTCFG = null;
+    const cfg = await reportCfg();
     for (const [k, n] of [['Critical', 'SlaCritical'], ['High', 'SlaHigh'], ['Medium', 'SlaMedium'], ['Low', 'SlaLow']]) if (+cfg[n] > 0) SLA[k] = +cfg[n];
     SLA.Unknown = SLA.Low; applyAges();
     if (route().tab !== 'report') return;
-    if (!$('#rptCss')) { const s = document.createElement('style'); s.id = 'rptCss'; s.textContent = RPT_CSS; document.head.appendChild(s); }
+    if (!$('#rptCss')) { const s = document.createElement('style'); s.id = 'rptCss'; document.head.appendChild(s); }
+    $('#rptCss').textContent = rptCss(cfg);
     const R = reportModel(cfg);
     const html = reportHtml(R);
     const stamp = R.gen.toISOString().slice(0, 10);
@@ -2206,7 +2388,7 @@ body.rpt-doc{margin:28px;background:#fff}
       window.print();
     });
     $('#rHtml').addEventListener('click', () => {
-      const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vulnerability status report ${stamp}</title><style>${RPT_CSS}</style></head><body class="rpt-doc">${html}</body></html>`;
+      const doc = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vulnerability status report ${stamp}</title><style>${rptCss(cfg)}</style></head><body class="rpt-doc">${html}</body></html>`;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' })); a.download = `vulnerability-report-${stamp}.html`;
       document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
@@ -2293,6 +2475,12 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'SlaHigh', label: 'Fix within (days): High', type: 'number', help: 'Default 30.' },
       { k: 'SlaMedium', label: 'Fix within (days): Medium', type: 'number', help: 'Default 60.' },
       { k: 'SlaLow', label: 'Fix within (days): Low and unknown', type: 'number', help: 'Default 90.' },
+      { k: 'Logo', label: 'Logo', type: 'logo', help: 'PNG or JPEG. Shown on the report, the plan and the runbook. The picture is made smaller and saved with the settings.' },
+      { k: 'Color', label: 'Main color', type: 'color', help: 'For the top line and the headings. Leave it empty for the standard look.' },
+      { k: 'Accent', label: 'Second color', type: 'color', help: 'For the number tiles. Leave it empty to use the main color.' },
+      { k: 'Font', label: 'Font', type: 'select', options: [['', 'Standard (Segoe UI)'], ['Arial', 'Arial'], ['Calibri', 'Calibri'], ['Georgia', 'Georgia'], ['Times New Roman', 'Times New Roman'], ['Verdana', 'Verdana']] },
+      { k: 'Voice', label: 'How the organization writes', type: 'text', help: 'A few words, such as: plain, direct, no hype. The AI model writes the plan and the runbook this way.' },
+      { k: 'Website', label: 'Company website', type: 'text', help: 'Only read when you select Read the colors from the website.' },
     ], tests: [] },
     { sec: 'Email', title: 'Email summary', fields: [
       { k: 'Enabled', label: 'Send a summary after each run', type: 'bool', help: 'Lists new known exploited CVEs, new CVEs, what was fixed and what is past due. The first run sends nothing, because there is nothing to compare yet.' },
@@ -2444,7 +2632,9 @@ body.rpt-doc{margin:28px;background:#fff}
       else if (f.type === 'secret') {
         const set = CFG.secretsSet[`${s}.${f.k}`];
         input = `<div><input type="password" id="${id}" autocomplete="new-password" placeholder="${set ? 'Saved. Leave blank to keep it.' : 'Not set'}">${set ? `<label class="secret-note"><input type="checkbox" id="clr-${s}-${f.k}"> Remove the saved value</label>` : ''}</div>`;
-      } else if (f.type === 'textarea') input = `<textarea id="${id}" rows="4" spellcheck="false">${esc(v)}</textarea>`;
+      } else if (f.type === 'logo') input = `<div class="logo-field"><input type="hidden" id="${id}" value="${logoOk(v) ? v : ''}"><img id="${id}-img" alt="Logo" ${logoOk(v) ? `src="${v}"` : 'hidden'}><input type="file" id="${id}-file" accept="image/png,image/jpeg" aria-label="Logo file"><button class="ghost small" id="${id}-rm" type="button" ${logoOk(v) ? '' : 'hidden'}>Remove the logo</button></div>`;
+      else if (f.type === 'color') input = `<div class="color-field"><input type="color" id="${id}-pick" value="${hexOk(v) ? esc(v) : '#1757ac'}" aria-label="${esc(f.label)} picker"><input type="text" id="${id}" value="${esc(v)}" placeholder="Standard" maxlength="7" spellcheck="false"></div>`;
+      else if (f.type === 'textarea') input = `<textarea id="${id}" rows="4" spellcheck="false">${esc(v)}</textarea>`;
       else input = `<input type="${f.type === 'number' ? 'number' : 'text'}" id="${id}" value="${esc(v)}" spellcheck="false">`;
       return `<label for="${id}">${esc(f.label)}</label>${input}${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}`;
     };
@@ -2453,8 +2643,12 @@ body.rpt-doc{margin:28px;background:#fff}
     const updActions = `<div class="actions"><button class="ghost" id="updCheck" type="button">Check for update</button><button class="primary" id="updInstall" type="button" hidden>Update now</button>${U.canUndo ? `<button class="ghost" id="updUndo" type="button">Go back to ${esc(U.undoTo || 'the previous version')}</button>` : ''}<button class="ghost" id="updSign" type="button">Sign scripts now</button></div>
       <div class="help">Updating keeps your settings and data. It checks the new scripts, saves a backup copy, then restarts this page.</div><div class="result" id="res-Update">${lastUpd}</div><div id="updNotes"></div>`;
     const azureExtra = '<div class="actions"><button class="ghost" id="certFind" type="button">Find certificates on this server</button><a href="#/help" id="azureHelp">How to get these values</a></div><div id="certList"></div>';
+    const brandExtra = `<div class="actions"><button class="ghost" id="brLogo" type="button">Take the colors from the logo</button><button class="ghost" id="brSite" type="button">Read the colors from the website</button></div>
+      <div class="form"><label for="brGuide">Brand guide</label><textarea id="brGuide" rows="4" spellcheck="false" placeholder="Paste the text of your brand guide: the colors, the font and how you write."></textarea>
+      <div class="help">The AI model of Settings &gt; AI help reads this text and fills in the colors, the font and the voice. The text is sent to that model, and it is not saved.</div></div>
+      <div class="actions"><button class="ghost" id="brRead" type="button">Read the brand guide with the AI model</button></div><div class="result" id="res-Brand" aria-live="polite"></div>`;
     const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
-      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}</div>`).join('');
+      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}${s.sec === 'Report' ? brandExtra : ''}</div>`).join('');
     view.innerHTML = `
       <div class="settings">
         <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
@@ -2470,6 +2664,7 @@ body.rpt-doc{margin:28px;background:#fff}
       </div>
       <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span><span class="spacer"></span><span class="muted">Bworld Secure ${esc(CFG.version || '')} · ${esc(CFG.path || '')}</span></div></div>`;
     settleSettings();
+    wireBrand(view);
     // Run log for support: the server cleans the log, this page only shows it.
     const logName = (n) => { const m = /^collect-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.log$/.exec(n); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : n; };
     let logFile = '';
@@ -2532,6 +2727,7 @@ body.rpt-doc{margin:28px;background:#fff}
       const r = await api('api/settings', formValues());
       if (!r.ok) { res.textContent = `Not saved: ${r.error}`; return; }
       res.textContent = 'Saved. ' + (r.notes || []).join(' ');
+      RPTCFG = null;
       loadServerState();
       if (r.reload) setTimeout(() => { location.href = `http://localhost:${r.port}/#/settings`; }, 2500);
       else setTimeout(() => renderSettings(view), 800);

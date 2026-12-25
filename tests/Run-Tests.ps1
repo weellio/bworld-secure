@@ -1058,6 +1058,47 @@ Assert-True  'with no source, the AI is told SCCM and Intune' (($lf.rollOutTools
 $lc.Local.Enabled = $true
 Assert-True  'with this computer only, the AI is told a manual install' (((Get-VdAiFacts $fm 'CVE-2099-0001' $lc).rollOutTools -join ',') -eq 'Manual install on this computer,Any other tool')
 
+# ---------------------------------------------------------------- branding
+Write-Host 'Branding'
+. (Join-Path $PSScriptRoot '..\lib\Brand.ps1')
+$bd = (Get-VdDefaultConfig).Report
+Assert-True  'a new install has no logo, color, font or voice' (-not $bd.Logo -and -not $bd.Color -and -not $bd.Accent -and -not $bd.Font -and -not $bd.Voice)
+Assert-Equal 'a short color gets its long form' '#aabbcc' (ConvertTo-VdBrandColor '#ABC')
+Assert-Equal 'text that is no color gives no color' '' (ConvertTo-VdBrandColor 'navy blue')
+$pick = Select-VdBrandColors @{ '#ffffff' = 900; '#222222' = 500; '#0b3d6b' = 120; '#123f70' = 40; '#f58220' = 60; '#fafafa' = 300 }
+Assert-Equal 'the main color is the dark, strong color used most' '#0b3d6b' $pick.primary
+Assert-Equal 'the second color is a brighter color with another hue' '#f58220' $pick.accent
+Assert-Equal 'greys alone give no brand color' '' (Select-VdBrandColors @{ '#ffffff' = 9; '#333333' = 5; '#cccccc' = 2 }).primary
+$hc = @{}; Get-VdBrandHexCounts 'a{color:#0B3D6B} b{background:#0b3d6b;border:1px solid #F58220} c{color:#abc}' $hc
+Assert-True  'colors are counted from style text, in any letter case' ($hc['#0b3d6b'] -eq 2 -and $hc['#f58220'] -eq 1 -and $hc.Count -eq 2)
+Assert-Equal 'a website with no scheme is read over https' 'https://www.contoso.com/' (Get-VdBrandUrl 'www.contoso.com')
+foreach ($bad in 'http://www.contoso.com', 'https://localhost/', 'https://10.0.0.5/', 'https://intranet/', 'https://user:pw@www.contoso.com/', 'file:///c:/x') {
+    $threw = ''; try { [void](Get-VdBrandUrl $bad) } catch { $threw = $_.Exception.Message }
+    Assert-True "the website $bad is refused" ([bool]$threw)
+}
+Assert-Equal 'a PNG logo is accepted' '' (Test-VdBrandSetting 'Report.Logo' 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+Assert-True  'a logo that is page code is refused' ((Test-VdBrandSetting 'Report.Logo' 'data:image/svg+xml;base64,PHN2Zz4=') -match 'PNG or JPEG')
+Assert-True  'a logo address on the web is refused' ((Test-VdBrandSetting 'Report.Logo' 'https://www.contoso.com/logo.png') -match 'PNG or JPEG')
+Assert-True  'a color that could carry style code is refused' ((Test-VdBrandSetting 'Report.Color' '#fff;}body{display:none') -match '#1757ac' -and (Test-VdBrandSetting 'Report.Accent' 'red') -match '#1757ac')
+Assert-Equal 'a color is accepted' '' (Test-VdBrandSetting 'Report.Color' '#0B3D6B')
+Assert-Equal 'empty branding is accepted' '' (Test-VdBrandSetting 'Report.Color' '')
+Assert-True  'a voice that is too long is refused' ((Test-VdBrandSetting 'Report.Voice' ('x' * 301)) -match '300')
+Assert-True  'a website on this computer is refused in the settings' ([bool](Test-VdBrandSetting 'Report.Website' 'https://localhost/'))
+Assert-Equal 'other report settings are not checked here' '' (Test-VdBrandSetting 'Report.OrgName' 'Contoso <b>')
+$guide = 'Contoso brand guide. Primary: #0B3D6B (Contoso Navy). Accent: #F58220. Font: Gill Sans. We write plain and direct.'
+$bg = ConvertTo-VdBrand (ConvertFrom-VdAiJson '{"name":"Contoso","primary":"#0B3D6B","accent":"#f58220","font":"calibri","voice":"plain and direct","extra":"x"}') $guide
+Assert-True  'the brand guide answer is cut to the parts that were asked for' ($bg.primary -eq '#0b3d6b' -and $bg.accent -eq '#f58220' -and $bg.font -eq 'Calibri' -and $bg.voice -eq 'plain and direct' -and -not $bg.ContainsKey('extra'))
+Assert-True  'colors that the text gives are not marked' ($bg.note -notmatch '^Check #')
+$bg = ConvertTo-VdBrand (ConvertFrom-VdAiJson '{"primary":"#123456","font":"Papyrus"}') $guide
+Assert-True  'a color that the text does not give is marked, and an unknown font is dropped' ($bg.note -match '^Check #123456' -and $bg.font -eq '')
+$threw = ''; try { [void](ConvertTo-VdBrand (ConvertFrom-VdAiJson '{"primary":"dark blue"}') $guide) } catch { $threw = $_.Exception.Message }
+Assert-True  'an answer with no usable main color is refused' ($threw -match 'no main color')
+$threw = ''; try { [void](Read-VdBrandGuide (Get-VdDefaultConfig) $guide) } catch { $threw = $_.Exception.Message }
+Assert-True  'the brand guide is not sent while AI help is off' ($threw -match 'AI help is off')
+$vc = Get-VdDefaultConfig; $vc.Report.Voice = 'plain, direct, no hype'
+Assert-Equal 'the voice goes to the AI model with the findings' 'plain, direct, no hype' (Get-VdAiFacts $fm 'CVE-2099-0001' $vc).writeInThisVoice
+Assert-True  'no voice, no voice line' (-not (Get-VdAiFacts $fm 'fix:p|acme app' (Get-VdDefaultConfig)).Contains('writeInThisVoice'))
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

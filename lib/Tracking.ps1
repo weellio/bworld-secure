@@ -218,8 +218,9 @@ function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo) {
         return "<h3 style=""margin:18px 0 6px"">$title</h3><table style=""border-collapse:collapse;font-size:13px""><tr style=""text-align:left;color:#5c5c5c""><th style=""padding:4px 8px"">CVE</th><th style=""padding:4px 8px"">Vulnerability</th><th style=""padding:4px 8px"">Severity</th><th style=""padding:4px 8px"">Devices</th></tr>$li</table>$more"
     }
     $org = if ($Cfg.Report.OrgName) { (& $h $Cfg.Report.OrgName) + ' &middot; ' } else { '' }
+    $band = if ([string]$Cfg.Report.Color -match '^#[0-9A-Fa-f]{6}$') { ";border-top:6px solid $($Cfg.Report.Color);padding-top:12px" } else { '' }
     $body = @"
-<div style="font-family:Segoe UI,Arial,sans-serif;color:#191919;max-width:720px">
+<div style="font-family:Segoe UI,Arial,sans-serif;color:#191919;max-width:720px$band">
 <h2 style="margin:0 0 4px">Bworld Secure daily summary</h2>
 <div style="color:#5c5c5c;margin-bottom:14px">$org$((Get-Date).ToString('dddd d MMMM yyyy'))$(if ($Demo) { ' &middot; demo data' })</div>
 <table style="border-collapse:collapse;font-size:14px">$(($rows | ForEach-Object { "<tr><td style=""padding:5px 16px 5px 0"">$($_[0])</td><td style=""padding:5px 0;font-weight:600"">$($_[1])</td></tr>" }) -join '')</table>
