@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.28.0
+
+- **The plan as slides (new):** **Download the slides** saves the plan as a PowerPoint file for the managers who approve the change. Find it next to **Download the plan**, on a Fix first action and on a vulnerability page.
+- **Six slides:** the cover, the summary with the numbers of the scan, why it matters, what will be done, what to expect, and the approval. More than six steps go on a second steps slide.
+- **Your brand:** the slides use the logo, the colors and the font of **Settings > Management report**.
+- **Yours to edit:** every text is a normal text box. Open the file in PowerPoint and change what you like.
+- The file is made in the browser. Nothing is sent anywhere, and the AI model is not asked again.
+
 ## 1.27.0
 
 - **Your brand on every document (new):** the management report, the plan and the runbook now carry your logo, your colors and your font. Set them in **Settings > Management report**.

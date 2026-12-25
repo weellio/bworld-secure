@@ -1377,7 +1377,7 @@
     else if (can && st.stale) acts = btn('plan', 'Write the plan again');
     else if (can && !st.runbook) acts = `${btn('runbook', 'Write the runbook')} ${btn('plan', 'Write the plan again')}`;
     else if (can) acts = `${btn('runbook', 'Write the runbook again')} ${btn('plan', 'Write the plan again')}`;
-    const out = (st.plan ? '<button class="ghost" type="button" data-aiout="copyplan">Copy the plan</button> <button class="ghost" type="button" data-aiout="saveplan">Download the plan</button> ' : '')
+    const out = (st.plan ? '<button class="ghost" type="button" data-aiout="copyplan">Copy the plan</button> <button class="ghost" type="button" data-aiout="saveplan">Download the plan</button> <button class="ghost" type="button" data-aiout="slides">Download the slides</button> ' : '')
       + (st.runbook ? '<button class="ghost" type="button" data-aiout="copy">Copy the runbook</button> <button class="ghost" type="button" data-aiout="save">Download the runbook</button> ' : '')
       + (st.plan ? '<span class="muted copymsg ai-msg" aria-live="polite"></span>' : '');
     return `${head}${st.plan ? aiPlanHtml(st.plan) : ''}${st.runbook ? aiRunbookHtml(st.runbook, T) : ''}${stale}${busy}${err}
@@ -1399,6 +1399,10 @@
       }));
       $$('[data-aiout]', box).forEach((b) => b.addEventListener('click', async () => {
         const what = b.dataset.aiout, plan = what.endsWith('plan');
+        if (what === 'slides') {
+          try { saveFile(`${T.file}-plan.pptx`, await aiDeckBlob(T, st, await reportCfg())); } catch (e) { $('.ai-msg', box).textContent = 'Could not make the slides.'; }
+          return;
+        }
         const text = plan ? aiPlanText(T, st) : aiRunbookText(T, st);
         if (what.startsWith('save')) { saveFile(`${T.file}-${plan ? 'plan' : 'runbook'}.html`, new Blob([aiDocHtml(T, st, plan ? 'plan' : 'runbook', await reportCfg())], { type: 'text/html' })); return; }
         let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; }
@@ -2320,6 +2324,184 @@ ${T.title ? `<div class="rpt-scope">${esc(T.title)}</div>` : ''}${D.meta.demo ? 
 ${body}
 <div class="rpt-foot">Written by ${esc(x.model || 'an AI model')} on ${esc(String(x.at || '').slice(0, 10))}. ${note} · Bworld Secure</div>
 </div></body></html>`;
+  }
+  // ---------------------------------------------------------------- the plan as slides
+  // A PowerPoint file is a zip of XML parts. The page writes it itself, so no library is needed.
+  const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const xmlEsc = (s) => esc(String(s == null ? '' : s).replace(/[^\x09\x0A\x0D\x20-\uD7FF\uE000-\uFFFD]/g, ''));
+  const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+  // files: [[name, Uint8Array]]. Stored without compression.
+  function zipStore(files, type) {
+    const enc = new TextEncoder(), parts = [], central = [];
+    let off = 0;
+    for (const [name, data] of files) {
+      const nm = enc.encode(name), crc = crc32(data);
+      const h = new DataView(new ArrayBuffer(30));
+      h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(12, 0x21, true);
+      h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
+      parts.push(new Uint8Array(h.buffer), nm, data);
+      const c = new DataView(new ArrayBuffer(46));
+      c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(14, 0x21, true);
+      c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+      central.push(new Uint8Array(c.buffer), nm);
+      off += 30 + nm.length + data.length;
+    }
+    const size = central.reduce((a, x) => a + x.length, 0);
+    const e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
+    return new Blob(parts.concat(central, [new Uint8Array(e.buffer)]), { type });
+  }
+  // The plan as a slide deck for the people who approve the change. Same words as the plan, same company look.
+  async function aiDeckBlob(T, st, c) {
+    c = c || {};
+    const p = st.plan || {}, b = p.basis || {};
+    const font = BRAND_FONTS[c.Font] ? c.Font : 'Segoe UI';
+    const hx = (h) => h.slice(1).toUpperCase();
+    const main = hexOk(c.Color) ? c.Color : '#1757ac';
+    const INK = hx(inkOf(main)), MAIN = hx(main), ACC = hx(hexOk(c.Accent) ? c.Accent : main), DARK = '191919', GREY = '5C5C5C';
+    const E = (inch) => Math.round(inch * 914400);
+    const W = 13.333, L = 0.75, CW = W - 2 * L;
+    const org = c.OrgName || 'Bworld Secure';
+    const when = p.at ? new Date(p.at) : new Date();
+    let logo = null;
+    if (logoOk(c.Logo)) {
+      try {
+        const im = await loadImage(c.Logo), bin = atob(c.Logo.split(',')[1]), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        logo = { u8, w: im.naturalWidth, h: im.naturalHeight, ext: /^data:image\/png/.test(c.Logo) ? 'png' : 'jpeg' };
+      } catch (e) { logo = null; }
+    }
+    const pick = (text, tiers, low) => { const n = String(text || '').length; for (const [max, size] of tiers) if (n <= max) return size; return low; };
+    const run = (text, size, color, bold) => `<a:r><a:rPr lang="en-US" sz="${Math.round(size * 100)}"${bold ? ' b="1"' : ''} dirty="0"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:latin typeface="${font}"/><a:cs typeface="${font}"/></a:rPr><a:t>${xmlEsc(text)}</a:t></a:r>`;
+    // o: { num: numbered, after: points after, right: right aligned }
+    const para = (runs, o) => {
+      o = o || {};
+      const sp = `<a:spcAft><a:spcPts val="${Math.round((o.after == null ? 6 : o.after) * 100)}"/></a:spcAft>`;
+      const pr = o.num ? `<a:pPr marL="457200" indent="-457200">${sp}<a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>` : `<a:pPr${o.right ? ' algn="r"' : ''}>${sp}<a:buNone/></a:pPr>`;
+      return `<a:p>${pr}${runs}</a:p>`;
+    };
+    const geom = (x, y, w, h) => `<a:xfrm><a:off x="${E(x)}" y="${E(y)}"/><a:ext cx="${E(w)}" cy="${E(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+    const box = (s, x, y, w, h, paras, anchor) => {
+      const id = ++s.id;
+      s.xml.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Text ${id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${geom(x, y, w, h)}<a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="${anchor || 't'}"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`);
+    };
+    const rect = (s, x, y, w, h, color) => {
+      const id = ++s.id;
+      s.xml.push(`<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="Shape ${id}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${geom(x, y, w, h)}<a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>`);
+    };
+    // Draws the logo inside a box of wmax by hmax. With right, the box is measured from its right edge.
+    const pic = (s, x, y, wmax, hmax, right) => {
+      if (!logo) return 0;
+      const k = Math.min(wmax / logo.w, hmax / logo.h), w = logo.w * k, h = logo.h * k, id = ++s.id;
+      s.pic = true;
+      s.xml.push(`<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="Logo" descr="${xmlEsc(org)} logo"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${geom(right ? x - w : x, y, w, h)}</p:spPr></p:pic>`);
+      return h;
+    };
+    const frame = (s, title, n, total) => {
+      rect(s, 0, 0, W, 0.14, MAIN);
+      pic(s, W - L, 0.42, 2.2, 0.6, true);
+      box(s, L, 0.5, CW - 2.6, 0.8, para(run(title, 30, DARK, true), { after: 0 }), 'b');
+      rect(s, L, 1.42, CW, 0.025, MAIN);
+      box(s, L, 6.92, CW - 1.5, 0.3, para(run(`${org} · Change plan: ${T.name}`, 10.5, GREY), { after: 0 }));
+      box(s, W - L - 1.4, 6.92, 1.4, 0.3, para(run(`${n} / ${total}`, 10.5, GREY), { after: 0, right: true }));
+    };
+    const label = (text) => para(run(text, 14, INK, true), { after: 3 });
+    const defs = [];
+    // 1. The cover.
+    defs.push((s) => {
+      rect(s, 0, 0, W, 0.3, MAIN);
+      const top = 1.0, lh = pic(s, L, top, 4.2, 1.15, false);
+      let y = top + (lh ? lh + 0.35 : 0.6);
+      box(s, L, y, CW, 0.35, para(run(org.toUpperCase(), 14, INK, true), { after: 0 })); y += 0.45;
+      box(s, L, y, CW, 0.9, para(run('Change plan', 44, DARK, true), { after: 0 })); y += 1.0;
+      box(s, L, y, CW, 1.0, para(run(T.name, pick(T.name, [[60, 26], [110, 22]], 18), DARK), { after: 0 })); y += 1.05;
+      box(s, L, y, CW, 0.35, para(run(`${longDate(when)}${c.PreparedBy ? ` · Prepared by ${c.PreparedBy}` : ''}`, 14, GREY), { after: 0 })); y += 0.4;
+      if (T.title) { box(s, L, y, CW, 0.35, para(run(T.title, 14, GREY), { after: 0 })); y += 0.4; }
+      if (D.meta.demo) box(s, L, 6.55, CW, 0.35, para(run('Demo data: the devices in this document are made up.', 13, 'B3261E', true), { after: 0 }));
+    });
+    // 2. The summary and the numbers of the scan.
+    defs.push((s, n, total) => {
+      frame(s, 'Summary', n, total);
+      box(s, L, 1.75, CW, 1.7, para(run(p.summary || '', pick(p.summary, [[200, 22], [380, 19]], 16), DARK), { after: 0 }));
+      const tiles = [];
+      if (b.devices) tiles.push([fmt(b.devices), b.devices === 1 ? 'device' : 'devices', b.servers && b.servers < b.devices ? `${aiCount(b.servers, 'server', 'servers')}, ${aiCount(b.devices - b.servers, 'workstation', 'workstations')}` : b.servers ? 'all servers' : '']);
+      if (b.cves) tiles.push([fmt(b.cves), b.cves === 1 ? 'vulnerability' : 'vulnerabilities', '']);
+      if (b.kev) tiles.push([fmt(b.kev), 'known exploited', 'on the CISA list']);
+      tiles.forEach(([num, what, sub], i) => {
+        const x = L + i * 4.05, w = 3.75;
+        rect(s, x, 3.6, w, 1.85, 'F4F4F4'); rect(s, x, 3.6, w, 0.08, ACC);
+        box(s, x + 0.25, 3.85, w - 0.5, 1.5, para(run(num, 38, DARK, true), { after: 0 }) + para(run(what, 15, DARK), { after: 2 }) + (sub ? para(run(sub, 12, GREY), { after: 0 }) : ''));
+      });
+      const src = ((b.sources || []).length ? `Listed by ${b.sources.join(', ')}. ` : '') + (b.run ? `Scan of ${String(b.run).slice(0, 10)}.` : '');
+      if (src) box(s, L, 5.75, CW, 0.6, para(run(src, 13, GREY), { after: 0 }));
+    });
+    // 3. Why, and what helps until the change is done.
+    if (p.why || p.workaround) defs.push((s, n, total) => {
+      frame(s, 'Why it matters', n, total);
+      let paras = '';
+      if (p.why) paras += para(run(p.why, pick(p.why, [[220, 22], [420, 19]], 16), DARK), { after: 22 });
+      if (p.workaround) paras += label('Until it is done') + para(run(p.workaround, pick(p.workaround, [[300, 17]], 15), DARK), { after: 0 });
+      box(s, L, 1.8, CW, 4.8, paras);
+    });
+    // 4. The steps, six on a slide.
+    const steps = p.steps || [];
+    for (let i = 0; i < steps.length; i += 6) {
+      const part = steps.slice(i, i + 6), more = steps.length > 6;
+      defs.push((s, n, total) => {
+        frame(s, `What will be done${more ? ` (${i / 6 + 1} of ${Math.ceil(steps.length / 6)})` : ''}`, n, total);
+        const size = pick(part.join(''), [[420, 20], [700, 18]], 15);
+        const first = para(run(part[0], size, DARK), { num: true, after: 10 }).replace('type="arabicPeriod"', `type="arabicPeriod" startAt="${i + 1}"`);
+        box(s, L, 1.8, CW, 4.9, first + part.slice(1).map((t) => para(run(t, size, DARK), { num: true, after: 10 })).join(''));
+      });
+    }
+    // 5. What to expect, in a grid of four.
+    const cells = [['What people will notice', p.impact], ['Restart', AI_RESTART[p.restart] || AI_RESTART.unknown], ['What can go wrong', p.watch], ['How it is undone', p.rollback]].filter((x) => x[1]);
+    if (cells.length) defs.push((s, n, total) => {
+      frame(s, 'What to expect', n, total);
+      cells.forEach(([l, v], i) => {
+        const x = L + (i % 2) * 6.07, y = 1.8 + Math.floor(i / 2) * 2.45;
+        box(s, x, y, 5.76, 2.3, label(l) + para(run(v, pick(v, [[200, 16], [330, 14.5]], 13), DARK), { after: 0 }));
+      });
+    });
+    // 6. The decision.
+    defs.push((s, n, total) => {
+      frame(s, 'Approval', n, total);
+      if (p.success) box(s, L, 1.8, CW, 1.7, label('It worked when') + para(run(p.success, pick(p.success, [[240, 18]], 15), DARK), { after: 0 }));
+      [['Requested by', 4.35], ['Approved by', 5.45]].forEach(([who, y]) => {
+        rect(s, L, y, 7.2, 0.015, DARK); box(s, L, y + 0.07, 7.2, 0.3, para(run(who, 12, GREY), { after: 0 }));
+        rect(s, L + 7.8, y, 4.03, 0.015, DARK); box(s, L + 7.8, y + 0.07, 4.03, 0.3, para(run('Date', 12, GREY), { after: 0 }));
+      });
+      box(s, L, 6.3, CW, 0.4, para(run(`Written by ${p.model || 'an AI model'} on ${String(p.at || '').slice(0, 10)}. Check it against the vendor advisory before you act.`, 11, GREY), { after: 0 }));
+    });
+
+    const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+    const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const rels = (rows) => `${HEAD}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rows.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${target}"/>`).join('')}</Relationships>`;
+    const tree = (inner) => `<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${inner}</p:spTree>`;
+    const enc = new TextEncoder(), files = [], add = (name, text) => files.push([name, enc.encode(text)]);
+    const total = defs.length;
+    const CT = 'application/vnd.openxmlformats-officedocument.presentationml';
+    add('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/ppt/presentation.xml" ContentType="${CT}.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="${CT}.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="${CT}.slideLayout+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>${defs.map((d, i) => `<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${CT}.slide+xml"/>`).join('')}</Types>`);
+    add('_rels/.rels', rels([['rId1', 'officeDocument', 'ppt/presentation.xml']]));
+    add('ppt/presentation.xml', `${HEAD}<p:presentation ${NS}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${defs.map((d, i) => `<p:sldId id="${256 + i}" r:id="rId${i + 3}"/>`).join('')}</p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`);
+    add('ppt/_rels/presentation.xml.rels', rels([['rId1', 'slideMaster', 'slideMasters/slideMaster1.xml'], ['rId2', 'theme', 'theme/theme1.xml']].concat(defs.map((d, i) => [`rId${i + 3}`, 'slide', `slides/slide${i + 1}.xml`]))));
+    add('ppt/slideMasters/slideMaster1.xml', `${HEAD}<p:sldMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>${tree('')}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="3000"/></a:lvl1pPr></p:titleStyle><p:bodyStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:bodyStyle><p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>`);
+    add('ppt/slideMasters/_rels/slideMaster1.xml.rels', rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['rId2', 'theme', '../theme/theme1.xml']]));
+    add('ppt/slideLayouts/slideLayout1.xml', `${HEAD}<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="Blank">${tree('')}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`);
+    add('ppt/slideLayouts/_rels/slideLayout1.xml.rels', rels([['rId1', 'slideMaster', '../slideMasters/slideMaster1.xml']]));
+    const clr = (tag, v) => `<a:${tag}><a:srgbClr val="${v}"/></a:${tag}>`, three = (x) => x + x + x;
+    const fonts = (tag) => `<a:${tag}><a:latin typeface="${font}"/><a:ea typeface=""/><a:cs typeface=""/></a:${tag}>`;
+    add('ppt/theme/theme1.xml', `${HEAD}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Change plan"><a:themeElements><a:clrScheme name="Brand">${clr('dk1', DARK)}${clr('lt1', 'FFFFFF')}${clr('dk2', INK)}${clr('lt2', 'F4F4F4')}${clr('accent1', MAIN)}${clr('accent2', ACC)}${clr('accent3', GREY)}${clr('accent4', '8A8A8A')}${clr('accent5', 'B3261E')}${clr('accent6', '0A7D33')}${clr('hlink', INK)}${clr('folHlink', GREY)}</a:clrScheme><a:fontScheme name="Brand">${fonts('majorFont')}${fonts('minorFont')}</a:fontScheme><a:fmtScheme name="Plain"><a:fillStyleLst>${three('<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>')}</a:fillStyleLst><a:lnStyleLst>${three('<a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>')}</a:lnStyleLst><a:effectStyleLst>${three('<a:effectStyle><a:effectLst/></a:effectStyle>')}</a:effectStyleLst><a:bgFillStyleLst>${three('<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>')}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`);
+    defs.forEach((draw, i) => {
+      const s = { id: 1, xml: [], pic: false };
+      draw(s, i + 1, total);
+      add(`ppt/slides/slide${i + 1}.xml`, `${HEAD}<p:sld ${NS}><p:cSld>${tree(s.xml.join(''))}</p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`);
+      add(`ppt/slides/_rels/slide${i + 1}.xml.rels`, rels([['rId1', 'slideLayout', '../slideLayouts/slideLayout1.xml']].concat(s.pic ? [['rId2', 'image', `../media/logo.${logo.ext}`]] : [])));
+    });
+    if (logo) files.push([`ppt/media/logo.${logo.ext}`, logo.u8]);
+    return zipStore(files, PPTX_MIME);
   }
   // Settings > Management report: the logo, the color pickers and the three ways to fill them in.
   function wireBrand(view) {

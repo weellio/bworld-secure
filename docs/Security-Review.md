@@ -110,6 +110,7 @@ An administrator can set a logo, two colors, a font and a few words on writing s
 | Brand guide | The pasted text (at most 20,000 characters) goes to the AI model of **Settings > AI help** in one request. It needs AI help switched on. The text is not saved. A color that the model names but the text does not hold is marked for the administrator. |
 | Writing style | The words in **How the organization writes** (at most 300 characters) are sent with each plan and runbook request. The organization name and the logo are never sent to the AI model. |
 | In the documents | Colors are checked as `#rrggbb` and the font comes from a fixed list, so no free text reaches a style sheet. The downloaded documents hold no script. |
+| The slides | The PowerPoint file is written by the page in the browser, with no library and no request. It holds text boxes, plain shapes and the logo. It holds no macro, no link and no outside reference. Text from the AI model is written as text, with XML characters escaped. |
 
 ## Optional API
 

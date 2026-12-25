@@ -398,7 +398,7 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 2. Tick **Switch on AI help** and select **Save**.
 3. Select **Run now**, and wait for the run to finish.
 4. Open **Fix first** and select the action you want to repair. Or open one vulnerability.
-5. Select **Write a plan**. Read it. **Copy the plan** gives plain text. **Download the plan** saves a document with your logo and colors, and lines for the approval signatures.
+5. Select **Write a plan**. Read it. **Copy the plan** gives plain text. **Download the plan** saves a document with your logo and colors, and lines for the approval signatures. **Download the slides** saves the same plan as a PowerPoint file for the approval meeting.
 6. When the change is approved, select **Write the runbook**.
 7. **Copy the runbook** or **Download the runbook** for the technicians. The download is a document with your logo, the commands and a check box for each **Done when** line.
 
@@ -415,6 +415,23 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 | Can it change a device? | No. It writes text. A person runs each step. |
 | Is the text always right? | No. An AI model can be wrong. Check each command and each version against the vendor advisory before you use it. |
 | Does each view cost money? | No. A plan and a runbook are saved in `data\ai-notes.json` and shown again. **Write it again** asks the model again. |
+
+### The plan as slides
+
+![Six slides made from one plan, with a made-up company logo and colors](docs/img/plan-slides.png)
+
+**Download the slides** makes a PowerPoint file from the plan. It has the same words as the plan, so nothing new is asked of the AI model.
+
+| Slide | What is on it |
+|---|---|
+| Cover | Your logo, the organization name, the action and the date |
+| Summary | The request in a few lines, and the numbers of the scan: devices, vulnerabilities, known exploited |
+| Why it matters | The reason, and what helps until the change is done |
+| What will be done | The steps. More than six steps go on a second slide |
+| What to expect | What people will notice, the restart, what can go wrong, and how it is undone |
+| Approval | When it worked, and lines for the signatures |
+
+Every text is a normal text box, so you can edit the file in PowerPoint. The file is made in the browser.
 
 A runbook is refused when a step has no result, or when the Test, Roll out or Check part is missing. Select **Write the runbook again**, or use a larger model. With one device, the Test part is left out.
 

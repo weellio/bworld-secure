@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.dom.minidom
+import zipfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -415,6 +417,18 @@ def page_checks(p):
     check('the plan document has the findings, the steps, the way back and the approval lines', cve in saved and '12 devices: 2 servers and 10 workstations' in saved and '<li>Deploy it.</li>' in saved and 'Put the old version back.' in saved and 'Approved by' in saved)
     check('the plan document needs nothing from the web', 'http://' not in saved and 'https://' not in saved and '<script' not in saved)
     with pg.expect_download() as dl:
+        pg.click('#aiBox [data-aiout="slides"]')
+    deck = zipfile.ZipFile(dl.value.path())
+    names = deck.namelist()
+    for n in names:
+        if n.endswith(('.xml', '.rels')):
+            xml.dom.minidom.parseString(deck.read(n))
+    slides = [deck.read(n).decode('utf-8') for n in sorted(names) if n.startswith('ppt/slides/slide')]
+    check('the plan downloads as a slide deck', dl.value.suggested_filename == cve + '-plan.pptx' and deck.testzip() is None and names[0] == '[Content_Types].xml' and 'ppt/presentation.xml' in names and len(slides) >= 5)
+    alltext = ' '.join(slides)
+    check('the slides have the cover, the findings, the steps and the approval lines', '<a:t>Change plan</a:t>' in slides[0] and cve in slides[0] and '<a:t>12</a:t>' in alltext and '<a:t>Deploy it.</a:t>' in alltext and 'Put the old version back.' in alltext and '<a:t>Approved by</a:t>' in slides[-1])
+    check('the slides without a brand have no picture', not any(n.startswith('ppt/media/') for n in names) and '<p:pic>' not in alltext)
+    with pg.expect_download() as dl:
         pg.click('#aiBox [data-aiout="save"]')
     saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
     check('the runbook document has the parts, the commands and the results', '<h1>Runbook</h1>' in saved and '<h2>3. Roll out</h2>' in saved and 'class="rpt-cmd">setup.exe /S &lt;b id=' in saved and '<b>Result:</b> The Undo step worked.' in saved and '<h2>Done when</h2>' in saved)
@@ -463,6 +477,11 @@ def page_checks(p):
         pg.click('#aiBox [data-aiout="saveplan"]')
     saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
     check('the plan document has the logo, the name and the colors', ('<img class="rpt-logo" src="' + logo) in saved and 'Contoso Test' in saved and '#aa0011' in saved and 'font-family:Georgia' in saved)
+    with pg.expect_download() as dl:
+        pg.click('#aiBox [data-aiout="slides"]')
+    deck = zipfile.ZipFile(dl.value.path())
+    first = deck.read('ppt/slides/slide1.xml').decode('utf-8')
+    check('the slides have the logo, the name, the colors and the font', 'ppt/media/logo.png' in deck.namelist() and '<p:pic>' in first and 'CONTOSO TEST' in first and 'srgbClr val="AA0011"' in first and 'typeface="Georgia"' in first and 'srgbClr val="00AA55"' in deck.read('ppt/slides/slide2.xml').decode('utf-8'))
     pg.unroute('**/api/settings')
     pg.unroute('**/api/ai*')
     pg.evaluate("() => { location.hash = '#/vulns'; }")
