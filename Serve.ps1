@@ -465,14 +465,18 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             return
         }
         '^/api/ai$' {
-            # The plan and the runbook of one CVE. A POST asks the AI model to write one. Only public CVE facts are sent.
+            # The plan and the runbook of one CVE, or of one Fix first action. A POST asks the AI model to write one, from what the last run found.
             try {
                 if ($method -eq 'POST') {
                     $b = Read-VdBody $Ctx
-                    $id = ([string]$b['cve']).Trim()
+                    $id = if ($b['fix']) { 'fix:' + ([string]$b['fix']).Trim() } else { ([string]$b['cve']).Trim() }
                     Start-VdAiJob $Cfg (Get-VdQueryModel) $id ([string]$b['kind'])
-                } else { $id = ([string]$req.QueryString['cve']).Trim() }
-                Send-VdJson $Ctx 200 (Get-VdAiState $Cfg $id)
+                } elseif ($req.QueryString['fix']) { $id = 'fix:' + ([string]$req.QueryString['fix']).Trim() }
+                else { $id = ([string]$req.QueryString['cve']).Trim() }
+                # The results are read only when there is a plan to compare, or one can be asked for.
+                $qm = $null
+                if ($Cfg.Ai.Enabled -or (Get-VdAiNote (Get-VdAiNoteKey $id))) { try { $qm = Get-VdQueryModel } catch { $qm = $null } }
+                Send-VdJson $Ctx 200 (Get-VdAiState $Cfg $id $qm)
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

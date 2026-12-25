@@ -67,7 +67,7 @@
         <li><b>Which CVEs are on my devices?</b><span>Every CVE, with the number of devices and who found it.</span></li>
         <li><b>What do I fix first?</b><span>A work list ranked by the devices with a known exploited CVE.</span></li>
         <li><b>Where do I get the fix?</b><span>The exact KB or version, download links and install steps.</span></li>
-        <li><b>How do I fix this one?</b><span>Ask for a plan, then a runbook with a clear result for every step.</span></li>
+        <li><b>How do I fix this one?</b><span>Pick it on Fix first. Get a plan for approval, then a runbook with a clear result for every step.</span></li>
         <li><b>Is a device really patched?</b><span>The Live check asks devices directly and compares the answer with the inventory.</span></li>
         <li><b>Which devices did a tool miss?</b><span>Devices missing from Defender, unsupported Windows versions and devices not seen lately.</span></li>
         <li><b>What changed since the last run?</b><span>Alerts by severity, with an option to send them to a SIEM.</span></li>
@@ -81,23 +81,23 @@
   <section>
     <div class="wrap">
       <h2>A plan, then a runbook</h2>
-      <p class="sub">Open a CVE and ask for help. An AI model you choose writes the fix for that one vulnerability.</p>
+      <p class="sub">Run the scan. Pick what you want to repair. An AI model you choose then writes for what the scan found on your devices.</p>
       <div class="pair">
         <dl>
           <dt>Plan</dt>
-          <dd>The short answer. What to do, a stopgap until the fix is in, and whether to expect a restart.</dd>
+          <dd>For the managers who approve the change. What the scan found, why it matters, what people will notice, and how it is undone. No commands. Copy it into the change request.</dd>
           <dt>Runbook</dt>
-          <dd>Five parts: prepare, test on one device, roll out, check and undo. Each step states the result you should see. Copy it or download it for a change request.</dd>
+          <dd>For the technicians who do the work. Five parts: prepare, test on one device, roll out, check and undo. Each step states the result you should see.</dd>
           <dt>Your model</dt>
           <dd>Use a local model through Ollama or LM Studio, or Claude with your own key. With a local model, the question stays on your network.</dd>
           <dt>What the model gets</dt>
-          <dd>Public facts about the CVE and the fix. No device names, no user names and no counts.</dd>
+          <dd>The product, the installed versions and the device counts from your scan, plus public facts about the CVEs. No device names and no user names.</dd>
           <dt>What it cannot do</dt>
           <dd>It changes nothing, and it does not decide what is vulnerable. The device counts still come from the run.</dd>
         </dl>
         <figure class="shot">
-          <img src="/bworld-secure/img/ai-runbook.png" alt="A plan and the first parts of a runbook for a Chrome vulnerability" width="1492" height="1895" loading="lazy">
-          <figcaption>Written by a 14B local model on a desktop PC in about a minute. Demo data.</figcaption>
+          <img src="/bworld-secure/img/ai-runbook.png" alt="A plan for approval and the start of a runbook, written for 68 devices with an old Google Chrome" width="1262" height="1655" loading="lazy">
+          <figcaption>Written after the scan found Chrome on 68 devices. A 14B local model on a desktop PC took about 80 seconds. Demo data.</figcaption>
         </figure>
       </div>
     </div>

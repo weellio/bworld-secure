@@ -85,13 +85,14 @@ Off by default. When on, Bworld Secure reads the uninstall registry keys and the
 
 ## Optional AI help
 
-AI help writes a plan and a runbook for one CVE. It is off by default and runs only when an administrator selects **Write a plan** or **Write the runbook** on a vulnerability page.
+AI help writes a plan and a runbook for one Fix first action or one CVE, from what the last run found. It is off by default and runs only when an administrator selects **Write a plan** or **Write the runbook**.
 
 | Topic | Detail |
 |---|---|
 | Where it connects | The address in **Settings > AI help**: a local model on your network, an OpenAI-type address, or `api.anthropic.com` for Claude. One HTTPS POST for each plan or runbook. |
-| What is sent | The CVE ID, title, description, severity, CISA action, product name, installed and fixed version, update number, and "SCCM" or "Intune" as roll-out tools. |
-| What is not sent | Device names, user names, device counts, the organization name, settings and secrets. The code that builds the request is `Get-VdAiFacts` in `lib\Ai.ps1`. |
+| What is sent | The findings of the run as counts: product name, installed and fixed version, update number, number of devices, number of servers, Windows version names, and the source that lists them (such as "SCCM 40"). Also the CVE ID, title, description, severity and CISA action, and "SCCM" or "Intune" as roll-out tools. |
+| What is not sent | Device names, user names, serial numbers, sites, departments, the organization name, settings and secrets. The code that builds the request is `Get-VdAiFacts` in `lib\Ai.ps1`. |
+| Local or cloud | With a local model the request stays on your network. With a cloud model, the counts and versions above leave it. |
 | The key | Encrypted like the other secrets. It goes in a header to the AI address only. A redirect is not followed. A key over plain `http://` to another computer is refused. |
 | What comes back | Text. It is cut to a fixed shape and size, saved in `data\ai-notes.json`, and shown as text. It is never run, and it never changes a count or a match. |
 | Risk | The text can be wrong. Each plan and runbook says which model wrote it, and tells the reader to check it against the vendor advisory. |

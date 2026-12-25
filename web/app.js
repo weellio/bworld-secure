@@ -1284,45 +1284,74 @@
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
     if ($('#cDetectVbs', view)) $('#cDetectVbs', view).addEventListener('click', () => detectDownloadVbs(v, detectRules(v)));
     resultsWire(v, view);
-    aiWire(v, view);
+    aiWire({ key: v.id, ask: { cve: v.id }, name: v.id, title: v.t || '', file: v.id, n: AGG.count[v.i] || 0 }, $('#aiBox', view));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
       rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
   }
 
-  // ------------------------------------------------------------------ AI help: the plan and the runbook of one CVE
-  // The AI model writes text from public CVE facts. The counts on this page still come from the last run.
-  const AI = { id: '', st: null, timer: 0 };
+  // ------------------------------------------------------------------ AI help: the plan and the runbook
+  // First the run finds what is wrong. Then a plan is written for one thing to repair: a Fix first action, or one CVE.
+  // The plan is for the managers who approve the change. The runbook is for the technicians who do it.
+  // The numbers come from the run. The AI model writes the words.
+  const AIS = new Map();
   const aiStamp = (x) => `Written by ${esc(x.model || 'the AI model')} on ${esc(String(x.at || '').slice(0, 10))}.`;
   const AI_RESTART = { yes: 'Needed', no: 'Not needed', unknown: 'Check the vendor advisory' };
+  const aiCount = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
+  // What the run found, in one line. From the numbers that the server kept with the plan.
+  function aiScope(b) {
+    if (!b) return '';
+    const parts = [];
+    if (b.devices) parts.push(b.servers && b.servers < b.devices ? `${aiCount(b.devices, 'device', 'devices')}: ${aiCount(b.servers, 'server', 'servers')} and ${aiCount(b.devices - b.servers, 'workstation', 'workstations')}`
+      : `${aiCount(b.devices, b.servers ? 'server' : 'device', b.servers ? 'servers' : 'devices')}`);
+    if (b.possible) parts.push(`${aiCount(b.possible, 'possible match', 'possible matches')} to check`);
+    if (b.cves) parts.push(`${aiCount(b.cves, 'vulnerability', 'vulnerabilities')}${b.kev ? `, ${fmt(b.kev)} known exploited` : ''}`);
+    if ((b.sources || []).length) parts.push(`Listed by ${b.sources.join(', ')}`);
+    return parts.join('. ') + (b.run ? `. Run of ${String(b.run).slice(0, 10)}.` : '.');
+  }
+  const AI_PLAN_LINES = [['why', 'Why'], ['impact', 'What people will notice'], ['watch', 'What can go wrong'], ['rollback', 'How it is undone'], ['workaround', 'Until it is done'], ['success', 'It worked when']];
   function aiPlanHtml(p) {
-    return `<div class="fixbox ai" id="aiPlan"><div class="what">Plan</div><div>${esc(p.summary)}</div>
-      <ol class="steps">${(p.steps || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
-      ${p.workaround ? `<div class="ai-line"><b>Until it is fixed:</b> ${esc(p.workaround)}</div>` : ''}
+    const scope = aiScope(p.basis);
+    const line = (k, label) => (p[k] ? `<div class="ai-line"><b>${label}:</b> ${esc(p[k])}</div>` : '');
+    return `<div class="fixbox ai ai-plan"><div class="what">Plan, for approval</div><div>${esc(p.summary)}</div>
+      ${scope ? `<div class="ai-line"><b>What the run found:</b> ${esc(scope)}</div>` : ''}
+      ${line('why', 'Why')}
+      <div class="ai-line"><b>What will be done:</b></div><ol class="steps">${(p.steps || []).map((s) => `<li>${esc(s)}</li>`).join('')}</ol>
+      ${line('impact', 'What people will notice')}
       <div class="ai-line"><b>Restart:</b> ${esc(AI_RESTART[p.restart] || AI_RESTART.unknown)}</div>
-      ${p.watch ? `<div class="ai-line"><b>Watch for:</b> ${esc(p.watch)}</div>` : ''}
+      ${AI_PLAN_LINES.slice(2).map(([k, l]) => line(k, l)).join('')}
       <div class="sub">${aiStamp(p)} Check it against the vendor advisory before you act.</div></div>`;
   }
-  const aiDoneLine = (v, n) => `Bworld Secure lists no device for ${v.id} after the next run. Now: ${fmt(n)} ${n === 1 ? 'device' : 'devices'}.`;
-  function aiRunbookHtml(rb, v, n) {
-    return `<div class="fixbox ai" id="aiRunbook"><div class="what">Runbook</div>${rb.goal ? `<div>${esc(rb.goal)}</div>` : ''}
+  const aiDoneLine = (T) => `Bworld Secure lists no device for ${T.name} after the next run. Now: ${fmt(T.n)} ${T.n === 1 ? 'device' : 'devices'}.`;
+  function aiRunbookHtml(rb, T) {
+    return `<div class="fixbox ai ai-runbook"><div class="what">Runbook, for the technicians</div>${rb.goal ? `<div>${esc(rb.goal)}</div>` : ''}
       ${(rb.phases || []).map((ph, i) => `<h4 class="ai-ph">${i + 1}. ${esc(ph.name)}</h4><ol class="steps">${(ph.steps || []).map((s) =>
         `<li>${esc(s.do)}${s.cmd ? `<div>${cmd(s.cmd)}</div>` : ''}<div class="ai-res"><b>Result:</b> ${esc(s.result)}</div></li>`).join('')}</ol>`).join('')}
-      <h4 class="ai-ph">Done when</h4><ul class="ai-done">${(rb.done || []).map((d) => `<li>${esc(d)}</li>`).join('')}<li>${esc(aiDoneLine(v, n))}</li></ul>
+      <h4 class="ai-ph">Done when</h4><ul class="ai-done">${(rb.done || []).map((d) => `<li>${esc(d)}</li>`).join('')}<li>${esc(aiDoneLine(T))}</li></ul>
       <div class="sub">${aiStamp(rb)} Check each command before you run it.</div></div>`;
   }
+  // The plan as plain text, for a change request.
+  function aiPlanLines(p) {
+    const L = [p.summary, ''], scope = aiScope(p.basis);
+    if (scope) L.push(`What the run found: ${scope}`);
+    if (p.why) L.push(`Why: ${p.why}`);
+    L.push('', 'What will be done:');
+    (p.steps || []).forEach((s, i) => L.push(`${i + 1}. ${s}`));
+    L.push('');
+    if (p.impact) L.push(`What people will notice: ${p.impact}`);
+    L.push(`Restart: ${AI_RESTART[p.restart] || AI_RESTART.unknown}`);
+    for (const [k, l] of AI_PLAN_LINES.slice(2)) if (p[k]) L.push(`${l}: ${p[k]}`);
+    return L;
+  }
+  function aiPlanText(T, st) {
+    const p = st.plan;
+    return [`# Plan: ${T.name}`, T.title || '', ''].concat(aiPlanLines(p), ['', `Written by ${p.model || 'an AI model'} on ${String(p.at || '').slice(0, 10)}. Check it against the vendor advisory before you act.`]).join('\r\n');
+  }
   // The runbook as plain text, to paste into a change request or to save as a file.
-  function aiRunbookText(v, st, n) {
-    const p = st.plan, rb = st.runbook, L = [`# Runbook for ${v.id}`, v.t || '', ''];
+  function aiRunbookText(T, st) {
+    const p = st.plan, rb = st.runbook, L = [`# Runbook for ${T.name}`, T.title || '', ''];
     if (rb.goal) L.push(`Goal: ${rb.goal}`, '');
-    if (p) {
-      L.push('## Plan', p.summary, '');
-      (p.steps || []).forEach((s, i) => L.push(`${i + 1}. ${s}`));
-      if (p.workaround) L.push('', `Until it is fixed: ${p.workaround}`);
-      L.push(`Restart: ${AI_RESTART[p.restart] || AI_RESTART.unknown}`);
-      if (p.watch) L.push(`Watch for: ${p.watch}`);
-      L.push('');
-    }
+    if (p) { L.push('## Plan'); for (const x of aiPlanLines(p)) L.push(x); L.push(''); }
     (rb.phases || []).forEach((ph, i) => {
       L.push(`## ${i + 1}. ${ph.name}`);
       (ph.steps || []).forEach((s, k) => { L.push(`${k + 1}. ${s.do}`); if (s.cmd) L.push(`   Command: ${s.cmd}`); L.push(`   Result: ${s.result}`); });
@@ -1330,54 +1359,64 @@
     });
     L.push('## Done when');
     for (const d of rb.done || []) L.push(`- ${d}`);
-    L.push(`- ${aiDoneLine(v, n)}`, '', `Written by ${rb.model || 'an AI model'} on ${String(rb.at || '').slice(0, 10)}. Check each command before you run it.`);
+    L.push(`- ${aiDoneLine(T)}`, '', `Written by ${rb.model || 'an AI model'} on ${String(rb.at || '').slice(0, 10)}. Check each command before you run it.`);
     return L.join('\r\n');
   }
-  function aiBoxHtml(v, st, n) {
+  const AI_STALE = { changed: 'The last run found something else than this plan was written for. Write the plan again.', gone: 'The last run lists no device for this any more.' };
+  function aiBoxHtml(T, st) {
     if (!st) return '';
     const head = '<h3 class="detect-h">Plan and runbook</h3>';
-    if (!st.enabled && !st.plan) return `${head}<div class="help">An AI model can write a plan for this vulnerability, and then a step-by-step runbook. <a href="#/settings">Switch on AI help in Settings</a>.</div>`;
+    if (!st.enabled && !st.plan) return `${head}<div class="help">An AI model can write a plan for approval from what the run found, and then a runbook for the technicians. <a href="#/settings">Switch on AI help in Settings</a>.</div>`;
     const busy = st.busy ? `<div class="ai-busy" role="status">The AI model is writing the ${esc(st.busy)}. A local model can take a few minutes.</div>` : '';
     const err = st.error && !st.busy ? `<div class="ai-err" role="alert">${esc(st.error)}</div>` : '';
-    const can = st.enabled && !st.busy;
+    const stale = st.plan && st.stale && !st.busy ? `<div class="ai-err" role="status">${esc(AI_STALE[st.stale] || '')}</div>` : '';
+    const can = st.enabled && !st.busy && st.stale !== 'gone';
     const btn = (kind, label) => `<button class="ghost" type="button" data-ai="${kind}">${label}</button>`;
     let acts = '';
-    if (can && !st.plan) acts = `${btn('plan', 'Write a plan')} <span class="sub">Sends the public facts of this CVE to ${esc(st.model || 'the AI model')}. No device names.</span>`;
+    if (can && !st.plan) acts = `${btn('plan', 'Write a plan')} <span class="sub">Sends what the run found to ${esc(st.model || 'the AI model')}: the product, the versions and the device counts. No device names.</span>`;
+    else if (can && st.stale) acts = btn('plan', 'Write the plan again');
     else if (can && !st.runbook) acts = `${btn('runbook', 'Write the runbook')} ${btn('plan', 'Write the plan again')}`;
     else if (can) acts = `${btn('runbook', 'Write the runbook again')} ${btn('plan', 'Write the plan again')}`;
-    const out = st.runbook ? '<button class="ghost" type="button" id="aiCopy">Copy the runbook</button> <button class="ghost" type="button" id="aiSave">Download the runbook</button> <span class="muted copymsg" id="aiMsg" aria-live="polite"></span>' : '';
-    return `${head}${st.plan ? aiPlanHtml(st.plan) : ''}${st.runbook ? aiRunbookHtml(st.runbook, v, n) : ''}${busy}${err}
+    const out = (st.plan ? '<button class="ghost" type="button" data-aiout="copyplan">Copy the plan</button> <button class="ghost" type="button" data-aiout="saveplan">Download the plan</button> ' : '')
+      + (st.runbook ? '<button class="ghost" type="button" data-aiout="copy">Copy the runbook</button> <button class="ghost" type="button" data-aiout="save">Download the runbook</button> ' : '')
+      + (st.plan ? '<span class="muted copymsg ai-msg" aria-live="polite"></span>' : '');
+    return `${head}${st.plan ? aiPlanHtml(st.plan) : ''}${st.runbook ? aiRunbookHtml(st.runbook, T) : ''}${stale}${busy}${err}
       ${out ? `<div class="actions">${out}</div>` : ''}${acts ? `<div class="actions">${acts}</div>` : ''}`;
   }
-  function aiWire(v, view) {
-    const box = $('#aiBox', view);
+  // T: what the plan is for. { key, ask: {cve} or {fix}, name, title, file, n }
+  function aiWire(T, box) {
     if (!box) return;
-    const n = AGG.count[v.i] || 0;
-    const here = () => state.cveFor === v.id && document.body.contains(box);
+    let timer = 0;
+    const here = () => document.body.contains(box);
+    const q = Object.keys(T.ask).map((k) => `${k}=${encodeURIComponent(T.ask[k])}`).join('&');
     const paint = () => {
-      box.innerHTML = aiBoxHtml(v, AI.st, n);
+      const st = AIS.get(T.key);
+      box.innerHTML = aiBoxHtml(T, st);
       $$('[data-ai]', box).forEach((b) => b.addEventListener('click', () => {
         const kind = b.dataset.ai;
-        if (kind === 'plan' && AI.st && AI.st.runbook && !window.confirm('A new plan removes the runbook, because the runbook was written for the old plan. Write a new plan?')) return;
-        load({ cve: v.id, kind });
+        if (kind === 'plan' && st && st.runbook && !window.confirm('A new plan removes the runbook, because the runbook was written for the old plan. Write a new plan?')) return;
+        load(Object.assign({ kind }, T.ask));
       }));
-      if ($('#aiCopy', box)) $('#aiCopy', box).addEventListener('click', async () => {
-        let ok = false; try { await navigator.clipboard.writeText(aiRunbookText(v, AI.st, n)); ok = true; } catch (e) { ok = false; }
-        $('#aiMsg', box).textContent = ok ? 'Copied.' : 'Could not copy. Use Download the runbook.';
-      });
-      if ($('#aiSave', box)) $('#aiSave', box).addEventListener('click', () => saveFile(`${v.id}-runbook.txt`, new Blob(['\ufeff' + aiRunbookText(v, AI.st, n)], { type: 'text/plain' })));
+      $$('[data-aiout]', box).forEach((b) => b.addEventListener('click', async () => {
+        const what = b.dataset.aiout, plan = what.endsWith('plan');
+        const text = plan ? aiPlanText(T, st) : aiRunbookText(T, st);
+        if (what.startsWith('save')) { saveFile(`${T.file}-${plan ? 'plan' : 'runbook'}.txt`, new Blob(['\ufeff' + text], { type: 'text/plain' })); return; }
+        let ok = false; try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; }
+        $('.ai-msg', box).textContent = ok ? 'Copied.' : 'Could not copy. Use Download.';
+      }));
     };
     const load = async (post) => {
-      clearTimeout(AI.timer);
-      const r = await api(post ? '/api/ai' : `/api/ai?cve=${encodeURIComponent(v.id)}`, post);
+      clearTimeout(timer);
+      const r = await api(post ? '/api/ai' : `/api/ai?${q}`, post);
       if (!here()) return;
-      if (r && r.ok) { AI.id = v.id; AI.st = r; }
-      else if (AI.id === v.id && AI.st) AI.st = Object.assign({}, AI.st, { error: (r && r.error) || 'The page got no answer.', busy: '' });
-      else { AI.id = v.id; AI.st = { enabled: true, error: (r && r.error) || 'The page got no answer.', busy: '' }; }
+      const cur = AIS.get(T.key);
+      if (r && r.ok) AIS.set(T.key, r);
+      else if (cur) AIS.set(T.key, Object.assign({}, cur, { error: (r && r.error) || 'The page got no answer.', busy: '' }));
+      else AIS.set(T.key, { enabled: true, error: (r && r.error) || 'The page got no answer.', busy: '' });
       paint();
-      if (AI.st.busy) AI.timer = setTimeout(() => { if (here()) load(); }, 2500);
+      if (AIS.get(T.key).busy) timer = setTimeout(() => { if (here()) load(); }, 2500);
     };
-    if (AI.id === v.id && AI.st) paint(); else { AI.id = ''; AI.st = null; }
+    if (AIS.get(T.key)) paint();
     load();
   }
 
@@ -1653,6 +1692,7 @@
         ${winOs ? whereHtml(ids.map((x) => M.devices[x])) : ''}
         ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb ? deployHtml(rep.kb, null) : ''}
         ${rep ? fixGuide(rep, cves.length ? cves[0].id : '') : ''}
+        ${SERVER && !SNAP ? `<div class="ai-fix" data-aifix="${i}"></div>` : ''}
         ${cveLinks ? `<div class="sub">Vulnerabilities it fixes: ${cveLinks}${cves.length > 5 ? `, and ${fmt(cves.length - 5)} more` : ''}</div>` : ''}
       </div>`;
       return `<tr data-plan="${i}"><td class="num">${i + 1}</td><td><details class="plan-item"><summary>${esc(a.label)}</summary>${body}</details></td>
@@ -1693,6 +1733,16 @@
     wireMore(view, () => renderPlan(view));
     $('#planSort').addEventListener('change', (e) => { state.planSort = e.target.value; renderPlan(view); });
     $$('[data-planset]', view).forEach((b) => b.addEventListener('click', () => { const s = PLANSETS[+b.dataset.planset]; if (s) showDevices(s.label, s.ids); }));
+    // The plan and the runbook of an action are asked for when the action is opened.
+    $$('.ai-fix', view).forEach((box) => {
+      const a = shown[+box.dataset.aifix], det = box.closest('details');
+      if (!a || !det) return;
+      const T = { key: 'fix:' + a.key, ask: { fix: a.key }, name: a.label, title: `${fmt(a.nDev)} ${a.nDev === 1 ? 'device' : 'devices'}, ${fmt(a.nCve)} ${a.nCve === 1 ? 'vulnerability' : 'vulnerabilities'}`,
+        file: 'fix-' + a.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60), n: a.nDev };
+      let wired = false;
+      const go = () => { if (det.open && !wired) { wired = true; aiWire(T, box); } };
+      det.addEventListener('toggle', go); go();
+    });
   }
 
   function renderProducts(view) {
@@ -2284,7 +2334,7 @@ body.rpt-doc{margin:28px;background:#fff}
       { k: 'RatePerMinute', label: 'Requests each minute, for each key', type: 'number', help: 'Default 120. More than this gets the answer "too many requests".' },
     ], tests: [['apisetup', 'Set up the network address']] },
     { sec: 'Ai', title: 'AI help', fields: [
-      { k: 'Enabled', label: 'Switch on AI help', type: 'bool', help: 'Adds a Plan and a Runbook to each vulnerability page, written by the AI model below. Only public facts of the CVE are sent: its text, the product, the fixed version and the update. No device name, user name or device count is sent.' },
+      { k: 'Enabled', label: 'Switch on AI help', type: 'bool', help: 'Adds a Plan and a Runbook to each Fix first action and each vulnerability page, written by the AI model below from what the last run found. The plan is for the managers who approve the change. The runbook is for the technicians. Sent: the product, the installed and fixed versions, the device counts and the public facts of the CVEs. Never sent: a device name, a user name or a serial number.' },
       { k: 'Provider', label: 'AI model from', type: 'select', options: [['Compatible', 'Local or OpenAI-type address'], ['Anthropic', 'Claude (Anthropic)']], help: 'A local model keeps everything on your own network.' },
       { k: 'Address', label: 'Address', type: 'text', help: 'Not used for Claude. Examples: http://localhost:11434/v1 for Ollama, http://localhost:1234/v1 for LM Studio.' },
       { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows, such as llama3.1. Leave it empty for Claude to use claude-opus-5-5.' },

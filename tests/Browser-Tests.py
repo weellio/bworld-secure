@@ -377,7 +377,9 @@ def page_checks(p):
     check('a vulnerability page has the Plan and runbook box', 'Switch on AI help in Settings' in t or 'Write a plan' in t or 'Plan' in t)
     made = {'ok': True, 'enabled': True, 'model': 'test-model', 'busy': '', 'error': '', 'errorKind': '',
             'plan': {'summary': 'Old versions let an attacker run code. Update to the fixed version.', 'steps': ['Get the fixed version.', 'Test it.', 'Deploy it.'],
-                     'workaround': 'Block the app at the firewall.', 'restart': 'no', 'watch': 'Add-ins can stop.', 'at': '2099-01-02T03:04:05Z', 'model': 'test-model'},
+                     'workaround': 'Block the app at the firewall.', 'restart': 'no', 'watch': 'Add-ins can stop.', 'at': '2099-01-02T03:04:05Z', 'model': 'test-model',
+                     'why': 'A break-in stops the order desk.', 'impact': 'The app closes once.', 'rollback': 'Put the old version back.', 'success': 'No device runs the old version.',
+                     'basis': {'key': 'k', 'run': '2099-01-01T00:00:00Z', 'devices': 12, 'servers': 2, 'possible': 0, 'sources': ['SCCM 12']}},
             'runbook': {'goal': 'Every device runs the fixed version.', 'at': '2099-01-02T03:05:05Z', 'model': 'test-model', 'done': ['No device reports the old version.'],
                         'phases': [{'name': n, 'steps': [{'do': 'Do the %s step.' % n, 'cmd': 'setup.exe /S <b id="aiInject">x</b>' if n == 'Roll out' else '', 'result': 'The %s step worked.' % n}]}
                                    for n in ['Prepare', 'Test on one device', 'Roll out', 'Check', 'Undo']]}}
@@ -393,24 +395,49 @@ def page_checks(p):
     pg.evaluate("() => { location.hash = '#/vulns'; }")
     pg.wait_for_selector('#vulnList tr[data-cve]')
     pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
-    pg.wait_for_selector('#aiRunbook', timeout=8000)
+    pg.wait_for_selector('#aiBox .ai-runbook', timeout=8000)
     t = pg.inner_text('#aiBox')
-    check('the plan shows its summary, steps, workaround and restart', 'Old versions let an attacker run code' in t and 'Deploy it.' in t and 'Until it is fixed:' in t and 'Restart: Not needed' in t)
+    check('the plan shows its summary, steps, workaround and restart', 'Old versions let an attacker run code' in t and 'Deploy it.' in t and 'Until it is done:' in t and 'Restart: Not needed' in t)
+    check('the plan is for approval: why, what people notice, how it is undone, when it worked', 'Plan, for approval' in t and 'Why: A break-in stops the order desk.' in t and 'What people will notice: The app closes once.' in t and 'How it is undone: Put the old version back.' in t and 'It worked when: No device runs the old version.' in t)
+    check('the plan shows what the run found, from the numbers of the run', 'What the run found: 12 devices: 2 servers and 10 workstations. Listed by SCCM 12. Run of 2099-01-01.' in t)
     check('the runbook shows its five parts in order', all(('%d. %s' % (i + 1, n)) in t for i, n in enumerate(['Prepare', 'Test on one device', 'Roll out', 'Check', 'Undo'])))
-    check('every runbook step shows its result', pg.evaluate("() => document.querySelectorAll('#aiRunbook .ai-res').length") == 5 and 'Result: The Check step worked.' in t)
+    check('every runbook step shows its result', pg.evaluate("() => document.querySelectorAll('#aiBox .ai-runbook .ai-res').length") == 5 and 'Result: The Check step worked.' in t)
     check('the runbook ends with a count from this tool', 'Done when' in t and ('Bworld Secure lists no device for %s after the next run. Now:' % cve) in t)
     check('text from the AI model is shown as text, never as page code', pg.query_selector('#aiInject') is None and 'setup.exe /S <b id="aiInject">x</b>' in t)
     check('the plan and the runbook say which model wrote them', 'Written by test-model on 2099-01-02.' in t)
-    check('the runbook can be copied and downloaded', pg.query_selector('#aiCopy') is not None and pg.query_selector('#aiSave') is not None)
+    check('the plan and the runbook can be copied and downloaded', all(pg.query_selector('#aiBox [data-aiout="%s"]' % k) is not None for k in ['copyplan', 'saveplan', 'copy', 'save']))
     with pg.expect_download() as dl:
-        pg.click('#aiSave')
+        pg.click('#aiBox [data-aiout="saveplan"]')
+    saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
+    check('the downloaded plan has the findings, the steps and the way back', ('# Plan: ' + cve) in saved and 'What the run found: 12 devices' in saved and '3. Deploy it.' in saved and 'How it is undone: Put the old version back.' in saved)
+    with pg.expect_download() as dl:
+        pg.click('#aiBox [data-aiout="save"]')
     saved = Path(dl.value.path()).read_text(encoding='utf-8-sig')
     check('the downloaded runbook has the plan, the parts, the commands and the results', ('# Runbook for ' + cve) in saved and '## Plan' in saved and '## 3. Roll out' in saved and 'Command: setup.exe /S' in saved and 'Result: The Undo step worked.' in saved and '## Done when' in saved)
     pg.click('#aiBox [data-ai="runbook"]')
     pg.wait_for_selector('#aiBox .ai-err', timeout=8000)
-    check('a refusal from the server is shown, and the plan stays', 'still writing for other vulnerabilities' in pg.inner_text('#aiBox .ai-err') and pg.query_selector('#aiPlan') is not None)
+    check('a refusal from the server is shown, and the plan stays', 'still writing for other vulnerabilities' in pg.inner_text('#aiBox .ai-err') and pg.query_selector('#aiBox .ai-plan') is not None)
     check('the request names the CVE and the kind, and nothing else', len(asked) == 1 and json.loads(asked[0]) == {'cve': cve, 'kind': 'runbook'})
+    made['stale'] = 'changed'
+    pg.evaluate("() => { location.hash = '#/vulns'; }")
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.wait_for_function("() => { const b = document.querySelector('#aiBox'); return b && b.innerText.includes('found something else'); }", timeout=8000)
+    check('a plan from older findings says so, and only a new plan can be asked for', pg.query_selector('#aiBox [data-ai="runbook"]') is None and pg.query_selector('#aiBox [data-ai="plan"]') is not None)
+    made['stale'] = ''
+    # Fix first: an action is what you pick to repair, so it gets the same plan and runbook.
+    pg.evaluate("() => { location.hash = '#/plan'; }")
+    pg.wait_for_selector('#planCard details.plan-item')
+    pg.click('#planCard details.plan-item summary')
+    pg.wait_for_selector('#planCard .ai-fix .ai-runbook', timeout=8000)
+    check('a Fix first action has the plan and the runbook', 'Plan, for approval' in pg.inner_text('#planCard .ai-fix') and 'Runbook, for the technicians' in pg.inner_text('#planCard .ai-fix'))
+    pg.click('#planCard .ai-fix [data-ai="runbook"]')
+    pg.wait_for_selector('#planCard .ai-fix .ai-err', timeout=8000)
+    last = json.loads(asked[-1])
+    check('the request for an action names the action and the kind, and nothing else', sorted(last.keys()) == ['fix', 'kind'] and last['kind'] == 'runbook' and '|' in last['fix'])
     pg.unroute('**/api/ai*')
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c) && !!document.querySelector('#cExport')", arg=cve)
     # Every fix must say how to get it with any tool, and must not judge by which tool patches.
     found = pg.evaluate("""() => {
           const out = { boxes: 0, ways: 0, sccm: 0, intune: 0, wsus: 0, old: 0, where: 0 };

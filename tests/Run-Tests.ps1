@@ -979,19 +979,51 @@ Assert-True  'runbook: a missing Check part is refused' ($threw -match "no 'Chec
 $threw = ''; try { [void](ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson.Replace('"done":["D1"]', '"done":[]'))) } catch { $threw = $_.Exception.Message }
 Assert-True  'runbook: no finish line is refused' ($threw -match 'finished')
 
-# What is sent holds the CVE and the fix, and nothing about the devices.
+# What is sent holds what the run found, as counts, and no name of a device or a person.
 $fvIdx = New-Object 'System.Collections.Generic.Dictionary[string,int]' ([StringComparer]::OrdinalIgnoreCase); $fvIdx['CVE-2099-0001'] = 0
 $fg0 = New-Object 'System.Collections.Generic.List[int]'; $fg0.Add(0); $fg0.Add(1)
 $fcg = New-Object 'System.Collections.Generic.List[int]'; $fcg.Add(0)
-$fm = @{ vIdx = $fvIdx; ids = @('CVE-2099-0001'); cnt = @(2); possGroups = @($null); cveGroups = @($fcg); gDevs = @($fg0)
+$fm = @{ vIdx = $fvIdx; ids = @('CVE-2099-0001'); cnt = @(2); possGroups = @($null); cveGroups = @(, $fcg); gDevs = @(, $fg0); generated = '2099-02-03T04:05:06Z'
+    gC = @(, [int[]]@(0)); isKev = @($true); w = @(5)
     vul = @(@{ t = 'Acme App flaw'; sev = 'High'; cvss = 8.1; epss = 0.1; kev = $null; prod = 'Acme App'; desc = 'A flaw.'; pub = '2099-01-01'; kb = @('5012345') })
     grp = @(@{ k = 'app'; prod = 'Acme App'; v = '1.0'; fix = 'Update to 2.0 or later' })
-    devs = @(@{ n = 'SECRET-PC-01'; u = 'jane.doe' }, @{ n = 'SECRET-PC-02'; u = 'john.roe' }) }
+    devs = @(@{ n = 'SECRET-PC-01'; u = 'jane.doe'; srv = $true; src = @('sccm'); os = 'Windows Server 2099' }, @{ n = 'SECRET-PC-02'; u = 'john.roe'; src = @('sccm', 'intune'); os = 'Windows 99' }) }
 $facts = ConvertTo-VdJson (Get-VdAiFacts $fm 'cve-2099-0001' (Get-VdDefaultConfig))
 Assert-True  'the facts hold the fix and the update' ($facts -match 'Update to 2.0 or later' -and $facts -match 'KB5012345' -and $facts -match '"installedVersion":"1.0"')
-Assert-True  'the facts hold no device name, user name or device count' ($facts -notmatch 'SECRET-PC' -and $facts -notmatch 'jane' -and $facts -notmatch '"devices"')
-$prompt = New-VdAiPrompt (Get-VdAiFacts $fm 'CVE-2099-0001' (Get-VdDefaultConfig)) 'runbook' $pl
+Assert-True  'the facts hold no device name and no user name' ($facts -notmatch 'SECRET-PC' -and $facts -notmatch 'jane' -and $facts -notmatch 'john')
+$ff = Get-VdAiFacts $fm 'CVE-2099-0001' (Get-VdDefaultConfig)
+Assert-True  'the facts hold what the run found: devices, servers and workstations' ($ff.found.devices -eq 2 -and $ff.found.servers -eq 1 -and $ff.found.workstations -eq 1 -and $ff.found.runOn -eq '2099-02-03T04:05:06Z')
+Assert-Equal 'the facts say which source lists the devices' 'SCCM 2|Intune 1' (@($ff.found.listedBy | ForEach-Object { "$($_.source) $($_.devices)" }) -join '|')
+Assert-Equal 'each fix row has its number of devices' 2 $ff.fixes[0].devices
+$prompt = New-VdAiPrompt $ff 'runbook' $pl
 Assert-True  'the runbook request names the five parts and carries the plan' ($prompt -match 'Prepare, Test on one device, Roll out, Check, Undo' -and $prompt -match '"summary":"S"')
+Assert-True  'the runbook is asked for the technicians, and the plan for the managers' ($prompt -match 'IT technicians' -and (New-VdAiPrompt $ff 'plan' $null) -match 'managers who approve')
+# A Fix first action is planned as one piece of work.
+$fa = Get-VdAiFacts $fm 'fix:p|acme app' (Get-VdDefaultConfig)
+Assert-True  'an action has its label, its devices and its vulnerabilities' ($fa.action -eq 'Update Acme App' -and $fa.found.devices -eq 2 -and $fa.vulnerabilities.count -eq 1 -and $fa.vulnerabilities.knownExploited -eq 1 -and $fa.vulnerabilities.worst[0].id -eq 'CVE-2099-0001')
+$threw = ''; try { [void](Get-VdAiFacts $fm 'fix:p|no such app' (Get-VdDefaultConfig)) } catch { $threw = $_.Exception.Message }
+Assert-True  'an action that the run does not list is refused' ($threw -match 'nothing to plan')
+Assert-True  'an action is saved under a short name, the same each time' ((Get-VdAiNoteKey 'fix:p|acme app') -match '^FIX-[0-9A-F]{16}$' -and (Get-VdAiNoteKey 'fix:p|acme app') -eq (Get-VdAiNoteKey 'fix:p|acme app') -and (Get-VdAiNoteKey 'fix:p|other') -ne (Get-VdAiNoteKey 'fix:p|acme app'))
+Assert-Equal 'an odd target has no name to save under' '' (Get-VdAiNoteKey '..\..\config')
+# The plan belongs to what was found.
+$bk = (Get-VdAiBasis $ff).key
+$fm.grp[0]['v'] = '1.1'
+Assert-True  'another installed version makes the plan out of date' ((Get-VdAiBasis (Get-VdAiFacts $fm 'CVE-2099-0001' (Get-VdDefaultConfig))).key -ne $bk)
+$fm.grp[0]['v'] = '1.0'
+Assert-Equal 'the same findings keep the plan' $bk (Get-VdAiBasis (Get-VdAiFacts $fm 'CVE-2099-0001' (Get-VdDefaultConfig))).key
+$fg1 = New-Object 'System.Collections.Generic.List[int]'; $fg1.Add(1)
+$fm1 = $fm.Clone(); $fm1.gDevs = @(, $fg1)
+$f1 = Get-VdAiFacts $fm1 'CVE-2099-0001' (Get-VdDefaultConfig)
+Assert-True  'one device: the runbook has no test on a first device' ((New-VdAiPrompt $f1 'runbook' $pl) -match 'in this order: Prepare, Roll out, Check, Undo\.' -and (New-VdAiPrompt $f1 'runbook' $pl) -match 'one device')
+$rb1 = ConvertTo-VdAiRunbook (ConvertFrom-VdAiJson $rbJson.Replace('"name":"Test on one device"', '"name":"Prepare"')) $true
+Assert-Equal 'one device: a runbook with no test part is taken' 'Prepare|Roll out|Check' (@($rb1.phases | ForEach-Object { $_.name }) -join '|')
+$fm0 = $fm.Clone(); $fm0.gDevs = @(, (New-Object 'System.Collections.Generic.List[int]'))
+$threw = ''; try { [void](Get-VdAiFacts $fm0 'CVE-2099-0001' (Get-VdDefaultConfig)) } catch { $threw = $_.Exception.Message }
+Assert-True  'no plan for a CVE that the run found on no device' ($threw -match 'nothing to plan')
+$pm = ConvertTo-VdAiPlan (ConvertFrom-VdAiJson '{"summary":"S","steps":["one"],"why":"W","impact":"I","rollback":"R","success":"OK"}')
+Assert-True  'plan: the parts for the managers are kept' ($pm.why -eq 'W' -and $pm.impact -eq 'I' -and $pm.rollback -eq 'R' -and $pm.success -eq 'OK')
+$stt = Get-VdAiState (Get-VdDefaultConfig) 'CVE-2099-0001' $fm
+Assert-True  'the state says what the run found now' ($stt.found.devices -eq 2 -and $stt.stale -eq '')
 $threw = ''; try { Start-VdAiJob (Get-VdDefaultConfig) $fm 'CVE-2099-0001' 'plan' } catch { $threw = $_.Exception.Message }
 Assert-True  'nothing is asked while AI help is off' ($threw -match 'AI help is off')
 Assert-True  'the state of an odd ID reads no file' ($null -eq (Get-VdAiState (Get-VdDefaultConfig) '..\..\config').plan)

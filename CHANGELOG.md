@@ -2,6 +2,16 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.26.0
+
+- **Plan and runbook now start from the run.** First the run finds what is wrong. Then you pick what to repair. The AI model writes for those findings: the installed versions, the number of devices, servers or workstations, and which source lists them.
+- **Fix first:** every action now has **Write a plan**. One plan covers the whole action, such as "Update Google Chrome" on 40 devices for 12 vulnerabilities. A vulnerability page keeps its own plan.
+- **Plan, for approval:** the plan is now written for the managers who approve a change. It says what the run found, why it matters, what will be done, what people will notice, what can go wrong, how it is undone, and when it worked. **Copy the plan** or **Download the plan** for a change request.
+- **Runbook, for the technicians:** the how-to for the approved plan. With one device it leaves out "Test on one device".
+- **Out of date:** a plan belongs to its findings. When a later run finds other versions or other kinds of devices, the page says so and asks for a new plan.
+- **What is sent changed:** the device counts and installed versions now go to the AI model, because the plan is written for them. Device names, user names and serial numbers are still never sent. With a local model, nothing leaves your network.
+- Plans from 1.24 and 1.25 show as out of date. Select **Write the plan again**.
+
 ## 1.25.0
 
 - **This computer (new source, off by default):** Bworld Secure can now check the computer it runs on. Turn on **Settings > This computer > Read this computer**. It reads the Windows build and the installed programs, and it can ask Windows Update which updates are missing. It needs no SCCM, Intune or Defender.

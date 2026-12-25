@@ -385,25 +385,30 @@ With demo data the devices do not exist, so the answers are made up. The page sa
 
 ## AI help: plan and runbook
 
-![A plan and a runbook for one CVE, written by a local model](docs/img/ai-runbook.png)
+![A plan for approval and the start of a runbook, written by a local model for one Fix first action](docs/img/ai-runbook.png)
 
-An AI model of your choice can write two things for a vulnerability. It is off until you switch it on.
+The order is: run, pick, plan, runbook. The run finds what is wrong. You pick what to repair. An AI model of your choice then writes two things for it, from what the run found. It is off until you switch it on.
 
-| Step | What you get |
-|---|---|
-| **Plan** | The short answer: the risk, 3 to 6 steps, a workaround until the fix is on, whether a restart is needed, and what to watch for. |
-| **Runbook** | The complete how-to for that plan, in five parts: Prepare, Test on one device, Roll out, Check, Undo. Every step has a result you can see or measure. It ends with **Done when**. |
+| Step | Who it is for | What you get |
+|---|---|---|
+| **Plan** | The managers who approve the change | What the run found, why it matters, what will be done, what people will notice, whether a restart is needed, what can go wrong, how it is undone, and when it worked. Plain words, no commands. |
+| **Runbook** | The technicians who do the work | The complete how-to for that plan, in five parts: Prepare, Test on one device, Roll out, Check, Undo. Every step has a result you can see or measure. It ends with **Done when**. |
 
 1. Open **Settings > AI help**. Pick a local model or Claude, fill in the address, the model name and the key, and select **Test the AI model**.
 2. Tick **Switch on AI help** and select **Save**.
-3. Open a vulnerability. Under **How to fix**, select **Write a plan**.
-4. Read the plan. Then select **Write the runbook**.
-5. **Copy the runbook** or **Download the runbook**, for a change request.
+3. Select **Run now**, and wait for the run to finish.
+4. Open **Fix first** and select the action you want to repair. Or open one vulnerability.
+5. Select **Write a plan**. Read it. **Copy the plan** or **Download the plan** for the change request.
+6. When the change is approved, select **Write the runbook**.
+7. **Copy the runbook** or **Download the runbook** for the technicians.
 
 | Question | Answer |
 |---|---|
-| What is sent to the AI model? | Public facts of the CVE: its text, severity, the product, the installed and fixed version, the update number, and the tools to roll out with. |
-| What is never sent? | Device names, user names, device counts, your company name and your settings. |
+| What is sent to the AI model? | What the run found: the product, the installed and fixed versions, the update number, the number of devices, how many are servers, the Windows versions and which source lists them. Also the public facts of the CVEs, and the tools to roll out with. |
+| What is never sent? | Device names, user names, serial numbers, sites, departments, your company name and your settings. |
+| Is the plan the same for everyone? | No. It is written for your findings. The line **What the run found** comes from the run, not from the model. |
+| What if the next run finds something else? | The page says the plan is out of date. Select **Write the plan again**. A lower device count alone does not do this, so a plan stays good during the roll-out. |
+| Does a plan follow the device filters? | No. A plan covers every device that the run lists for the action or the vulnerability. |
 | Can it stay on my network? | Yes. Use a local model, such as Ollama or LM Studio. Then nothing leaves your network. |
 | Which AI models work? | Any address that speaks the OpenAI chat format, and Claude from Anthropic. |
 | Does the AI decide what is vulnerable? | No. Matching, counts and "fixed" still come from the run. The last **Done when** line is the device count from Bworld Secure. |
@@ -411,7 +416,7 @@ An AI model of your choice can write two things for a vulnerability. It is off u
 | Is the text always right? | No. An AI model can be wrong. Check each command and each version against the vendor advisory before you use it. |
 | Does each view cost money? | No. A plan and a runbook are saved in `data\ai-notes.json` and shown again. **Write it again** asks the model again. |
 
-A runbook is refused when a step has no result, or when the Test, Roll out or Check part is missing. Select **Write the runbook again**, or use a larger model.
+A runbook is refused when a step has no result, or when the Test, Roll out or Check part is missing. Select **Write the runbook again**, or use a larger model. With one device, the Test part is left out.
 
 ## API and MCP
 
@@ -559,7 +564,7 @@ Set the organization name, your name, the targets and the fix-time targets in **
 
 - **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
 - **Live check:** off by default. When you use it, the server connects to the devices you picked, over WMI, and only reads.
-- **AI help:** off by default. When you use it, the server sends public facts of one CVE to the AI address you set. No device name, user name or count is sent.
+- **AI help:** off by default. When you use it, the server sends what the run found (product, versions, device counts) and public CVE facts to the AI address you set. No device name, user name or serial number is sent.
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
