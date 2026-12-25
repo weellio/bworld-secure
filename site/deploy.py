@@ -37,6 +37,7 @@ IMAGES = [
     ('docs/img/devices.png', 'bworld-secure/img/devices.png'),
     ('docs/img/report.png', 'bworld-secure/img/report.png'),
     ('docs/img/ai-runbook.png', 'bworld-secure/img/ai-runbook.png'),
+    ('docs/img/plan-slides.png', 'bworld-secure/img/plan-slides.png'),
     # NetFence lives in another repository, so its pictures are kept here.
     ('site/netfence/img/logo.png', 'netfence/img/logo.png'),
     ('site/netfence/img/globe.png', 'netfence/img/globe.png'),

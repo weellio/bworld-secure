@@ -99,6 +99,7 @@ ol.steps li::before { content: counter(s, decimal-leading-zero); position: absol
 code { font: 14px/1.4 Consolas, "Cascadia Mono", monospace; background: var(--wash); padding: 2px 5px; overflow-wrap: anywhere; }
 .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px; align-items: start; }
 .pair dl { margin: 0; }
+.pair + .shot { margin-top: 36px; }
 .pair dt { font-weight: 700; margin-top: 20px; }
 .pair dt:first-child { margin-top: 0; }
 .pair dd { margin: 4px 0 0; color: var(--ink-2); }
