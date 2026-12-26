@@ -2,6 +2,14 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.29.0
+
+- **Settings cards open and close (new):** select a card title to open or close that card. The page is now a short list of titles.
+- **On the first visit** only **Data collection** is open. After that the browser remembers which cards you left open.
+- **Open all** and **Close all** are at the top of the page.
+- **On and Off in the title:** a card with a switch shows **On** or **Off** next to its title, so you see what is in use without opening the card.
+- A closed card keeps its values. **Save settings** still saves every card.
+
 ## 1.28.0
 
 - **The plan as slides (new):** **Download the slides** saves the plan as a PowerPoint file for the managers who approve the change. Find it next to **Download the plan**, on a Fix first action and on a vulnerability page.

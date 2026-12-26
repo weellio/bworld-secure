@@ -2766,12 +2766,12 @@ ${body}
   // Settings cards fall into the shortest column, like bricks. A card stays in its column when it grows later
   // (a test result, the run log), so nothing jumps while you work.
   const SET_MIN = 440, SET_GAP = 16;
-  function layoutSettings(force) {
+  function layoutSettings(force, fold) {
     const box = $('.settings'); if (!box) return;
     if (!box._cards) box._cards = Array.from(box.children);
     const n = Math.max(1, Math.min(4, Math.floor((box.clientWidth + SET_GAP) / (SET_MIN + SET_GAP))));
     if (!force && n === box._n) return;
-    if (box._n && box.contains(document.activeElement) && document.activeElement !== document.body && n === box._n) return;
+    if (!fold && box._n && box.contains(document.activeElement) && document.activeElement !== document.body && n === box._n) return;
     const y = window.scrollY;
     box._n = n;
     box.classList.add('cols');
@@ -2795,6 +2795,31 @@ ${body}
     setTimeout(() => ro.disconnect(), 4000);
   }
   window.addEventListener('resize', () => layoutSettings(false));
+
+  // Settings cards open and close. The browser remembers which ones are open.
+  const FOLDKEY = 'bworld-secure-settings-open';
+  function wireFolds(view) {
+    let open = null;
+    try { open = JSON.parse(localStorage.getItem(FOLDKEY) || 'null'); } catch (e) { open = null; }
+    if (!Array.isArray(open)) open = ['run'];
+    const cards = $$('.settings .card[data-fold]', view);
+    const keep = () => { try { localStorage.setItem(FOLDKEY, JSON.stringify(cards.filter((c) => !c.classList.contains('shut')).map((c) => c.dataset.fold))); } catch (e) { /* private mode: keep for this visit */ } };
+    const set = (card, on) => { card.classList.toggle('shut', !on); $('.fold', card).setAttribute('aria-expanded', on ? 'true' : 'false'); };
+    cards.forEach((card) => {
+      const head = $('.card-head', card); const h = $('h2', head);
+      h.innerHTML = `<button type="button" class="fold">${h.innerHTML}</button>`;
+      set(card, open.includes(card.dataset.fold));
+      // The columns are sorted again. The cards above this one stay where they are, and so does this one.
+      head.addEventListener('click', () => { set(card, card.classList.contains('shut')); keep(); layoutSettings(true, true); $('.fold', card).focus({ preventScroll: true }); });
+    });
+    $('#foldOpen', view).addEventListener('click', () => { cards.forEach((c) => set(c, true)); keep(); layoutSettings(true, true); $('#foldOpen', view).focus({ preventScroll: true }); });
+    $('#foldShut', view).addEventListener('click', () => { cards.forEach((c) => set(c, false)); keep(); layoutSettings(true, true); window.scrollTo(0, 0); });
+    $$('[data-onoff]', view).forEach((tag) => {
+      const box = $(`#cfg-${tag.dataset.onoff}-Enabled`, view);
+      const show = () => { tag.textContent = box.checked ? 'On' : 'Off'; tag.classList.toggle('on', box.checked); };
+      box.addEventListener('change', show); show();
+    });
+  }
 
   async function renderSettings(view) {
     if (!SERVER) {
@@ -2829,15 +2854,16 @@ ${body}
       <div class="form"><label for="brGuide">Brand guide</label><textarea id="brGuide" rows="4" spellcheck="false" placeholder="Paste the text of your brand guide: the colors, the font and how you write."></textarea>
       <div class="help">The AI model of Settings &gt; AI help reads this text and fills in the colors, the font and the voice. The text is sent to that model, and it is not saved.</div></div>
       <div class="actions"><button class="ghost" id="brRead" type="button">Read the brand guide with the AI model</button></div><div class="result" id="res-Brand" aria-live="polite"></div>`;
-    const sections = SCHEMA.map((s) => `<div class="card"><div class="card-head"><h2>${esc(s.title)}</h2></div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
+    const sections = SCHEMA.map((s) => `<div class="card" data-fold="${s.sec}"><div class="card-head"><h2>${esc(s.title)}</h2>${s.fields.some((f) => f.k === 'Enabled' && f.type === 'bool') ? `<span class="onoff" data-onoff="${s.sec}"></span>` : ''}</div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
       ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}${s.sec === 'Report' ? brandExtra : ''}</div>`).join('');
     view.innerHTML = `
+      <div class="actions fold-all"><button class="ghost small" id="foldOpen" type="button">Open all</button><button class="ghost small" id="foldShut" type="button">Close all</button></div>
       <div class="settings">
-        <div class="card" id="runCard"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
-        <div class="card" id="accCard"><div class="card-head"><h2>Accepted risks</h2></div><div id="accBody">Loading...</div></div>
+        <div class="card" id="runCard" data-fold="run"><div class="card-head"><h2>Data collection</h2></div><div id="runBody">Loading...</div></div>
+        <div class="card" id="accCard" data-fold="acc"><div class="card-head"><h2>Accepted risks</h2></div><div id="accBody">Loading...</div></div>
         ${sections}
-        <div class="card" id="pageCard"><div class="card-head"><h2>Run without a window</h2></div><div id="pageBody">Loading...</div></div>
-        <div class="card" id="logCard"><div class="card-head"><h2>Run log for support</h2></div>
+        <div class="card" id="pageCard" data-fold="page"><div class="card-head"><h2>Run without a window</h2></div><div id="pageBody">Loading...</div></div>
+        <div class="card" id="logCard" data-fold="log"><div class="card-head"><h2>Run log for support</h2></div>
           <div class="help">Makes a copy of a run log that is safe to share. Server names, database names, accounts, IDs and addresses are replaced with labels. The lines that start with Status hold the counts that support asks for. Nothing is sent. Read the text before you share it.</div>
           <div class="help"><b>Report on GitHub</b> opens a new issue in your browser, with the Status lines filled in. You need a GitHub account. The issue is public. Nothing is posted until you select Create on GitHub.</div>
           <div class="actions"><label for="logPick">Run</label><select id="logPick"><option value="">Last run</option></select><button class="ghost" id="logShow" type="button">Show cleaned run log</button><button class="ghost" id="logCopy" type="button" hidden>Copy</button><button class="ghost" id="logSave" type="button" hidden>Download</button><button class="ghost" id="logIssue" type="button" hidden>Report on GitHub</button><span id="logMsg" class="muted"></span></div>
@@ -2845,6 +2871,7 @@ ${body}
         </div>
       </div>
       <div class="card" style="margin-top:16px;position:sticky;bottom:0;z-index:5"><div class="actions" style="margin:0"><button class="primary" id="saveBtn" type="button">Save settings</button><span id="saveRes" class="muted"></span><span class="spacer"></span><span class="muted">Bworld Secure ${esc(CFG.version || '')} · ${esc(CFG.path || '')}</span></div></div>`;
+    wireFolds(view);
     settleSettings();
     wireBrand(view);
     // Run log for support: the server cleans the log, this page only shows it.
