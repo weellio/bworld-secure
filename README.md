@@ -127,7 +127,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Alerts | What changed between runs, by severity. Mark alerts as handled, watch key servers, and send alerts to a SIEM. |
 | Code | Code projects on company computers: vulnerable libraries, malicious packages, and passwords left in the code. |
 | API | Lets your other tools and your AI assistant read the data: status, keys, examples to copy, and recent requests. |
-| Help | Set up Intune and Defender: choose what to read, copy the request for the security team, the certificate steps, where each Settings value comes from, and what to do when a test fails. |
+| Help | How to use the page, step by step. Who can open it and what each role sees. Then how to set up Intune and Defender: choose what to read, copy the request for the security team, the certificate steps, where each Settings value comes from, and what to do when a test fails. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |

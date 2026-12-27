@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.30.1
+
+- **Help tab: how to use the page (new).** Seven steps from the scan to the fix, each with a link to the tab. Below it, a list of common goals and where to go for each.
+- **Help tab: who can open this page (new).** Your account and your role, the two roles, what each role sees, and the steps to let colleagues in.
+- **A viewer gets a help page of their own.** It lists what a viewer can do. The setup of Intune and Defender is left out for a viewer.
+
 ## 1.30.0
 
 - **The page asks Windows who you are (new):** the browser signs in with your Windows account. There is no new password. Edge and Chrome show no password box at `http://localhost`.

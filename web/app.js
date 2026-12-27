@@ -3764,8 +3764,97 @@ ${body}
     ['no usable private key', 'This Windows account cannot read the private key.', 'Open certlm.msc. Right-click the certificate, then All Tasks > Manage Private Keys. Give the account Read.', 'You'],
     ['Network error', 'This server could not reach Microsoft.', 'Check the proxy in Settings > General. Check that the firewall allows the hosts in the request.', 'Network team'],
   ];
+  // Help: how to use the page, and who can open it. A viewer gets the steps a viewer can do.
+  const HELP_USE_ADMIN = [
+    ['1. Scan', '<a href="#/settings">Settings</a> &gt; Data collection', 'Select <b>Run now</b>, or turn on the scheduled run. Each run reads the feeds and your devices again.'],
+    ['2. Look', '<a href="#/vulns">Vulnerabilities</a>', 'Filter by product, severity or known exploited. Select a device count to see the devices.'],
+    ['3. Pick', '<a href="#/plan">Fix first</a>', 'Work from the top. Open an action for its fix steps and its devices.'],
+    ['4. Get approval', '<a href="#/plan">Fix first</a>, or a vulnerability page', 'Select <b>Write a plan</b>. Copy it into the change request, or select <b>Download the slides</b>.'],
+    ['5. Do the work', 'The same place', 'Select <b>Write the runbook</b>. Hand it to the technicians. Each step states the result they should see.'],
+    ['6. Check', '<a href="#/live">Live check</a>', 'Select <b>Check live</b> on a device list. It shows which devices are fixed.'],
+    ['7. Report', '<a href="#/report">Report</a>', 'Print it or download it for management.'],
+  ];
+  const HELP_USE_VIEWER = [
+    ['1. Look', '<a href="#/vulns">Vulnerabilities</a>', 'Filter by product, severity or known exploited. Select a device count to see the devices.'],
+    ['2. See what comes first', '<a href="#/plan">Fix first</a>', 'The actions are ranked from the top. Open one for its fix steps and its devices.'],
+    ['3. Find a device or a team', '<a href="#/devices">Devices</a> and <a href="#/groups">Groups</a>', 'Search a device by name or user. Open a department, a site or an office for its devices.'],
+    ['4. Take a list with you', 'Every list', 'Select <b>Columns</b> to choose the columns. Select <b>Copy computer names</b> or <b>Export CSV</b> to take the list.'],
+    ['5. Report', '<a href="#/report">Report</a>', 'The report follows the filters at the top. Print it or download it.'],
+  ];
+  const HELP_MORE_ADMIN = [
+    ['Hide a vulnerability I cannot fix yet', 'Open the vulnerability or the device. Select <b>Accept the risk</b>, with a reason and an end date.'],
+    ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
+    ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
+    ['Get a mail after each run', '<a href="#/settings">Settings</a> &gt; Email summary'],
+    ['Put my logo and colors on the report', '<a href="#/settings">Settings</a> &gt; Management report'],
+    ['Let colleagues see the results', '<a href="#/settings">Settings</a> &gt; This page. The steps are below.'],
+    ['Keep Bworld Secure running after a restart', '<a href="#/settings">Settings</a> &gt; Run without a window'],
+    ['Get a newer version', '<a href="#/settings">Settings</a> &gt; Updates'],
+    ['Send a problem to support', '<a href="#/settings">Settings</a> &gt; Run log for support'],
+  ];
+  const HELP_MORE_VIEWER = [
+    ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
+    ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
+    ['See every product with a vulnerability', '<a href="#/products">Products</a>'],
+    ['Change a setting, start a run or accept a risk', 'Ask an administrator of Bworld Secure.'],
+  ];
+  const HELP_ROLE_SEES = [
+    ['Vulnerabilities, Fix first, Possible, Devices, Products, Groups, Coverage', 'Yes', 'Yes'],
+    ['Filters, Columns, Copy computer names and Export CSV', 'Yes', 'Yes'],
+    ['Report: print and download', 'Yes', 'Yes'],
+    ['Alerts and Code', 'Yes', 'Yes, to read'],
+    ['Plan, runbook and slides', 'Yes', 'No'],
+    ['Accept a risk, and mark an alert as handled', 'Yes', 'No'],
+    ['Check live', 'Yes', 'No'],
+    ['Settings, Run now, API and Updates', 'Yes', 'No'],
+  ];
+  function helpGuideHtml() {
+    const viewer = SERVER && !ADMIN;
+    const rows3 = (list) => list.map((r) => `<tr><td class="nowrap"><b>${r[0]}</b></td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+    const rows2 = (list) => list.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+    const signIn = !!(WHO && WHO.signIn);
+    const me = SERVER && signIn && WHO.name ? `<p id="helpMe">You are signed in as <b>${esc(WHO.name)}</b>. You are ${viewer ? 'a viewer' : 'an administrator'}.</p>` : '';
+    const off = SERVER && !signIn ? '<p id="helpSignOff"><b>Sign-in is off.</b> Every Windows account on this server can use this page and change the settings. To turn it on, tick <b>Ask Windows who opens the page</b> in <a href="#/settings">Settings</a> &gt; This page.</p>' : '';
+    const setup = viewer ? '' : `<h3 style="margin-top:14px">Let colleagues in</h3>
+          <ol class="steps" id="helpRoleSteps">
+            <li>Open <a href="#/settings">Settings</a> and select the card <b>This page</b>.</li>
+            <li>Type a Windows group in <b>Viewers group</b>, <b>Administrators group</b> or both. For example <span class="mono">CONTOSO\\Vulnerability Readers</span>.</li>
+            <li>Select <b>Check the groups</b>. Windows answers if it knows the names.</li>
+            <li>Select <b>Save settings</b>.</li>
+          </ol>
+          <ul class="steps">
+            <li>With no group, only the account that runs Bworld Secure gets in.</li>
+            <li>Open the page as <span class="mono">http://localhost</span>, not <span class="mono">127.0.0.1</span>. Then the browser asks for no password.</li>
+            <li>A new member of a group must sign out of Windows and sign in again.</li>
+            <li>Use a normal group. Windows leaves the local Administrators group out for a browser.</li>
+            <li>For people who cannot sign in to this server, use <a href="#/settings">Settings</a> &gt; Read-only copy for other people.</li>
+          </ul>`;
+    return `
+        <div class="card" id="helpUse">
+          <div class="card-head"><h2>How to use Bworld Secure</h2><span class="sub">${viewer ? 'What you can do here, from the top.' : 'One pass, from the scan to the fix.'}</span></div>
+          <div class="table-wrap"><table class="data" id="helpUseSteps"><thead><tr><th>Step</th><th>Where</th><th>What you do</th></tr></thead><tbody>${rows3(viewer ? HELP_USE_VIEWER : HELP_USE_ADMIN)}</tbody></table></div>
+          ${viewer ? '' : '<p class="muted">Steps 4 and 5 need <a href="#/settings">Settings</a> &gt; AI help. Step 6 needs <a href="#/settings">Settings</a> &gt; Live check. Both are off until you turn them on.</p>'}
+          <h3 style="margin-top:14px">More things to do</h3>
+          <div class="table-wrap"><table class="data" id="helpMore"><thead><tr><th>I want to</th><th>Go to</th></tr></thead><tbody>${rows2(viewer ? HELP_MORE_VIEWER : HELP_MORE_ADMIN)}</tbody></table></div>
+        </div>
+        <div class="card" id="helpRoles" style="margin-top:16px">
+          <div class="card-head"><h2>Who can open this page</h2><span class="sub">Windows signs the browser in. Bworld Secure keeps no accounts and no passwords.</span></div>
+          ${me}${off}
+          <div class="table-wrap"><table class="data"><thead><tr><th>Role</th><th>Who</th><th>What they can do</th></tr></thead><tbody>
+            <tr><td><b>Administrator</b></td><td>The account that runs Bworld Secure, and the members of the administrators group</td><td>Everything</td></tr>
+            <tr><td><b>Viewer</b></td><td>The members of the viewers group</td><td>Read, filter and export the lists and the report</td></tr>
+            <tr><td><b>Everyone else</b></td><td>Every other Windows account</td><td>Nothing</td></tr>
+          </tbody></table></div>
+          <h3 style="margin-top:14px">What each role sees</h3>
+          <div class="table-wrap"><table class="data" id="helpSees"><thead><tr><th>Tab or button</th><th>Administrator</th><th>Viewer</th></tr></thead><tbody>${HELP_ROLE_SEES.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table></div>
+          ${setup}
+        </div>`;
+  }
+
   async function renderHelp(view) {
     const h = state.help;
+    // A viewer has no Settings, so the setup of Intune and Defender is left out.
+    if (SERVER && !ADMIN) { view.innerHTML = helpGuideHtml(); return; }
     if (SERVER && !h.loaded) {
       h.loaded = true;
       view.innerHTML = '<div class="card empty">Loading...</div>';
@@ -3817,8 +3906,8 @@ ${body}
           </ol>
           <p class="muted">Bworld Secure saves the secret encrypted. Only the Windows account that saved it can read it.</p>`;
       }
-      view.innerHTML = `
-        <div class="card api-hero" id="helpTop">
+      view.innerHTML = `${helpGuideHtml()}
+        <div class="card api-hero" id="helpTop" style="margin-top:16px">
           <h1>Set up Intune and Defender</h1>
           <p>Bworld Secure reads Intune and Defender through one app registration in Entra ID. Your security or Entra team makes it. This page gives you the request to send, and shows where each value in Settings comes from.</p>
           <ol class="steps"><li>Choose what Bworld Secure reads.</li><li>Send the request to the security team.</li><li>Get the ${cert ? 'certificate' : 'client secret'} in place.</li><li>Fill in Settings.</li><li>Test.</li></ol>
