@@ -8,6 +8,7 @@ Bworld Secure compares the latest public vulnerability data with the devices in 
 - Portable: one folder, Windows PowerShell 5.1, no installs and no modules.
 - Local: the page answers only on `http://localhost:5525/` on the server it runs on.
 - Private: results stay in its own folder. There is no telemetry.
+- Signed in: Windows says who opens the page. Administrators change things. Viewers read.
 
 ![The Vulnerabilities page with demo data](docs/img/vulnerabilities.png)
 
@@ -31,10 +32,43 @@ Nothing is installed. To remove Bworld Secure, turn off the scheduled run and **
 3. Double-click `Start Bworld Secure.cmd`. Your browser opens the page.
 4. Open **Settings**, fill in each source, and use its Test button. For Intune and Defender, the **Help** tab gives you the request for your security team and shows where each value comes from.
 5. Select **Save settings**, then **Run now**.
+6. To let colleagues in, fill in a Windows group in **Settings > This page**. See [Who can open the page](#who-can-open-the-page).
 
 To try it without SCCM, Intune or Defender, select **Run with demo data**. The feeds are real. The 5,000 devices are made up.
 
 The full first-run steps are in [docs/First-Run-Checklist.md](docs/First-Run-Checklist.md).
+
+## Use it
+
+One pass, from the scan to the fix.
+
+| Step | Where | What you do |
+|---|---|---|
+| 1. Scan | **Settings > Data collection** | Select **Run now**, or turn on the [scheduled run](#scheduled-run). Each run reads the feeds and your devices again. |
+| 2. Look | **Vulnerabilities** | Filter by product, severity or known exploited. Select a device count for the [CVE page](#pages) and its devices. |
+| 3. Pick | **Fix first** | Work from the top. Open an action for its fix steps and devices. See [Fix first](#fix-first). |
+| 4. Get approval | **Fix first**, or a CVE page | Select **Write a plan**. Copy it into the change request, or select **Download the slides**. See [AI help](#ai-help-plan-and-runbook). |
+| 5. Do the work | The same place | Select **Write the runbook** and hand it to the technicians. Each step states the result they should see. |
+| 6. Check | **Live check** | Select **Check live** on a device list. It tells you which devices are fixed. See [Live check](#live-check). |
+| 7. Report | **Report** | Print it, or download it, for management. See [Management report](#management-report). |
+
+Steps 4 and 5 need **Settings > AI help**. Step 6 needs **Settings > Live check**. Both are off until you turn them on.
+
+More things you will want:
+
+| I want to | Go to |
+|---|---|
+| Let colleagues see the results | [Who can open the page](#who-can-open-the-page), or the [read-only copy](#read-only-copy-for-other-people) |
+| Hide a CVE I cannot fix yet | [Due dates and accepted risks](#due-dates-and-accepted-risks) |
+| Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
+| Get a mail each morning | [Email summary](#email-summary) |
+| See devices by department or site | [Groups](#groups) |
+| Put my logo on the report | [Your logo and colors](#your-logo-and-colors) |
+| Check one computer by hand | [Check a computer](#check-a-computer) |
+| Let another tool read the data | [API and MCP](#api-and-mcp) |
+| Keep it running after a restart | [Run without a window](#run-without-a-window) |
+| Get a newer version | [Update](#update) |
+| Fix a problem | [docs/Troubleshooting.md](docs/Troubleshooting.md) |
 
 ## Documents
 
@@ -98,7 +132,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
-| Settings | Every setting, Test buttons, Run now and the scheduled run. |
+| Settings | Every setting, Test buttons, Run now and the scheduled run. Select a card title to open or close the card. |
 
 | CVE page | Devices | Groups | Report |
 |---|---|---|---|
@@ -621,6 +655,8 @@ The full review for a security team is in [docs/Security-Review.md](docs/Securit
 
 The page asks Windows who you are. The browser signs in with your Windows account. Bworld Secure keeps no accounts and no passwords.
 
+The top right of the page shows your Windows account and your role.
+
 | Role | Who | What they can do |
 |---|---|---|
 | Administrator | The account that runs Bworld Secure, and the members of the **Administrators group** | Everything |
@@ -636,6 +672,21 @@ Set it up in **Settings > This page**:
 3. Select **Save settings**.
 
 With no group, only the account that runs Bworld Secure gets in.
+
+What each role sees:
+
+| Tab or button | Administrator | Viewer |
+|---|---|---|
+| Vulnerabilities, Fix first, Possible, Devices, Products, Groups, Coverage | Yes | Yes |
+| Filters, column choices, Copy and Export | Yes | Yes |
+| Report: print, HTML and CSV | Yes | Yes |
+| Alerts and Code | Yes | Yes, to read |
+| Mark an alert as handled | Yes | No |
+| Plan, Runbook and slides (AI help) | Yes | No |
+| Accept a risk | Yes | No |
+| Check live, and the Live check tab | Yes | No |
+| API tab | Yes | No |
+| Settings, Run now, Update | Yes | No |
 
 Good to know:
 

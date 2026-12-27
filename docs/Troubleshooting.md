@@ -9,6 +9,11 @@ Start with the run log. It is the newest file in `data\logs\`. Each line has a t
 | The window closes at once, or says scripts are disabled | Unblock the files: `Get-ChildItem <folder> -Recurse \| Unblock-File`. Start with `Start Bworld Secure.cmd`, not by double-clicking a `.ps1` file. |
 | Your servers only run signed scripts | Fill in **Code-signing certificate thumbprint** in **Settings > Updates** and select **Sign scripts now**. |
 | The page does not open | Keep the PowerShell window open. Open `http://localhost:5525/` on the server itself. The page does not answer from another computer. |
+| The browser asks for a user name and a password | Open `http://localhost:5525/`, not `http://127.0.0.1:5525/`. Edge and Chrome then sign in with your Windows account by themselves. Firefox may still ask: type your Windows name and password. |
+| "You do not have access to Bworld Secure" | Your Windows account is not the run account and is in neither group. Ask an administrator of Bworld Secure to add you to the group in **Settings > This page**. Sign out of Windows and in again after you are added. |
+| A colleague has no Settings tab, no Plan and no Check live | That person is a viewer. Viewers read, filter and export. Add them to the **Administrators group** if they must change things. |
+| Check the groups says Windows does not know the group | Type the group as `DOMAIN\Group name`. For a local group, type only its name. |
+| Every account must get in, as before version 1.30.0 | Untick **Ask Windows who opens the page** in **Settings > This page**. |
 | The port is in use | Another program has port 5525. Close the other program, or change the port in **Settings > This page**. |
 | Secrets are empty after you sign in as another account | Secrets are encrypted for the account that saved them. Sign in as the run account and enter them again. |
 

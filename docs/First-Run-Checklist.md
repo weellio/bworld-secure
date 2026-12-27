@@ -76,7 +76,14 @@ You need:
     - [ ] Pick 3 devices. The OS build and last seen match the SCCM console or Intune.
     - [ ] Pick 3 CVEs. The affected devices broadly match the Defender portal.
 
-14. **Turn on the scheduled run (optional).** In **Data collection > Scheduled run**, keep **Once a day** and choose a time outside business hours. Select **Turn on scheduled run**. This creates the scheduled task `Bworld Secure - Collect`.
+14. **Let colleagues in (optional).** Open **Settings > This page**.
+    - Type a Windows group in **Viewers group**, for example `<DOMAIN>\<viewers group>`. Its members read, filter and export.
+    - Type a Windows group in **Administrators group** if other people must change settings. <run account> is always an administrator.
+    - Select **Check the groups**, then **Save settings**.
+    - **Pass:** "Windows knows the viewers group." A member of that group opens `http://localhost:5525/` on the server and sees the lists, with no Settings tab.
+    - With no group, only <run account> can open the page.
+
+15. **Turn on the scheduled run (optional).** In **Data collection > Scheduled run**, keep **Once a day** and choose a time outside business hours. Select **Turn on scheduled run**. This creates the scheduled task `Bworld Secure - Collect`.
     - With your Windows password, the run also happens when you are signed out. Bworld Secure does not keep the password.
     - Without it, the run only happens while you are signed in.
     - To stop it, select **Turn off scheduled run**, or delete the task in Task Scheduler.

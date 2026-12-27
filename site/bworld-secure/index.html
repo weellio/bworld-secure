@@ -73,8 +73,28 @@
         <li><b>What changed since the last run?</b><span>Alerts by severity, with an option to send them to a SIEM.</span></li>
         <li><b>How do I report this?</b><span>A management report with targets and a top-10 action plan.</span></li>
         <li><b>Can my other tools use the data?</b><span>An API and an MCP server for your AI assistant.</span></li>
+        <li><b>Who else can see the results?</b><span>Name a Windows group as viewers. They read, filter and export. Settings and AI help stay with the administrators.</span></li>
         <li><b>Can I check one computer?</b><span>Turn on This computer. It needs no SCCM, Intune or Defender.</span></li>
       </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>How you use it</h2>
+      <p class="sub">One pass, from the scan to the fix.</p>
+      <ol class="steps">
+        <li><b>Let it scan.</b> Turn on the scheduled run. Each run reads the feeds and your devices again. Once a day is enough to start.</li>
+        <li><b>Open Vulnerabilities.</b> Filter by product, severity or known exploited. Select a device count to see the devices behind it.</li>
+        <li><b>Open Fix first.</b> The actions are ranked by how many devices with a known exploited CVE each one clears. Open one for the fix steps and the device list.</li>
+        <li><b>Ask for the plan.</b> Take it to change control as text or as slides.</li>
+        <li><b>Ask for the runbook.</b> Hand it to the technicians who do the work.</li>
+        <li><b>Check the result.</b> Live check asks the devices directly and tells you which ones are fixed.</li>
+        <li><b>Send the report.</b> The management report shows where you stand against your targets.</li>
+      </ol>
+      <div class="actions">
+        <a class="btn line" href="https://github.com/weellio/bworld-secure#use-it">The full guide, step by step</a>
+      </div>
     </div>
   </section>
 
@@ -106,6 +126,33 @@
         <img src="/bworld-secure/img/plan-slides.png" alt="Six PowerPoint slides made from one plan: cover, summary with device counts, why it matters, the steps, what to expect and approval" width="1300" height="1106" loading="lazy">
         <figcaption>The same plan as six PowerPoint slides, with a made-up company logo and colors. Demo data.</figcaption>
       </figure>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>Who can open it</h2>
+      <p class="sub">Windows signs the browser in. Bworld Secure keeps no accounts and no passwords.</p>
+      <div class="table">
+        <table>
+          <thead><tr><th>Role</th><th>Who</th><th>What they can do</th></tr></thead>
+          <tbody>
+            <tr><th>Administrator</th><td>The account that runs Bworld Secure, plus one Windows group you name</td><td>Everything: settings, runs, accepted risks, Live check, the API and AI help</td></tr>
+            <tr><th>Viewer</th><td>A second Windows group you name</td><td>Read, filter and export the lists, the charts and the report</td></tr>
+            <tr><th>Everyone else</th><td>Every other account on the server</td><td>Nothing. A page tells them who to ask.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ol class="steps">
+        <li>Open Settings and find This page.</li>
+        <li>Type a Windows group for the administrators, the viewers or both.</li>
+        <li>Select Check the groups. Windows answers if it knows the names.</li>
+        <li>Select Save settings.</li>
+      </ol>
+      <p class="note">A viewer cannot use a saved AI key, and gets no server names or tenant IDs. For people who cannot sign in to the server, Bworld Secure can write a copy of the results to a shared folder after each run.</p>
+      <div class="actions">
+        <a class="btn line" href="https://github.com/weellio/bworld-secure#who-can-open-the-page">How sign-in and roles work</a>
+      </div>
     </div>
   </section>
 
@@ -170,6 +217,7 @@
         <li>Double-click <code>Start Bworld Secure.cmd</code>. Your browser opens the page.</li>
         <li>Open Settings, fill in each source and use its Test button.</li>
         <li>Select Save settings, then Run now.</li>
+        <li>To let colleagues in, name a viewers group in Settings, under This page.</li>
       </ol>
       <div class="actions">
         <a class="btn line" href="https://github.com/weellio/bworld-secure/blob/main/docs/First-Run-Checklist.md">The full first-run checklist</a>
@@ -184,6 +232,7 @@
         <table>
           <thead><tr><th>Document</th><th>For</th></tr></thead>
           <tbody>
+            <tr><th><a href="https://github.com/weellio/bworld-secure#readme">The guide</a></th><td>The admin who runs it: every page and every setting, with the steps</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Security-Review.md">Security review</a></th><td>The security team: access, network, secrets and data at rest</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Permission-Request.md">Permission request</a></th><td>The DBA, Entra admin and firewall team: the exact access to grant</td></tr>
             <tr><th><a href="https://github.com/weellio/bworld-secure/blob/main/docs/Change-Request.md">Change request</a></th><td>The change board: a request you can fill in</td></tr>
