@@ -11,6 +11,7 @@
   const today = new Date().toISOString().slice(0, 10);
   const day = 86400000;
   let SERVER = false;
+  let ADMIN = false;   // may change things: the account that runs Bworld Secure, or a member of the administrators group
   const SNAP = window.VULNDASH_SNAPSHOT || null;   // set only in a read-only copy on a file share
   let WHO = null;
 
@@ -473,7 +474,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  const TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
+  let TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -1116,10 +1117,10 @@
     const noun = kind === 'cve' ? 'CVE' : 'device';
     if (a) {
       return `<div class="acc on"><b>Accepted risk</b> until ${esc(a.until)}${a.by ? `, by ${esc(a.by)}` : ''}: ${esc(a.reason)}
-        ${SERVER ? `<button class="ghost small" type="button" data-accrm="${esc(a.id)}">Remove</button>` : ''}
+        ${ADMIN ? `<button class="ghost small" type="button" data-accrm="${esc(a.id)}">Remove</button>` : ''}
         <div class="muted">${kind === 'cve' ? 'This CVE is' : 'This device is'} left out of counts, lists and the report. Tick <b>Include accepted risks</b> at the top to see it.</div><span class="muted accmsg" aria-live="polite"></span></div>`;
     }
-    if (!SERVER) return '';
+    if (!ADMIN) return '';
     return `<details class="acc"><summary>Accept the risk for this ${noun}</summary>
       <div class="help">For a ${noun} you cannot fix yet, for example a business exception. It is left out of counts, lists and the report until the end date. Then it comes back.</div>
       <div class="form"><label>Reason</label><input type="text" name="accReason" maxlength="500" placeholder="For example: vendor fix due in March, change CHG0012345">
@@ -1167,7 +1168,7 @@
   });
 
   // Live check: ask the devices of a list directly, to see whether the inventory is right.
-  const liveBtn = (id) => (SERVER && !SNAP ? `<button class="ghost" id="${id}" type="button" title="Asks each device in this list directly, from this server, and compares the answer with the inventory. It only reads.">Check live</button>` : '');
+  const liveBtn = (id) => (ADMIN ? `<button class="ghost" id="${id}" type="button" title="Asks each device in this list directly, from this server, and compares the answer with the inventory. It only reads.">Check live</button>` : '');
   async function liveStart(names, title) {
     const list = Array.from(new Set(names || []));
     if (!list.length) return;
@@ -1259,7 +1260,7 @@
             ${v.desc ? `<dt>Description</dt><dd>${esc(v.desc)}</dd>` : ''}
             <dt>More</dt><dd>${links.join(' · ')}</dd>
           </dl>${accHtml('cve', v.id)}</div>
-          <div><h3>${possOnly ? 'If your version is affected' : 'How to fix'}</h3>${fixHtml || '<div class="muted">No fix data</div>'}${SERVER && !SNAP ? '<div id="aiBox"></div>' : ''}${detectHtml(v)}</div>
+          <div><h3>${possOnly ? 'If your version is affected' : 'How to fix'}</h3>${fixHtml || '<div class="muted">No fix data</div>'}${ADMIN ? '<div id="aiBox"></div>' : ''}${detectHtml(v)}</div>
         </div>
       </div>
       ${possMore ? `<div class="banner info" id="cvePossMore" style="margin:16px 0 0"><div><b>${fmt(possMore)} more ${possMore === 1 ? 'device has' : 'devices have'} a possible match.</b> ${possMore === 1 ? 'It has' : 'They have'} software that this CVE names, but no version could be compared. <button class="ghost small" id="cPossShow" type="button">Show ${possMore === 1 ? 'it' : 'them'}</button></div></div>` : ''}
@@ -1660,7 +1661,7 @@
     const mask = AGG.mask;
     COPYLISTS = []; PLANSETS = [];
     const reg = (label, ids) => { PLANSETS.push({ label, ids }); COPYLISTS.push(ids.map((i) => M.devices[i].n)); return PLANSETS.length - 1; };
-    const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>${SERVER && !SNAP ? ` <button class="ghost small" type="button" data-livelist="${k}" data-livetitle="${esc(label)}">Check live</button>` : ''}`; };
+    const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>${ADMIN ? ` <button class="ghost small" type="button" data-livelist="${k}" data-livetitle="${esc(label)}">Check live</button>` : ''}`; };
 
     // The step at which each device loses its last known exploited CVE.
     const rank = new Map(); actions.forEach((a, i) => rank.set(a.key, i));
@@ -1696,7 +1697,7 @@
         ${winOs ? whereHtml(ids.map((x) => M.devices[x])) : ''}
         ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb ? deployHtml(rep.kb, null) : ''}
         ${rep ? fixGuide(rep, cves.length ? cves[0].id : '') : ''}
-        ${SERVER && !SNAP ? `<div class="ai-fix" data-aifix="${i}"></div>` : ''}
+        ${ADMIN ? `<div class="ai-fix" data-aifix="${i}"></div>` : ''}
         ${cveLinks ? `<div class="sub">Vulnerabilities it fixes: ${cveLinks}${cves.length > 5 ? `, and ${fmt(cves.length - 5)} more` : ''}</div>` : ''}
       </div>`;
       return `<tr data-plan="${i}"><td class="num">${i + 1}</td><td><details class="plan-item"><summary>${esc(a.label)}</summary>${body}</details></td>
@@ -2725,7 +2726,10 @@ ${body}
     ], tests: [['snapshot', 'Write the copy now']] },
     { sec: 'Web', title: 'This page', fields: [
       { k: 'Port', label: 'Port', type: 'number', help: 'The page only answers on this server (localhost).' },
-    ], tests: [] },
+      { k: 'SignIn', label: 'Ask Windows who opens the page', type: 'bool', help: 'The browser signs in with the Windows account. Edge and Chrome show no password box at http://localhost. Use that address, not 127.0.0.1. When this is off, every account on this server can open the page and change the settings.' },
+      { k: 'AdminGroup', label: 'Administrators group', type: 'text', help: 'A Windows group, such as CONTOSO\\Vulnerability Admins. Its members can do everything here. The account that runs Bworld Secure always can. Leave it empty to allow only that account.' },
+      { k: 'ViewerGroup', label: 'Viewers group', type: 'text', help: 'A Windows group. Its members read, filter and export the lists and the report. They cannot open Settings, start a run, accept a risk or use AI help.' },
+    ], tests: [['access', 'Check the groups']] },
     { sec: 'Update', title: 'Updates', update: true, fields: [
       { k: 'Source', label: 'Get updates from', type: 'text', help: 'A GitHub repository (owner/name), a folder such as \\\\server\\share\\BworldSecure, or a .zip file. In a folder of zip files, the newest zip is used.' },
       { k: 'Channel', label: 'Install from GitHub', type: 'select', options: [['Release', 'Published releases'], ['Branch', 'The newest code on the branch']], help: 'Published releases have passed the automatic checks. The newest code can be between releases.' },
@@ -2938,7 +2942,7 @@ ${body}
       res.textContent = 'Saved. ' + (r.notes || []).join(' ');
       RPTCFG = null;
       loadServerState();
-      if (r.reload) setTimeout(() => { location.href = `http://localhost:${r.port}/#/settings`; }, 2500);
+      if (r.reload) setTimeout(() => { if (String(r.port) === location.port) location.reload(); else location.href = `http://localhost:${r.port}/#/settings`; }, 2500);
       else setTimeout(() => renderSettings(view), 800);
     });
     wireUpdate(view);
@@ -3002,6 +3006,7 @@ ${body}
   async function renderPageCard() {
     const body = $('#pageBody'); if (!body) return;
     const st = await api('api/status');
+    if (!body.isConnected) return;   // the person left Settings while the server answered
     body.innerHTML = `
       <p>${st.pageTask ? 'Bworld Secure starts by itself, without a window.' : 'Bworld Secure runs only while its PowerShell window is open.'}${st.background ? ' It is running without a window now.' : ''}</p>
       <div class="form">
@@ -3025,6 +3030,7 @@ ${body}
   async function renderRunCard() {
     const body = $('#runBody'); if (!body) return;
     const st = await api('api/status');
+    if (!body.isConnected) return;
     const c = CFG ? CFG.config : null;
     const last = st.finished ? new Date(st.finished).toLocaleString() : 'never';
     const stateText = st.running ? `Running: ${esc(st.phase)}` : st.state === 'error' ? `Last run failed: ${esc(st.error)}` : st.state === 'done' ? esc(st.phase) : 'No run yet.';
@@ -3073,8 +3079,8 @@ ${body}
     view.innerHTML = `<div class="card welcome"><h1>No data yet</h1>
       <p>Bworld Secure compares the latest vulnerabilities with the devices in SCCM, Intune and Defender.</p>
       <ol class="steps"><li>Open <a href="#/settings">Settings</a>.</li><li>Fill in SCCM, the Azure app, Intune and Defender. Press each Test button. The <a href="#/help">Help</a> tab shows how to get the Azure app values.</li><li>Press <b>Run now</b>. The first run takes a few minutes.</li></ol>
-      ${SERVER ? '<div class="actions"><button class="primary" id="goSettings" type="button">Open Settings</button><button class="ghost" id="tryDemo" type="button">Try it with demo data</button></div>' : '<p>Start Bworld Secure with <b>Start Bworld Secure.cmd</b> to use Settings.</p>'}</div>`;
-    if (SERVER) {
+      ${SERVER && !ADMIN ? '<p>An administrator of Bworld Secure must start the first run.</p>' : ADMIN ? '<div class="actions"><button class="primary" id="goSettings" type="button">Open Settings</button><button class="ghost" id="tryDemo" type="button">Try it with demo data</button></div>' : '<p>Start Bworld Secure with <b>Start Bworld Secure.cmd</b> to use Settings.</p>'}</div>`;
+    if (ADMIN) {
       $('#goSettings').addEventListener('click', () => { location.hash = '#/settings'; });
       $('#tryDemo').addEventListener('click', async () => { const r = await api('api/run', { demo: true }); if (!r.ok) alert(r.error); pollStatus(true); });
     }
@@ -3607,7 +3613,7 @@ ${body}
         const who = e.ack ? `<div class="muted">Handled${e.ackBy ? ' by ' + esc(e.ackBy) : ''}${e.ackAt ? ' on ' + esc(new Date(e.ackAt).toLocaleDateString()) : ''}</div>` : '';
         return `<tr class="${e.ack ? 'al-done' : ''}"><td class="nowrap" title="${esc(t.toLocaleString())}">${esc(t.toLocaleDateString())} ${esc(t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</td>
           <td>${sevHtml(e.sev)}</td><td>${esc(AL_KIND[e.kind] || e.kind)}</td><td class="title">${esc(e.title)}${link}${who}</td><td class="num">${e.n != null ? fmt(e.n) : ''}</td>
-          <td><button class="ghost small" type="button" data-alack="${esc(e.id)}" data-un="${e.ack ? 1 : 0}">${e.ack ? 'Open again' : 'Mark as handled'}</button></td></tr>`;
+          <td>${ADMIN ? `<button class="ghost small" type="button" data-alack="${esc(e.id)}" data-un="${e.ack ? 1 : 0}">${e.ack ? 'Open again' : 'Mark as handled'}</button>` : (e.ack ? 'Handled' : '')}</td></tr>`;
       }).join('');
       view.innerHTML = `
         <div class="tiles">
@@ -3847,7 +3853,7 @@ ${body}
           ${certCard}
         </div>
         <div class="card" style="margin-top:16px">
-          <div class="card-head"><h2>4. Fill in Settings</h2><span class="sub">All of these are on the Settings tab, under Azure app, Intune and Defender.</span><span class="spacer"></span>${SERVER ? '<button class="primary" type="button" id="helpGoSettings">Open Settings</button>' : ''}</div>
+          <div class="card-head"><h2>4. Fill in Settings</h2><span class="sub">All of these are on the Settings tab, under Azure app, Intune and Defender.</span><span class="spacer"></span>${ADMIN ? '<button class="primary" type="button" id="helpGoSettings">Open Settings</button>' : ''}</div>
           <table class="data" id="helpValues"><thead><tr><th>Setting</th><th>Where the value comes from</th><th>It looks like</th>${h.have ? '<th>Now</th>' : ''}</tr></thead><tbody>
             <tr><td><b>Cloud</b></td><td>Your choice in step 1.</td><td>${esc((HELP_CLOUDS[h.cloud] || HELP_CLOUDS.Global).label)}</td>${nowNone}</tr>
             <tr><td><b>Tenant ID</b></td><td>The security team sends it. It is the <b>Directory (tenant) ID</b> on the Overview page of the app registration.</td><td class="mono">8-4-4-4-12 letters and digits</td>${now(h.have && h.have.tenant)}</tr>
@@ -3923,6 +3929,10 @@ ${body}
   (async () => {
     if (location.protocol.startsWith('http')) {
       try { WHO = await api('api/whoami'); SERVER = !!(WHO && WHO.ok !== false && 'admin' in WHO); } catch (e) { SERVER = false; }
+      ADMIN = SERVER && !SNAP && !!WHO.admin;
+      // A viewer reads. The tabs that only change or start things are left out.
+      if (SERVER && !ADMIN) TABS = TABS.filter((t) => t[0] !== 'settings' && t[0] !== 'api' && t[0] !== 'live');
+      if (SERVER && WHO.signIn && WHO.name) { const w = $('#whoTag'); w.textContent = `${WHO.name} \u00b7 ${ADMIN ? 'Administrator' : 'Viewer'}`; w.hidden = false; }
       if (SERVER && D) await loadServerState();
     }
     render();

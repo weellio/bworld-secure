@@ -608,13 +608,42 @@ Leave the fields empty for the standard look.
 - **Live check:** off by default. When you use it, the server connects to the devices you picked, over WMI, and only reads.
 - **AI help:** off by default. When you use it, the server sends what the run found (product, versions, device counts) and public CVE facts to the AI address you set. No device name, user name or serial number is sent.
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
-- **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself.
+- **Sign-in:** the page asks Windows who opens it. Only the account that runs Bworld Secure gets in, plus the Windows groups you name. See [Who can open the page](#who-can-open-the-page).
+- **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself, from an administrator.
 - **Updates:** only when someone presses the button. Every script is checked first, and the old files are backed up.
 - **Secrets:** encrypted for the Windows account that saved them. Sign in as the run account to enter them. Another account must enter them again.
 - **Folder:** on start, Bworld Secure locks its folder to SYSTEM, Administrators and your account.
 - **SQL:** the connection is encrypted and the SQL server certificate is checked. Tick **Trust the SQL server certificate** only for a self-signed certificate.
 
 The full review for a security team is in [docs/Security-Review.md](docs/Security-Review.md).
+
+## Who can open the page
+
+The page asks Windows who you are. The browser signs in with your Windows account. Bworld Secure keeps no accounts and no passwords.
+
+| Role | Who | What they can do |
+|---|---|---|
+| Administrator | The account that runs Bworld Secure, and the members of the **Administrators group** | Everything |
+| Viewer | The members of the **Viewers group** | Read, filter and export the lists and the report |
+| Nobody | Every other account | Nothing. The page says who to ask |
+
+A viewer has no Settings, no **Run now**, no accepted risks, no Live check, no API tab and no AI help. A viewer cannot use a saved AI key.
+
+Set it up in **Settings > This page**:
+
+1. Type a Windows group in **Administrators group**, **Viewers group** or both. For example `CONTOSO\Vulnerability Readers`.
+2. Select **Check the groups**. Windows answers if it knows the names.
+3. Select **Save settings**.
+
+With no group, only the account that runs Bworld Secure gets in.
+
+Good to know:
+
+- Open the page as `http://localhost:5525`. Edge and Chrome sign in there with no password box. At `http://127.0.0.1:5525` the browser asks for your Windows name and password. Firefox may also ask.
+- The page still answers only on the server. A viewer must be able to sign in to the server. For people who cannot, use the [read-only copy](#read-only-copy-for-other-people).
+- Use a normal group. Do not use the local **Administrators** group: Windows leaves it out for a browser that is not run as administrator.
+- The log records who saved the settings and who asked the AI model for a plan or a runbook.
+- To let every account on the server in, as before version 1.30.0, untick **Ask Windows who opens the page**.
 
 ## Scheduled run
 

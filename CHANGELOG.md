@@ -2,6 +2,19 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.30.0
+
+- **The page asks Windows who you are (new):** the browser signs in with your Windows account. There is no new password. Edge and Chrome show no password box at `http://localhost`.
+- **Two roles (new), in Settings > This page:**
+  - **Administrators:** the account that runs Bworld Secure, and the members of the **Administrators group**. They do everything.
+  - **Viewers:** the members of the **Viewers group**. They read, filter and export the lists and the report. They have no Settings, no Run now, no accepted risks, no Live check, no API tab and no AI help.
+- **Everyone else is refused.** Until now every account on the server could open the page, change the settings and use a saved AI key.
+- **After this update** only the account that runs Bworld Secure gets in, until you fill in a group. **Check the groups** asks Windows if it knows the names.
+- **Who did it:** the log records who saved the settings and who asked the AI model for a plan or a runbook.
+- The page shows your account and your role at the top right.
+- Open the page as `http://localhost:5525`. At `http://127.0.0.1:5525` the browser asks for your Windows name and password.
+- To go back to the old way, untick **Ask Windows who opens the page**.
+
 ## 1.29.0
 
 - **Settings cards open and close (new):** select a card title to open or close that card. The page is now a short list of titles.

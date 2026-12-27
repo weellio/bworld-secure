@@ -1099,6 +1099,44 @@ $vc = Get-VdDefaultConfig; $vc.Report.Voice = 'plain, direct, no hype'
 Assert-Equal 'the voice goes to the AI model with the findings' 'plain, direct, no hype' (Get-VdAiFacts $fm 'CVE-2099-0001' $vc).writeInThisVoice
 Assert-True  'no voice, no voice line' (-not (Get-VdAiFacts $fm 'fix:p|acme app' (Get-VdDefaultConfig)).Contains('writeInThisVoice'))
 
+Write-Host 'Sign-in and roles'
+. (Join-Path $PSScriptRoot '..\lib\Access.ps1')
+$wd = (Get-VdDefaultConfig).Web
+Assert-True  'a new install asks Windows who opens the page, with no group set' ($wd.SignIn -eq $true -and -not $wd.AdminGroup -and -not $wd.ViewerGroup)
+$none = { param($g) $false }
+$inAdmins = { param($g) $g -eq 'CONTOSO\Vuln Admins' }
+$inViewers = { param($g) $g -eq 'CONTOSO\Vuln Readers' }
+$inBoth = { param($g) $true }
+Assert-Equal 'the account that runs Bworld Secure is an administrator' 'admin' (Get-VdRole 'S-1-5-21-1-1001' 'S-1-5-21-1-1001' $none '' '')
+Assert-Equal 'another account gets nothing when no group is set' 'none' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $inBoth '' '')
+Assert-Equal 'a member of the administrators group is an administrator' 'admin' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $inAdmins 'CONTOSO\Vuln Admins' 'CONTOSO\Vuln Readers')
+Assert-Equal 'a member of the viewers group is a viewer' 'viewer' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $inViewers 'CONTOSO\Vuln Admins' 'CONTOSO\Vuln Readers')
+Assert-Equal 'a member of both groups is an administrator' 'admin' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $inBoth 'CONTOSO\Vuln Admins' 'CONTOSO\Vuln Readers')
+Assert-Equal 'a member of neither group gets nothing' 'none' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $none 'CONTOSO\Vuln Admins' 'CONTOSO\Vuln Readers')
+Assert-Equal 'a caller Windows did not name gets nothing' 'none' (Get-VdRole '' 'S-1-5-21-1-1001' $inBoth 'CONTOSO\Vuln Admins' 'CONTOSO\Vuln Readers')
+Assert-Equal 'a group name of only spaces counts as not set' 'none' (Get-VdRole 'S-1-5-21-1-1002' 'S-1-5-21-1-1001' $inBoth '  ' ' ')
+foreach ($p in '/', '/app.js', '/app.css', '/data/latest.js', '/data/history.js', '/api/whoami', '/api/status', '/api/settings', '/api/accepted', '/api/events', '/api/code', '/api/code/libs', '/api/livescan') {
+    Assert-True "a viewer may read $p" (Test-VdViewerRoute 'GET' $p)
+}
+foreach ($p in '/api/ai', '/api/log', '/api/certs', '/api/apistatus', '/api/apikeys', '/api/apimask', '/api/apibridge', '/api/apicert', '/api/test', '/api/run', '/api/update/check', '/config.json') {
+    Assert-True "a viewer may not read $p" (-not (Test-VdViewerRoute 'GET' $p))
+}
+foreach ($p in '/api/settings', '/api/accepted', '/api/events', '/api/livescan', '/api/run', '/api/ai', '/api/schedule', '/api/update/install') {
+    Assert-True "a viewer may not change $p" (-not (Test-VdViewerRoute 'POST' $p))
+}
+$vcfg = Get-VdDefaultConfig; $vcfg.Sccm.SqlServer = 'sql01.example.com'; $vcfg.Azure.TenantId = 'tenant-1'; $vcfg.Report.OrgName = 'Example Org'; $vcfg.Ai.Address = 'http://localhost:11434/v1'
+$vv = Get-VdViewerConfig $vcfg
+Assert-Equal 'a viewer gets the report settings' 'Example Org' $vv.config.Report.OrgName
+Assert-True  'a viewer gets no server, tenant or AI settings' ($vv.config.Sccm.Count -eq 0 -and $vv.config.Azure.Count -eq 0 -and $vv.config.Ai.Count -eq 0 -and $vv.config.Web.Count -eq 0 -and $vv.config.Update.Count -eq 0)
+Assert-True  'a viewer does not get the program folder' (-not $vv.ContainsKey('path') -and -not $vv.ContainsKey('update'))
+Assert-Equal 'a normal group name is accepted' '' (Test-VdGroupName 'viewers group' 'CONTOSO\Security Team')
+Assert-True  'a group name with odd characters is refused' ((Test-VdGroupName 'viewers group' 'CONTOSO\Team"|calc') -match 'Windows group name')
+$threw = ''; $gc = Get-VdDefaultConfig; $gc.Web.ViewerGroup = 'NoSuchDomain-zz9\No such group zz9'
+try { [void](Test-VdAccessGroups $gc) } catch { $threw = $_.Exception.Message }
+Assert-True  'a group Windows does not know is reported' ($threw -match 'does not know the viewers group')
+Assert-True  'with no group, the check says who can open the page' ((Test-VdAccessGroups (Get-VdDefaultConfig)) -match '^No group is set\.')
+Assert-True  'the no-access page escapes the account name' ((Get-VdNoAccessHtml 'A<b>&') -match 'A&lt;b&gt;&amp;' )
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

@@ -12,6 +12,7 @@ They use the page that is already running, or start their own and stop it at the
 They make one API key, use it against an API they start on this computer only, and remove it.
 They never save settings, never start a data collection on real sources and never make a scheduled task.
 """
+import base64
 import http.client
 import json
 import os
@@ -25,6 +26,11 @@ import zipfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+try:
+    import sspi   # pywin32: signs the plain test requests in to Windows
+except ImportError:
+    sspi = None
 
 ROOT = Path(__file__).resolve().parent.parent
 PS = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']
@@ -50,16 +56,33 @@ PORT = port()
 BASE = 'http://localhost:%d/' % PORT
 
 
-def raw(method, path, headers=None, body=None, host='localhost'):
+def raw(method, path, headers=None, body=None, host='localhost', signin=True):
     c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=15)
     h = {'Host': '%s:%d' % (host, PORT)}
     h.update(headers or {})
     c.request(method, path, body=body, headers=h)
     r = c.getresponse()
     data = r.read()
+    # The page asks Windows who is calling. Answer as the account that runs this test, as a browser does.
+    if r.status == 401 and signin and sspi and 'NTLM' in (r.getheader('WWW-Authenticate') or ''):
+        auth = sspi.ClientAuth('NTLM')
+        token = None
+        for _ in range(2):
+            _, buf = auth.authorize(token)
+            h['Authorization'] = 'NTLM ' + base64.b64encode(buf[0].Buffer).decode('ascii')
+            c.request(method, path, body=body, headers=h)
+            r = c.getresponse()
+            data = r.read()
+            got = [p for p in (r.getheader('WWW-Authenticate') or '').split(',') if p.strip().startswith('NTLM ')]
+            if r.status != 401 or not got:
+                break
+            token = base64.b64decode(got[0].strip()[5:])
     out = (r.status, dict(r.getheaders()), data)
     c.close()
     return out
+
+
+http_raw = raw   # page_checks has its own variable called raw
 
 
 def answers():
@@ -125,6 +148,17 @@ def security_checks():
     cfg = json.loads(data.decode('utf-8'))['config']
     secrets = [cfg['General']['NvdApiKey'], cfg['Sccm']['SqlPassword'], cfg['Azure']['ClientSecret'], cfg['Update']['GitHubToken'], cfg['Email']['SmtpPassword']]
     check('settings never return a saved secret', all(s == '' for s in secrets))
+    who = json.loads(raw('GET', '/api/whoami', {'Sec-Fetch-Site': 'same-origin'})[2])
+    if who.get('signIn'):
+        st, hd, _ = raw('GET', '/data/latest.js', {'Sec-Fetch-Site': 'same-origin'}, signin=False)
+        check('with no Windows sign-in the results are refused (%d)' % st, st == 401 and 'NTLM' in hd.get('WWW-Authenticate', ''))
+        st, _, _ = raw('GET', '/', {'Sec-Fetch-Site': 'none'}, signin=False)
+        check('with no Windows sign-in the page is refused (%d)' % st, st == 401)
+        st, _, _ = raw('POST', '/api/run', {'X-BworldSecure': '1', 'Content-Type': 'application/json'}, '{"demo":true}', signin=False)
+        check('with no Windows sign-in a run cannot be started (%d)' % st, st == 401)
+        check('the account that runs the page is an administrator', who.get('admin') is True and who.get('role') == 'admin' and bool(who.get('name')))
+    else:
+        check('sign-in is switched off here, and everyone is an administrator', who.get('admin') is True)
 
 
 API_PORT = 5597
@@ -351,7 +385,7 @@ POST = "(a) => fetch(a[0], {method:'POST', headers:{'Content-Type':'application/
 
 
 def page_checks(p):
-    b = p.chromium.launch()
+    b = p.chromium.launch(args=['--auth-server-allowlist=localhost'])
     ctx = b.new_context(viewport={'width': 1440, 'height': 1100}, bypass_csp=True, accept_downloads=True)
     ctx.grant_permissions(['clipboard-read', 'clipboard-write'])
     pg = ctx.new_page()
@@ -461,8 +495,8 @@ def page_checks(p):
         if r.request.method != 'GET':
             r.continue_()
             return
-        resp = r.fetch()
-        j = json.loads(resp.text().lstrip('\ufeff'))
+        # Not r.fetch(): that request does not sign in to Windows.
+        j = json.loads(http_raw('GET', '/api/settings', {'Sec-Fetch-Site': 'same-origin'})[2].decode('utf-8-sig'))
         j['config']['Report'].update({'OrgName': 'Contoso Test', 'Logo': logo, 'Color': '#aa0011', 'Accent': '#00aa55', 'Font': 'Georgia'})
         r.fulfill(status=200, content_type='application/json', body=json.dumps(j))
     pg.route('**/api/settings', brand_route)
@@ -587,6 +621,8 @@ def page_checks(p):
     except Exception as ex:
         check('the Alerts tab works (%s)' % str(ex).splitlines()[0][:120], False)
     r = pg.request.post(BASE + 'api/events', data='{"action":"ack","ids":[]}', headers={'Content-Type': 'application/json'})
+    if r.status == 401:   # the page asks Windows who is calling, and this request does not sign in
+        r = type('R', (), {'status': http_raw('POST', '/api/events', {'Content-Type': 'application/json'}, '{"action":"ack","ids":[]}')[0]})
     check('alerts cannot be changed without the app header (%d, want 400)' % r.status, r.status == 400)
 
     # Code scan: the tab lists the projects of the demo results, opens one, and downloads a CSV.
@@ -630,8 +666,8 @@ def page_checks(p):
         pg.click('#cdLibGo')
         pg.wait_for_function("() => document.querySelector('#cdLibMsg').textContent.includes('No project uses')", timeout=5000)
         check('a library nobody uses says so', pg.locator('#cdLibTable').count() == 0)
-        rl = pg.request.get(BASE + 'api/code/libs?q=a')
-        check('a one-letter library search is refused', rl.json().get('ok') is False)
+        rl = json.loads(http_raw('GET', '/api/code/libs?q=a', {'Sec-Fetch-Site': 'same-origin'})[2])
+        check('a one-letter library search is refused', rl.get('ok') is False)
     except Exception as ex:
         check('the Code tab works (%s)' % str(ex).splitlines()[0][:120], False)
 
@@ -827,6 +863,34 @@ def page_checks(p):
     check('Use fills in the thumbprint of the picked certificate', pg.input_value('#cfg-Azure-CertThumbprint') == 'AB' * 20 and pg.input_value('#cfg-Azure-AuthMode') == 'Certificate')
     pg.unroute('**/api/certs')
 
+    print('\nViewer')
+    # A viewer, as the page sees one. What the server refuses for a viewer is in tests\Run-Tests.ps1.
+    pg.route('**/api/whoami', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'name': 'CONTOSO\\reader', 'admin': False, 'role': 'viewer', 'signIn': True})))
+    pg.goto(BASE + '#/vulns', wait_until='domcontentloaded')
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    vt = pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()")
+    check('a viewer has no Settings, API or Live check tab', vt == 'vulns,plan,possible,alerts,code,devices,products,groups,coverage,report,help')
+    check('the page shows the account and the role', pg.inner_text('#whoTag').startswith('CONTOSO\\reader') and pg.inner_text('#whoTag').endswith('Viewer'))
+    pg.click('#vulnList tr[data-cve]')
+    pg.wait_for_selector('#cExport')
+    check('a viewer sees no AI help, no accept-the-risk box and no Check live button', pg.query_selector('#aiBox') is None and pg.query_selector('details.acc') is None and pg.query_selector('#cLive') is None)
+    check('a viewer can still export the device list', pg.query_selector('#cExport') is not None)
+    pg.evaluate("() => { location.hash = '#/settings'; }")
+    pg.wait_for_timeout(500)
+    check('the Settings address shows a viewer the vulnerability list', pg.evaluate("() => document.querySelector('#tabs button[aria-selected=true]').dataset.tab") == 'vulns' and pg.query_selector('#saveBtn') is None)
+    pg.evaluate("() => { location.hash = '#/plan'; }")
+    pg.wait_for_selector('.plan-item', timeout=15000)
+    check('Fix first has no AI help for a viewer', pg.query_selector('.ai-fix') is None)
+    pg.evaluate("() => { location.hash = '#/report'; }")
+    pg.wait_for_timeout(1500)
+    check('a viewer gets the report', len(pg.inner_text('#view')) > 300)
+    pg.unroute('**/api/whoami')
+    pg.goto(BASE, wait_until='domcontentloaded')
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+    check('an administrator has every tab again', 'settings' in pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()"))
+
     print('\nHelp')
     pg.goto(BASE + '#/help', wait_until='domcontentloaded')
     pg.wait_for_selector('#helpReq', timeout=15000)
@@ -913,6 +977,10 @@ def page_checks(p):
     pg.wait_for_function("() => document.querySelector('#res-Brand').textContent.includes('Taken from the logo')", timeout=5000)
     check('the colors are taken from the logo', pg.input_value('#cfg-Report-Color') == '#103060' and pg.input_value('#cfg-Report-Accent') == '#f08020' and pg.input_value('#cfg-Report-Color-pick') == '#103060')
     pg.evaluate("() => { for (const k of ['Logo', 'Color', 'Accent']) document.querySelector('#cfg-Report-' + k).value = ''; }")
+    check('sign-in and role settings are present', all(pg.query_selector(s) is not None for s in ['#cfg-Web-SignIn', '#cfg-Web-AdminGroup', '#cfg-Web-ViewerGroup', '[data-test="access"]']))
+    pg.click('[data-test="access"]')
+    pg.wait_for_function("() => /group|Only/.test(document.querySelector('#res-Web').textContent)", timeout=15000)
+    check('Check the groups answers', 'result ok' in pg.get_attribute('#res-Web', 'class'))
     check('Alerts and SIEM settings are present', pg.query_selector('#cfg-Alerts-Watch') is not None and pg.query_selector('#cfg-Siem-Server') is not None and pg.query_selector('[data-test="siem"]') is not None)
     check('every password box is empty', pg.evaluate("() => Array.from(document.querySelectorAll('#view input[type=password]')).every(i => i.value === '')"))
     # These must be refused before anything is saved or done. The browser logs each refusal, which is expected here.

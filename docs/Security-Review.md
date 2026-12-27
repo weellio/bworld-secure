@@ -51,6 +51,7 @@ The page is served by a small web server built into the script. It is protected 
 | Threat | Control |
 |---|---|
 | Access from another computer | Listener bound to the loopback address. Each request is also checked for a loopback source address. |
+| Another account on the server using the page, its settings or a saved AI key | Windows sign-in (Negotiate, NTLM on loopback) is required for every request, on by default. The account that runs Bworld Secure is an administrator. Members of one optional Windows group are administrators too. Members of a second optional group are viewers: GET requests for the page, the results and the lists only. Every other account gets 403. Bworld Secure stores no accounts and no passwords. The role is checked on the server for each request; the page only hides what a viewer cannot use. |
 | A malicious website opened in a browser on the server, reading the results | Every response carries `Cross-Origin-Resource-Policy: same-origin`. Requests that the browser marks as coming from another site (`Sec-Fetch-Site`) or with a foreign `Origin` are refused. |
 | A malicious website triggering actions (cross-site request forgery) | Actions accept POST only, with a custom header (`X-BworldSecure: 1`) that other sites cannot send without the browser's permission check, which this server never grants. |
 | DNS rebinding | Requests whose host name is not `localhost` or `127.0.0.1` are refused. |
@@ -194,6 +195,9 @@ Each CVE page offers a PowerShell script that checks named computers for that CV
 | The API, when it answers on the network, lets every holder of a key read results from another computer. | Medium, when turned on | Leave it off, or keep **Answer on the network** off. Otherwise: one key for each tool, masked names, an allowed address list, and a certificate from our own certificate authority. Review `data\api-requests.log`. |
 | An AI assistant sends what it reads to its provider. | Medium, when used | Use masked keys for assistants. Limit the key to the areas needed. Follow our rules for that provider. |
 | A local administrator on the server can read everything. | Accepted | The same administrators already control SCCM. |
+| A viewer sees device names and user names in the lists. | Low | Put only people in the viewers group who may see them. A viewer gets no server names, no tenant IDs, no keys and no AI help. |
+| **Ask Windows who opens the page** can be switched off. Then every account on the server is an administrator of the page. | Low | Leave it on. Only an administrator of the page can change it. |
+| Sign-in over loopback uses NTLM, not Kerberos. | Low | The request never leaves the server. The page is not reachable from the network. |
 | Not yet tested against our live SCCM, Intune and Defender. | n/a | Run the first-run checklist under change control before relying on the numbers. |
 
 ## Checks done

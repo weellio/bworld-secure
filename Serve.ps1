@@ -16,6 +16,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
 . (Join-Path $PSScriptRoot 'lib\Local.ps1')
 . (Join-Path $PSScriptRoot 'lib\Brand.ps1')
+. (Join-Path $PSScriptRoot 'lib\Access.ps1')
 . (Join-Path $PSScriptRoot 'lib\Update.ps1')
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Support.ps1')
@@ -144,6 +145,7 @@ function Merge-VdPostedConfig($Saved, $Posted) {
             if ($name -eq 'Alerts.Watch') { $why = Test-VdWatchText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Api.AllowedIps') { $why = Test-VdIpRulesText $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Api.WindowsGroup' -and $s -and $s -notmatch '^[^"<>|*?/\x00-\x1f]{1,256}$') { [void]$errors.Add('The Windows group must be a group name, such as CONTOSO\Security Team.'); continue }
+            if ($name -in 'Web.AdminGroup', 'Web.ViewerGroup') { $why = Test-VdGroupName $(if ($name -eq 'Web.AdminGroup') { 'administrators group' } else { 'viewers group' }) $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Siem.Server' -and $s -and $s -notmatch '^[A-Za-z0-9._:-]{1,253}$') { [void]$errors.Add('The SIEM server must be a computer name or an IP address.'); continue }
             if ($name -eq 'Snapshot.Path' -and $s) { $why = Test-VdSnapshotPath $s; if ($why) { [void]$errors.Add($why); continue } }
             if ($name -eq 'Update.Branch' -and $s -and $s -notmatch '^[A-Za-z0-9._/-]+$') { [void]$errors.Add('The GitHub branch can only use letters, numbers and . _ / -'); continue }
@@ -282,6 +284,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
         'snapshot' { return Publish-VdSnapshot $Cfg }
         'siem'     { return Send-VdSiemTest $Cfg }
         'ai'       { return Test-VdAi $Cfg }
+        'access'   { return Test-VdAccessGroups $Cfg }
         'local'    { return Test-VdLocal $Cfg }
         'codekit'  { return Publish-VdCodeKit $Cfg }
         'apisetup' { $msg = Invoke-VdApiSetup $Cfg; $saved = Get-VdConfig; if ($saved.Api.Enabled) { Start-VdApi $saved }; return $msg }
@@ -327,6 +330,19 @@ function Invoke-VdTest([string]$Target, $Cfg) {
     }
 }
 
+# ---------------------------------------------------------------- who is asking
+# Windows signs the browser in. The account that runs Bworld Secure is always an administrator.
+function Get-VdCaller($Ctx, $Cfg) {
+    $run = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $Cfg.Web.SignIn) { return @{ name = $run.Name; role = 'admin' } }
+    $u = $Ctx.User
+    if (-not $u -or -not $u.Identity -or -not $u.Identity.IsAuthenticated) { return @{ name = ''; role = 'none' } }
+    $sid = ''
+    try { $sid = [string]$u.Identity.User.Value } catch { $sid = '' }
+    $in = { param($g) try { return [bool]$u.IsInRole($g) } catch { return $false } }.GetNewClosure()
+    return @{ name = [string]$u.Identity.Name; role = (Get-VdRole $sid ([string]$run.User.Value) $in ([string]$Cfg.Web.AdminGroup) ([string]$Cfg.Web.ViewerGroup)) }
+}
+
 # ---------------------------------------------------------------- router
 function Invoke-VdRoute($Ctx, $Cfg) {
     $req = $Ctx.Request
@@ -348,6 +364,15 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
+    # 5. Who is asking. Administrators do everything. Viewers only read. Everyone else gets nothing.
+    $who = Get-VdCaller $Ctx $Cfg
+    if ($who.role -eq 'none') {
+        if ($path -eq '/') { Send-VdBytes $Ctx 403 'text/html; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes((Get-VdNoAccessHtml $who.name))) -NoCache }
+        else { Send-VdError $Ctx 403 'You do not have access to Bworld Secure.' }
+        return
+    }
+    if ($who.role -eq 'viewer' -and -not (Test-VdViewerRoute $method $path)) { Send-VdError $Ctx 403 'Only an administrator of Bworld Secure can do this.'; return }
+
     switch -Regex ($path) {
         '^/$' { Send-VdFile $Ctx (Join-Path $script:Web 'index.html'); return }
         '^/(app\.js|detect\.js|app\.css|favicon\.png|logo\.png)$' { Send-VdFile $Ctx (Join-Path $script:Web $Matches[1]); return }
@@ -356,7 +381,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             if (Test-Path $f) { Send-VdFile $Ctx $f -NoCache } else { Send-VdBytes $Ctx 200 'application/javascript' ([Text.Encoding]::UTF8.GetBytes('')) -NoCache }
             return
         }
-        '^/api/whoami$' { Send-VdJson $Ctx 200 @{ ok = $true; name = [Security.Principal.WindowsIdentity]::GetCurrent().Name; admin = $true }; return }
+        '^/api/whoami$' { Send-VdJson $Ctx 200 @{ ok = $true; name = $who.name; admin = ($who.role -eq 'admin'); role = $who.role; signIn = [bool]$Cfg.Web.SignIn }; return }
         '^/api/status$' { Send-VdJson $Ctx 200 (Get-VdRunState); return }
         '^/api/log$' {
             # Read-only. Returns one run log with names and IDs replaced by labels. Nothing is sent anywhere.
@@ -365,7 +390,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             return
         }
         '^/api/settings$' {
-            if ($method -eq 'GET') { Send-VdJson $Ctx 200 (Get-VdPublicConfig $Cfg); return }
+            if ($method -eq 'GET') { Send-VdJson $Ctx 200 $(if ($who.role -eq 'admin') { Get-VdPublicConfig $Cfg } else { Get-VdViewerConfig $Cfg }); return }
             $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
             Save-VdConfig $m.cfg
@@ -375,12 +400,13 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 catch { $notes += "The daily run time was saved, but the task was not changed: $($_.Exception.Message)" }
             }
             if ($m.cfg.Web.Port -ne $Cfg.Web.Port) { $script:Rebind = $true; $notes += "The page moves to http://localhost:$($m.cfg.Web.Port)/ ." }
+            if ([bool]$m.cfg.Web.SignIn -ne [bool]$Cfg.Web.SignIn) { $script:Rebind = $true; $notes += $(if ($m.cfg.Web.SignIn) { 'The page now asks Windows who opens it.' } else { 'The page no longer asks who opens it. Every account on this server can use it.' }) }
             # The API is its own process. Start it again when its settings changed, so they take effect.
             if ((ConvertTo-VdJson $m.cfg.Api) -ne (ConvertTo-VdJson $Cfg.Api)) {
                 try { Start-VdApi $m.cfg; $notes += $(if ($m.cfg.Api.Enabled) { "The API and MCP address is $(Get-VdApiAddress $m.cfg) . See the API tab." } else { 'The API and MCP address is off.' }) }
                 catch { $notes += "The API was not started: $($_.Exception.Message)" }
             }
-            Write-VdLog 'Settings saved'
+            Write-VdLog "Settings saved by $($who.name)"
             Send-VdJson $Ctx 200 @{ ok = $true; notes = $notes; reload = $script:Rebind; port = $m.cfg.Web.Port }
             return
         }
@@ -484,6 +510,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 if ($method -eq 'POST') {
                     $b = Read-VdBody $Ctx
                     $id = if ($b['fix']) { 'fix:' + ([string]$b['fix']).Trim() } else { ([string]$b['cve']).Trim() }
+                    Write-VdLog "AI help: $(([string]$b['kind']) -replace '[^A-Za-z]', '') for $($id -replace '[^A-Za-z0-9:._ -]', '') asked by $($who.name)"
                     Start-VdAiJob $Cfg (Get-VdQueryModel) $id ([string]$b['kind'])
                 } elseif ($req.QueryString['fix']) { $id = 'fix:' + ([string]$req.QueryString['fix']).Trim() }
                 else { $id = ([string]$req.QueryString['cve']).Trim() }
@@ -567,7 +594,7 @@ $apiStarted = $false
 if ($Open) {
     $p0 = [int](Get-VdConfig).Web.Port
     try {
-        $who = Invoke-WebRequest -Uri "http://localhost:$p0/api/whoami" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
+        $who = Invoke-WebRequest -Uri "http://localhost:$p0/api/whoami" -UseBasicParsing -UseDefaultCredentials -TimeoutSec 3 -ErrorAction Stop
         if ($who.Content -match '"ok"\s*:\s*true') {
             Write-Host "Bworld Secure is already running. Opening http://localhost:$p0/ ."
             Start-Process "http://localhost:$p0/"
@@ -581,6 +608,8 @@ while ($true) {
     $listener = New-Object System.Net.HttpListener
     $listener.Prefixes.Add("http://localhost:$port/")
     $listener.Prefixes.Add("http://127.0.0.1:$port/")
+    # Windows sign-in: the browser proves which Windows account opens the page. No password is typed on http://localhost .
+    if ($cfg.Web.SignIn) { $listener.AuthenticationSchemes = [System.Net.AuthenticationSchemes]::IntegratedWindowsAuthentication }
     try { $listener.Start() }
     catch {
         if (-not $portWarned) { Write-VdLog "Could not use port $port : $($_.Exception.Message). Is Bworld Secure already open? Trying again every 15 seconds." 'ERROR'; $portWarned = $true }

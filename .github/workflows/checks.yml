@@ -37,7 +37,7 @@ jobs:
           python-version: '3.12'
       - name: Install the test browser
         run: |
-          python -m pip install playwright
+          python -m pip install playwright pywin32
           python -m playwright install chromium
       - name: Make demo results
         shell: powershell
