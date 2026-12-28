@@ -260,12 +260,16 @@ Some risks you cannot fix yet, for example a business exception. Open the CVE pa
 
 To keep an accepted risk longer, select **Change the end date** on the CVE page, the device panel or in **Settings > Accepted risks**. Pick the new date and select **Save the new date**. The reason and the first person stay. Bworld Secure keeps every change: added, end date changed and removed, with the day, the person and the old date.
 
+![An accepted risk on a CVE page, with the form for a new end date open. Demo data.](docs/img/accepted-risk.png)
+
 ## Why a device is listed
 
 A list is only useful if you can prove each line. Bworld Secure shows the record behind every match.
 
 - **On a CVE page**, the device list has the column **Found as**. It shows the software and version found on each device. **Export CSV** adds **Reported by** and **Matched to**.
 - **In the device panel**, each fix has **Why this device is listed**. Select it to see the record.
+
+![The device panel with Why this device is listed open. Demo data.](docs/img/why-listed.png)
 
 | Column | What it tells you |
 |---|---|
@@ -287,6 +291,10 @@ Two documents answer "show me" for an auditor or a change board. Both carry your
 | Evidence for one CVE | The CVE page, **Evidence (HTML)** | The CVE, when it was first found and when it is due, the fix, the accepted risk and its changes, and each device with the record that put it on the list |
 
 Open the file in a browser and print it to make a PDF.
+
+| Evidence for one CVE | Evidence for one month |
+|---|---|
+| ![An evidence document for one CVE, with a made-up company logo. Demo data.](docs/img/evidence-cve.png) | ![An evidence document for one month, with a made-up company logo. Demo data.](docs/img/evidence-month.png) |
 
 - A vulnerability counts as fixed when a run finds it on no device.
 - Days to fix are counted from the first run that found it. A CVE that was already there on your first run shows no days.
