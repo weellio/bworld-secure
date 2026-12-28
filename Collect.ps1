@@ -211,6 +211,8 @@ try {
         $o = @{ k = $g.k; l = $g.l; v = $g.v; prod = $g.prod; fix = $g.fix; c = $c; p = $p }
         if ($g.k -eq 'os') { $o.st = $g.st; $o.mb = $g.mb }
         if ($g.kb) { $o.kb = [string]$g.kb; if ($g.rs) { $o.rs = $true } }
+        # For "Why this device is listed": the publisher the inventory gives, and the NVD product the name matched.
+        if ($g.pub) { $o.pub = [string]$g.pub }; if ($g.cpe) { $o.cpe = [string]$g.cpe }
         [void]$gout.Add($o)
     }
 
@@ -261,6 +263,8 @@ try {
         if ($d.owner) { $o.own = $d.owner }; if ($d.title) { $o.ttl = $d.title }; if ($d.office) { $o.ofc = $d.office }
         if ($d.mgr) { $o.mgr = $d.mgr }; if ($d.ou -and $d.ou -ne $d.dept) { $o.ou = $d.ou }
         if ($d.ring) { $o.rg = $d.ring }; if ($d.ringState) { $o.rgs = $d.ringState }
+        # Only for a device in more than one inventory: which one reported each app. Same order as g.
+        if ($d.gsrc -and $d.gsrc.Count -and $d.src.Count -gt 1) { $o.gs = [int[]]@(foreach ($gid in $gids) { [int]$d.gsrc[$gid] }) }
         [void]$dout.Add($o)
         if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
         foreach ($gid in $gids) { if (-not $gDevs.ContainsKey($gid)) { $gDevs[$gid] = New-Object System.Collections.ArrayList }; [void]$gDevs[$gid].Add($dout.Count - 1) }
@@ -282,7 +286,13 @@ try {
 
     # How long each CVE has been open, and when it is due (your fix-time targets, or the CISA date if sooner).
     $pub = @{}; foreach ($cve in $vout.Keys) { $pub[$cve] = $vout[$cve].pub }
-    $age = Update-VdAge $fleetCves $pub $useDemo
+    $cveInfo = @{}
+    foreach ($cve in $fleetCves.Keys) {
+        $v = $vout[$cve]; if (-not $v) { continue }
+        $t = [string]$v.t; if ($t.Length -gt 90) { $t = $t.Substring(0, 90) }
+        $cveInfo[$cve] = @([string]$v.sev, $(if ($v.kev) { [string]$v.kev.d } else { '' }), $t)
+    }
+    $age = Update-VdAge $fleetCves $pub $useDemo $cveInfo
     $sla = @{ Critical = [int]$cfg.Report.SlaCritical; High = [int]$cfg.Report.SlaHigh; Medium = [int]$cfg.Report.SlaMedium; Low = [int]$cfg.Report.SlaLow; Unknown = [int]$cfg.Report.SlaLow }
     $todayS = (Get-Date).ToString('yyyy-MM-dd'); $overdue = 0; $dueSet = @{}
     $accCve = @{}; foreach ($a in @(Get-VdAccepted)) { if ($a['kind'] -eq 'cve' -and [string]$a['until'] -ge $todayS) { $accCve[([string]$a['key']).ToUpperInvariant()] = 1 } }

@@ -18,7 +18,7 @@ function Get-VdRole([string]$CallerSid, [string]$RunSid, [scriptblock]$InGroup, 
 # Not here on purpose: Settings tests, the run log, certificates, the API keys, updates and AI help.
 function Test-VdViewerRoute([string]$Method, [string]$Path) {
     if ($Method -ne 'GET') { return $false }
-    return ($Path -match '^/$|^/(app\.js|detect\.js|app\.css|favicon\.png|logo\.png)$|^/data/(latest|history)\.js$|^/api/(whoami|status|settings|accepted|events|livescan|code|code/libs)$')
+    return ($Path -match '^/$|^/(app\.js|detect\.js|app\.css|favicon\.png|logo\.png)$|^/data/(latest|history)\.js$|^/api/(whoami|status|settings|accepted|evidence|events|livescan|code|code/libs)$')
 }
 
 # The settings a viewer gets: the report values, which the report and the due dates need. Nothing about servers, accounts or keys.

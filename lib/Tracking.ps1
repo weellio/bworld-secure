@@ -2,10 +2,10 @@
 # Dot-source after Common.ps1. Windows PowerShell 5.1 compatible.
 
 # ---------------------------------------------------------------- age: open since, closed, days to fix
-# data\age.json (demo: age-demo.json) = @{ start; open = @{ cve = date }; closed = @{ cve = @(first, closed) } }
+# data\age.json (demo: age-demo.json) = @{ start; open = @{ cve = date }; closed = @{ cve = @(first, closed) }; info = @{ cve = @(severity, CISA due date, title) } }
 # A CVE seen on the first run counts from its publish date, because it was already there.
 # A CVE seen later counts from the run that first found it.
-function Update-VdAge([hashtable]$FleetCves, [hashtable]$Published, [bool]$Demo) {
+function Update-VdAge([hashtable]$FleetCves, [hashtable]$Published, [bool]$Demo, [hashtable]$Info) {
     $path = Join-Path $script:VdData $(if ($Demo) { 'age-demo.json' } else { 'age.json' })
     $today = (Get-Date).ToString('yyyy-MM-dd')
     $st = Read-VdJsonFile $path
@@ -28,6 +28,11 @@ function Update-VdAge([hashtable]$FleetCves, [hashtable]$Published, [bool]$Demo)
     $cut = (Get-Date).AddDays(-365).ToString('yyyy-MM-dd')
     foreach ($cve in @($closed.Keys)) { if ([string]$closed[$cve][1] -lt $cut) { $closed.Remove($cve) } }
     $st['open'] = $open; $st['closed'] = $closed
+    # What each CVE was. A fixed CVE leaves the results, so the evidence export reads its severity and title from here.
+    $inf = $st['info']; if (-not $inf) { $inf = @{} }
+    if ($Info) { foreach ($cve in $FleetCves.Keys) { if ($Info.ContainsKey($cve)) { $inf[$cve] = $Info[$cve] } } }
+    foreach ($cve in @($inf.Keys)) { if (-not $open.ContainsKey($cve) -and -not $closed.ContainsKey($cve)) { $inf.Remove($cve) } }
+    $st['info'] = $inf
     Write-VdJsonFile $path $st
 
     # Average days from first found to fixed, for CVEs closed in the last 90 days.
@@ -53,7 +58,30 @@ function Get-VdAccepted {
 }
 function Save-VdAccepted($List) { Write-VdJsonFile $script:VdAcceptedPath @($List) }
 
-function Add-VdAccepted([string]$Kind, [string]$Key, [string]$Reason, [string]$Until) {
+# data\accepted-log.json = every change to the accepted risks: @{ at; action = 'add' | 'date' | 'remove'; kind; key; until; from; by; reason }
+$script:VdAcceptedLogPath = Join-Path $script:VdData 'accepted-log.json'
+function Get-VdAcceptedLog {
+    $l = Read-VdJsonFile $script:VdAcceptedLogPath
+    if (-not $l) { return @() }
+    return @($l)
+}
+function Add-VdAcceptedLog([string]$Action, $Item, [string]$By, [string]$From) {
+    $list = New-Object System.Collections.ArrayList
+    foreach ($x in Get-VdAcceptedLog) { [void]$list.Add($x) }
+    [void]$list.Add(@{ at = (Get-Date).ToString('yyyy-MM-dd HH:mm'); action = $Action; kind = [string]$Item['kind']; key = [string]$Item['key']
+            until = [string]$Item['until']; from = $From; by = $By; reason = [string]$Item['reason'] })
+    while ($list.Count -gt 2000) { $list.RemoveAt(0) }
+    Write-VdJsonFile $script:VdAcceptedLogPath @($list)
+}
+function Get-VdRunAccount { return [Security.Principal.WindowsIdentity]::GetCurrent().Name }
+function Test-VdAcceptedUntil([string]$Until) {
+    $u = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($Until, 'yyyy-MM-dd', $null, 'None', [ref]$u)) { throw 'Pick an end date.' }
+    $days = ($u - (Get-Date).Date).TotalDays
+    if ($days -lt 1 -or $days -gt 366) { throw 'The end date must be between tomorrow and one year from today.' }
+}
+
+function Add-VdAccepted([string]$Kind, [string]$Key, [string]$Reason, [string]$Until, [string]$By) {
     if ($Kind -notin 'cve', 'device') { throw 'Pick a CVE or a device.' }
     $Key = $Key.Trim(); $Reason = $Reason.Trim()
     if ($Kind -eq 'cve') { $Key = $Key.ToUpperInvariant() }
@@ -61,25 +89,83 @@ function Add-VdAccepted([string]$Kind, [string]$Key, [string]$Reason, [string]$U
     if ($Kind -eq 'device' -and ($Key.Length -lt 1 -or $Key.Length -gt 100)) { throw 'That is not a device name.' }
     if ($Reason.Length -lt 5) { throw 'Write a reason of at least 5 characters.' }
     if ($Reason.Length -gt 500) { $Reason = $Reason.Substring(0, 500) }
-    $u = [datetime]::MinValue
-    if (-not [datetime]::TryParseExact($Until, 'yyyy-MM-dd', $null, 'None', [ref]$u)) { throw 'Pick an end date.' }
-    $days = ($u - (Get-Date).Date).TotalDays
-    if ($days -lt 1 -or $days -gt 366) { throw 'The end date must be between tomorrow and one year from today.' }
+    Test-VdAcceptedUntil $Until
+    if (-not $By) { $By = Get-VdRunAccount }
     $list = New-Object System.Collections.ArrayList
     foreach ($a in Get-VdAccepted) { if (-not ($a['kind'] -eq $Kind -and ([string]$a['key']).ToLowerInvariant() -eq $Key.ToLowerInvariant())) { [void]$list.Add($a) } }
     $item = @{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = $Kind; key = $Key; reason = $Reason
-        by = [Security.Principal.WindowsIdentity]::GetCurrent().Name; created = (Get-Date).ToString('yyyy-MM-dd'); until = $Until }
+        by = $By; created = (Get-Date).ToString('yyyy-MM-dd'); until = $Until }
     [void]$list.Add($item)
     Save-VdAccepted $list
+    Add-VdAcceptedLog 'add' $item $By ''
     Write-VdLog "Accepted risk added: $Kind $Key until $Until by $($item.by)"
     return $item
 }
-function Remove-VdAccepted([string]$Id) {
+function Remove-VdAccepted([string]$Id, [string]$By) {
     $list = @(Get-VdAccepted)
     $keep = @($list | Where-Object { $_['id'] -ne $Id })
     if ($keep.Count -eq $list.Count) { throw 'That accepted risk was not found.' }
+    if (-not $By) { $By = Get-VdRunAccount }
+    $gone = @($list | Where-Object { $_['id'] -eq $Id })[0]
     Save-VdAccepted $keep
-    Write-VdLog "Accepted risk removed: $Id"
+    Add-VdAcceptedLog 'remove' $gone $By ''
+    Write-VdLog "Accepted risk removed: $($gone['kind']) $($gone['key']) by $By"
+}
+# A new end date for an accepted risk. The old date, the new date and the person go in the log.
+function Set-VdAcceptedUntil([string]$Id, [string]$Until, [string]$By) {
+    Test-VdAcceptedUntil $Until
+    $list = @(Get-VdAccepted); $hit = $null
+    foreach ($a in $list) { if ($a['id'] -eq $Id) { $hit = $a } }
+    if (-not $hit) { throw 'That accepted risk was not found.' }
+    $from = [string]$hit['until']
+    if ($from -eq $Until) { throw 'That is the end date it has now.' }
+    if (-not $By) { $By = Get-VdRunAccount }
+    $hit['until'] = $Until; $hit['changed'] = (Get-Date).ToString('yyyy-MM-dd'); $hit['changedBy'] = $By
+    Save-VdAccepted $list
+    Add-VdAcceptedLog 'date' $hit $By $from
+    Write-VdLog "Accepted risk end date changed: $($hit['kind']) $($hit['key']) from $from to $Until by $By"
+    return $hit
+}
+
+# ---------------------------------------------------------------- evidence for one month
+# What was found, what was fixed and which risks were accepted in one month. Read from the files above; nothing is asked again.
+function Get-VdEvidence([string]$Month, [bool]$Demo) {
+    if ($Month -notmatch '^\d{4}-(0[1-9]|1[0-2])$') { throw 'Pick a month.' }
+    $from = "$Month-01"
+    $to = ([datetime]::ParseExact($from, 'yyyy-MM-dd', $null)).AddMonths(1).AddDays(-1).ToString('yyyy-MM-dd')
+    $st = Read-VdJsonFile (Join-Path $script:VdData $(if ($Demo) { 'age-demo.json' } else { 'age.json' }))
+    $fixed = New-Object System.Collections.ArrayList; $found = New-Object System.Collections.ArrayList; $openEnd = 0; $start = ''
+    if ($st) {
+        $start = [string]$st['start']
+        $inf = $st['info']; if (-not $inf) { $inf = @{} }
+        $row = {
+            param($cve, $first, $done)
+            $i = @($inf[$cve])
+            return @{ id = [string]$cve; first = $first; fixed = $done; sev = $(if ($i.Count -gt 0) { [string]$i[0] } else { '' })
+                kevDue = $(if ($i.Count -gt 1) { [string]$i[1] } else { '' }); t = $(if ($i.Count -gt 2) { [string]$i[2] } else { '' }) }
+        }
+        $closed = $st['closed']; if (-not $closed) { $closed = @{} }
+        $open = $st['open']; if (-not $open) { $open = @{} }
+        foreach ($cve in $closed.Keys) {
+            $f = [string]$closed[$cve][0]; $c = [string]$closed[$cve][1]
+            if ($c -ge $from -and $c -le $to) { [void]$fixed.Add((& $row $cve $f $c)) }
+            if ($f -ge $from -and $f -le $to) { [void]$found.Add((& $row $cve $f $c)) }
+            if ($f -le $to -and $c -gt $to) { $openEnd++ }
+        }
+        foreach ($cve in $open.Keys) {
+            $f = [string]$open[$cve]
+            if ($f -ge $from -and $f -le $to) { [void]$found.Add((& $row $cve $f '')) }
+            if ($f -le $to) { $openEnd++ }
+        }
+    }
+    $log = @(Get-VdAcceptedLog | Where-Object { $d = ([string]$_['at']); $d.Length -ge 10 -and $d.Substring(0, 10) -ge $from -and $d.Substring(0, 10) -le $to })
+    return @{ ok = $true; month = $Month; from = $from; to = $to; start = $start; openAtEnd = $openEnd
+        fixed = $fixed.ToArray(); found = $found.ToArray(); log = $log; accepted = @(Get-VdAccepted) }
+}
+# The accepted-risk changes for one CVE or one device.
+function Get-VdEvidenceFor([string]$Kind, [string]$Key) {
+    $k = $Key.Trim().ToLowerInvariant()
+    return @{ ok = $true; log = @(Get-VdAcceptedLog | Where-Object { $_['kind'] -eq $Kind -and ([string]$_['key']).ToLowerInvariant() -eq $k }) }
 }
 
 # ---------------------------------------------------------------- data checks after a run

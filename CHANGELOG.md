@@ -2,6 +2,18 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.31.0
+
+- **Why this device is listed (new).** Open a device. Each fix now shows the record behind it: the name and version as the inventory gives them, the publisher, which inventory reported it, and what the name was matched to.
+- **The device list of a CVE has a "Found as" column.** It shows the software and version found on each device. The CSV export has it too, with "Reported by" and "Matched to".
+- **Change the end date of an accepted risk (new).** Select **Change the end date** on the CVE, the device or in Settings > Accepted risks. You no longer remove it and add it again. The reason and the first person stay.
+- **Every change to an accepted risk is kept.** Added, end date changed, removed: with the day, the person and the old date.
+- **An accepted risk records the person who asked.** Before, it recorded the account that runs Bworld Secure.
+- **Evidence for one month (new).** Report > Evidence for one month. One document: the runs, what was first found, what was fixed and how many days it took, what was late, and every change to the accepted risks.
+- **Evidence for one CVE (new).** On a CVE page, select **Evidence (HTML)**. One document: the CVE, its dates, the fix, the accepted risk, and each device with the record that put it on the list.
+- The evidence documents carry your logo and colors. Viewers can download them.
+- Bworld Secure now keeps the severity and title of each CVE it has seen, so a fixed CVE still has them in the evidence. CVEs fixed before this version show the ID and the dates only.
+
 ## 1.30.1
 
 - **Help tab: how to use the page (new).** Seven steps from the scan to the fix, each with a link to the tab. Below it, a list of common goals and where to go for each.

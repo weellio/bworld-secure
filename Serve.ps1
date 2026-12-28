@@ -459,9 +459,19 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             if ($method -eq 'GET') { Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }; return }
             $b = Read-VdBody $Ctx
             try {
-                if ($b['action'] -eq 'remove') { Remove-VdAccepted ([string]$b['id']) }
-                else { [void](Add-VdAccepted ([string]$b['kind']) ([string]$b['key']) ([string]$b['reason']) ([string]$b['until'])) }
+                if ($b['action'] -eq 'remove') { Remove-VdAccepted ([string]$b['id']) ([string]$who.name) }
+                elseif ($b['action'] -eq 'until') { [void](Set-VdAcceptedUntil ([string]$b['id']) ([string]$b['until']) ([string]$who.name)) }
+                else { [void](Add-VdAccepted ([string]$b['kind']) ([string]$b['key']) ([string]$b['reason']) ([string]$b['until']) ([string]$who.name)) }
                 Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/evidence$' {
+            # Read-only. For the evidence export: one month, or the accepted-risk changes of one CVE.
+            try {
+                $cve = ([string]$req.QueryString['cve']).Trim()
+                if ($cve) { Send-VdJson $Ctx 200 (Get-VdEvidenceFor 'cve' $cve) }
+                else { Send-VdJson $Ctx 200 (Get-VdEvidence ([string]$req.QueryString['month']) ([string]$req.QueryString['demo'] -eq '1')) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

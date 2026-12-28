@@ -1137,6 +1137,60 @@ Assert-True  'a group Windows does not know is reported' ($threw -match 'does no
 Assert-True  'with no group, the check says who can open the page' ((Test-VdAccessGroups (Get-VdDefaultConfig)) -match '^No group is set\.')
 Assert-True  'the no-access page escapes the account name' ((Get-VdNoAccessHtml 'A<b>&') -match 'A&lt;b&gt;&amp;' )
 
+# ---------------------------------------------------------------- accepted risks: who, the end date and the log; evidence for a month
+Write-Host 'Accepted risks and evidence'
+$savedData4 = $script:VdData; $savedAcc = $script:VdAcceptedPath; $savedAccLog = $script:VdAcceptedLogPath
+$script:VdData = Join-Path ([IO.Path]::GetTempPath()) ('bws-acc-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $script:VdData | Out-Null
+$script:VdAcceptedPath = Join-Path $script:VdData 'accepted.json'
+$script:VdAcceptedLogPath = Join-Path $script:VdData 'accepted-log.json'
+try {
+    $d30 = (Get-Date).AddDays(30).ToString('yyyy-MM-dd'); $d90 = (Get-Date).AddDays(90).ToString('yyyy-MM-dd'); $todayT = (Get-Date).ToString('yyyy-MM-dd')
+    $ar = Add-VdAccepted 'cve' 'cve-2099-0001' 'Vendor fix is due' $d30 'CONTOSO\alex'
+    Assert-Equal 'an accepted risk records the person who asked' 'CONTOSO\alex' $ar.by
+    $ar2 = Add-VdAccepted 'device' 'SRV-TEST-01' 'Server is retired next month' $d30 ''
+    Assert-True  'with no person given, the account that runs Bworld Secure is recorded' ($ar2.by -eq [Security.Principal.WindowsIdentity]::GetCurrent().Name)
+    $ch = Set-VdAcceptedUntil $ar.id $d90 'CONTOSO\sam'
+    Assert-True  'a new end date keeps the same accepted risk' ($ch['id'] -eq $ar.id -and $ch['until'] -eq $d90 -and $ch['reason'] -eq 'Vendor fix is due' -and $ch['by'] -eq 'CONTOSO\alex')
+    Assert-True  'a new end date records the day and the person' ($ch['changed'] -eq $todayT -and $ch['changedBy'] -eq 'CONTOSO\sam')
+    Assert-Equal 'the new end date is saved' $d90 ([string](@(Get-VdAccepted | Where-Object { $_['id'] -eq $ar.id })[0]['until']))
+    foreach ($bad in @(@('the same end date', $d90, 'end date it has now'), @('an end date that is not a date', 'soon', 'Pick an end date'), @('an end date in the past', '2020-01-01', 'between tomorrow'), @('an end date over a year ahead', (Get-Date).AddDays(400).ToString('yyyy-MM-dd'), 'between tomorrow'))) {
+        $threw = ''; try { [void](Set-VdAcceptedUntil $ar.id $bad[1] 'CONTOSO\sam') } catch { $threw = $_.Exception.Message }
+        Assert-True "$($bad[0]) is refused" ($threw -match $bad[2])
+    }
+    $threw = ''; try { [void](Set-VdAcceptedUntil 'nosuchid' $d30 'CONTOSO\sam') } catch { $threw = $_.Exception.Message }
+    Assert-True  'an unknown accepted risk is refused' ($threw -match 'not found')
+    Remove-VdAccepted $ar2.id 'CONTOSO\sam'
+    $lg = @(Get-VdAcceptedLog)
+    Assert-Equal 'every change is in the log' 'add,add,date,remove' (($lg | ForEach-Object { $_['action'] }) -join ',')
+    Assert-True  'the log keeps the old end date and the person' ($lg[2]['from'] -eq $d30 -and $lg[2]['until'] -eq $d90 -and $lg[2]['by'] -eq 'CONTOSO\sam')
+    Assert-True  'the log names what was removed and who removed it' ($lg[3]['key'] -eq 'SRV-TEST-01' -and $lg[3]['by'] -eq 'CONTOSO\sam')
+    Assert-Equal 'the changes of one CVE are found in any letter case' 2 (@((Get-VdEvidenceFor 'cve' 'CVE-2099-0001').log).Count)
+
+    # Two runs: the second one no longer finds CVE-2099-0002, so it counts as fixed.
+    $info = @{ 'CVE-2099-0001' = @('Critical', '2099-02-01', 'First test CVE'); 'CVE-2099-0002' = @('High', '', 'Second test CVE'); 'CVE-2099-0003' = @('Low', '', 'Not on a device') }
+    [void](Update-VdAge @{ 'CVE-2099-0001' = 1; 'CVE-2099-0002' = 1 } @{} $true $info)
+    [void](Update-VdAge @{ 'CVE-2099-0001' = 1 } @{} $true $info)
+    $ageSt = Read-VdJsonFile (Join-Path $script:VdData 'age-demo.json')
+    Assert-True  'the severity and title of a fixed CVE are kept' ($ageSt['info']['CVE-2099-0002'][0] -eq 'High' -and $ageSt['info']['CVE-2099-0002'][2] -eq 'Second test CVE')
+    Assert-True  'nothing is kept for a CVE that was never on a device' (-not $ageSt['info'].ContainsKey('CVE-2099-0003'))
+    $ev = Get-VdEvidence ((Get-Date).ToString('yyyy-MM')) $true
+    $fx = @($ev.fixed)
+    Assert-True  'evidence lists the CVE fixed this month, with its dates' ($fx.Count -eq 1 -and $fx[0].id -eq 'CVE-2099-0002' -and $fx[0].first -eq $todayT -and $fx[0].fixed -eq $todayT -and $fx[0].sev -eq 'High' -and $fx[0].t -eq 'Second test CVE')
+    Assert-Equal 'evidence lists what was first found this month' 'CVE-2099-0001,CVE-2099-0002' ((@($ev.found) | ForEach-Object { $_.id } | Sort-Object) -join ',')
+    Assert-True  'evidence carries the CISA due date of a known exploited CVE' ((@($ev.found) | Where-Object { $_.id -eq 'CVE-2099-0001' }).kevDue -eq '2099-02-01')
+    Assert-Equal 'evidence counts what is open at the end of the month' 1 $ev.openAtEnd
+    Assert-True  'evidence lists the changes to accepted risks and the list in force' (@($ev.log).Count -eq 4 -and @($ev.accepted).Count -eq 1)
+    Assert-Equal 'a month with nothing in it is empty, not an error' 0 (@((Get-VdEvidence '2001-01' $true).fixed).Count)
+    Assert-Equal 'real runs and demo runs are kept apart' 0 (@((Get-VdEvidence ((Get-Date).ToString('yyyy-MM')) $false).fixed).Count)
+    $threw = ''; try { [void](Get-VdEvidence '2026-13' $true) } catch { $threw = $_.Exception.Message }
+    Assert-True  'a month that is not a month is refused' ($threw -match 'Pick a month')
+    Assert-True  'a viewer may read the evidence, and may not change an accepted risk' ((Test-VdViewerRoute 'GET' '/api/evidence') -and -not (Test-VdViewerRoute 'POST' '/api/accepted'))
+} finally {
+    Remove-Item $script:VdData -Recurse -Force -ErrorAction SilentlyContinue
+    $script:VdData = $savedData4; $script:VdAcceptedPath = $savedAcc; $script:VdAcceptedLogPath = $savedAccLog
+}
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

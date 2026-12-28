@@ -167,7 +167,7 @@ Where `Add-Type` is blocked, for example in Constrained Language Mode, Bworld Se
 - Results (device names, users, installed software, findings) are kept in the `data` folder on the SCCM server. With the CM_SysSupport views or Intune user details turned on, they also hold each owner's name, department, office, job title and manager.
 - On start, Bworld Secure locks its whole folder to SYSTEM, Administrators and the run account. This keeps other users from reading results or editing the scripts that the daily run executes.
 - Logs keep 30 runs and contain no secrets.
-- Accepted risks (`data\accepted.json`) record who accepted each one, the reason and the end date. Only administrators of this page can add or remove them, and each change is written to the log.
+- Accepted risks (`data\accepted.json`) record who accepted each one, the reason and the end date. Only administrators of this page can add them, change the end date or remove them. Each change is written to the log and kept in `data\accepted-log.json` with the day and the person.
 - Exports (CSV, HTML report, PDF) contain the same data and should be handled as internal data.
 - **Read-only copy (off by default).** When an administrator turns it on, each run writes the page and the results file to one folder, usually a file share. The copy holds the same device and user data as the results. It holds no settings, secrets or logs. Access is controlled only by the rights on that folder and share, so the folder owner decides who can read it. Bworld Secure checks the path, refuses the program folder, refuses a folder that already has other files, and writes only its own files. Demo results are never copied.
 

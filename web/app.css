@@ -221,7 +221,14 @@ dl.kv dd { margin: 0; word-break: break-word; }
 button.small { padding: 3px 10px; font-size: 12px; }
 .acc { margin-top: 12px; padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius); font-size: 13px; }
 .acc.on { border-style: solid; border-left: 4px solid var(--warning); }
-.acc summary { cursor: pointer; color: var(--accent); font-weight: 600; width: max-content; }
+.acc summary, .accx summary, .evd summary { cursor: pointer; color: var(--accent); font-weight: 600; width: max-content; }
+.accx { margin-top: 8px; font-size: 13px; }
+.accx .form { margin-top: 8px; grid-template-columns: 100px 1fr; }
+.accx input[type="date"], .ev-row input[type="month"] { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 8px; color: var(--ink); justify-self: start; }
+.accx .actions { margin-top: 6px; }
+.evd { margin-top: 8px; font-size: 13px; }
+.evd .table-wrap { margin: 8px 0 6px; }
+.ev-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .acc .form { margin-top: 8px; grid-template-columns: 70px 1fr; }
 .acc input[type="date"] { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 8px; color: var(--ink); justify-self: start; }
 td.late { font-weight: 600; }

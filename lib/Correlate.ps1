@@ -203,7 +203,7 @@ function Merge-VdDevices($Sources) {
                 if ($d.isServer) { $hit.isServer = $true }
             } else {
                 $hit = @{ idx = $list.Count; name = $d.name; src = @{ $skind = 1 }; osName = $d.osName; build = $d.build; platform = $d.platform; isServer = [bool]$d.isServer
-                    lastSeen = $d.lastSeen; coll = $d.coll; groups = @{} }
+                    lastSeen = $d.lastSeen; coll = $d.coll; groups = @{}; gsrc = @{} }
                 foreach ($f in $script:VdCarry) { $hit[$f] = $d[$f] }
                 [void]$list.Add($hit)
                 if ($nk -and -not $byName.ContainsKey($nk)) { $byName[$nk] = $hit }
@@ -458,6 +458,8 @@ function Invoke-VdCorrelate {
                 'local'  { Get-VdLocalInstalls $src $matchedNames }
                 'demo'   { Get-VdDemoInstalls $src $matchedNames }
             }
+            # Which inventory reported the app on this device: 1 = SCCM, 2 = Intune, 4 = this computer.
+            $sbit = switch ($(if ($src.demoOf) { $src.demoOf } else { $src.kind })) { 'sccm' { 1 } 'intune' { 2 } 'local' { 4 } default { 0 } }
             foreach ($r in $rows) {
                 $dev = $m.idMap[$r[0]]
                 if (-not $dev) { continue }
@@ -469,6 +471,7 @@ function Invoke-VdCorrelate {
                     $g = & $newGroup $gk $ag
                 }
                 $dev.groups[$g.id] = 1
+                if ($sbit) { $dev.gsrc[$g.id] = ([int]$dev.gsrc[$g.id]) -bor $sbit }
             }
         }
     }

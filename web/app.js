@@ -88,7 +88,7 @@
       return Object.assign({ id, i, w, kevDue: v.kev && v.kev.d && v.kev.d < today }, v, { kb: list(v.kb), src: list(v.src) });
     });
     const groups = D.groups.map((g, i) => ({
-      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb, kb: g.kb || null, rs: g.rs,
+      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb, kb: g.kb || null, rs: g.rs, pub: g.pub || '', cpe: g.cpe || '',
       ci: Int32Array.from((g.c || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       pi: Int32Array.from((g.p || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       devs: [],
@@ -105,7 +105,7 @@
         i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
         stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
         own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '', rg: d.rg || '', rgs: d.rgs || '',
-        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], og,
+        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], gs: d.gs || null, og,
         status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
         nl: (d.n || '').toLowerCase(), ul: ((d.u || '') + ' ' + (d.own || '')).toLowerCase(),
       };
@@ -283,6 +283,32 @@
     if (!base && s.includes('local')) return 'This computer';
     if (!base) return 'Defender only';
     return s.includes('defender') ? `${base} + Defender` : `${base}, not in Defender`;
+  }
+
+  // ------------------------------------------------------------------ why a device is listed
+  // The inventory record behind one match on one device: the name and version as the inventory gives them,
+  // which inventory reported it, and what the name was matched to.
+  const EV_SRC = [[1, 'SCCM'], [2, 'Intune'], [4, 'This computer']];
+  const EV_SRC_NAME = { sccm: 'SCCM', intune: 'Intune', local: 'This computer' };
+  function evOf(d, g) {
+    let from, to;
+    if (g.k === 'dfd') { from = 'Defender'; to = "Defender's own finding"; }
+    else if (g.k === 'kb') { from = d.src.includes('sccm') ? 'SCCM update compliance' : 'This computer'; to = 'Microsoft security updates'; }
+    else {
+      const bits = g.k === 'app' && d.gs ? d.gs[d.g.indexOf(g.i)] : 0;
+      const names = bits ? EV_SRC.filter(([b]) => bits & b).map(([, n]) => n) : d.src.map((s) => EV_SRC_NAME[s]).filter(Boolean);
+      from = names.join(' and ') || 'Defender';
+      to = g.k === 'os' ? (/windows/i.test(g.l) ? 'Microsoft security updates' : 'NVD operating system data') : (g.cpe ? `NVD product ${g.cpe}` : 'NVD product data');
+    }
+    const name = g.k === 'kb' ? `${g.l}${g.v ? ` for ${g.v}` : ''}` : g.l;
+    const ver = g.k === 'os' ? (d.b || g.v || '') : g.k === 'kb' ? 'Update not installed' : (g.v || 'No version reported');
+    return { kind: KIND_NAMES[g.k], name, ver, pub: g.pub || '', to, from };
+  }
+  const evShort = (d, g) => { const e = evOf(d, g); return g.k === 'kb' ? `${e.name} missing` : `${e.name} ${e.ver}`.trim(); };
+  function evTable(d, gs) {
+    return `<div class="table-wrap"><table class="data"><thead><tr><th>Found as</th><th>Version on the device</th><th>Publisher</th><th>Reported by</th><th>Matched to</th></tr></thead><tbody>
+      ${gs.map((g) => { const e = evOf(d, g); return `<tr><td>${esc(e.name)}</td><td class="mono">${esc(e.ver)}</td><td>${esc(e.pub) || '-'}</td><td>${esc(e.from)}</td><td>${esc(e.to)}</td></tr>`; }).join('')}
+      </tbody></table></div>`;
   }
 
   function csvDownload(name, header, rows) {
@@ -1112,12 +1138,20 @@
     return `<div class="deploy">${head}${me}${e.n ? `<div>${fmt(e.n)} devices in SCCM still need KB${esc(kb)}${parts.length ? `: ${parts.join(', ')}` : ''}.</div>` : ''}
       ${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
+  // A new end date for an accepted risk, without removing it first. The change goes in the log.
+  function accDateHtml(a) {
+    return `<details class="accx"><summary>Change the end date</summary>
+      <div class="form"><label>New end date</label><input type="date" name="accNew" value="${esc(a.until)}" min="${addDays(today, 1)}" max="${addDays(today, 366)}" aria-label="New end date for ${esc(a.key)}"></div>
+      <div class="actions"><button class="ghost small" type="button" data-accuntil="${esc(a.id)}">Save the new date</button></div></details>`;
+  }
+  const accChanged = (a) => (a.changed ? `End date changed on ${esc(a.changed)}${a.changedBy ? ` by ${esc(a.changedBy)}` : ''}.` : '');
   function accHtml(kind, key) {
     const a = accFor(kind, key);
     const noun = kind === 'cve' ? 'CVE' : 'device';
     if (a) {
       return `<div class="acc on"><b>Accepted risk</b> until ${esc(a.until)}${a.by ? `, by ${esc(a.by)}` : ''}: ${esc(a.reason)}
         ${ADMIN ? `<button class="ghost small" type="button" data-accrm="${esc(a.id)}">Remove</button>` : ''}
+        ${a.changed ? `<div class="muted">${accChanged(a)}</div>` : ''}${ADMIN ? accDateHtml(a) : ''}
         <div class="muted">${kind === 'cve' ? 'This CVE is' : 'This device is'} left out of counts, lists and the report. Tick <b>Include accepted risks</b> at the top to see it.</div><span class="muted accmsg" aria-live="polite"></span></div>`;
     }
     if (!ADMIN) return '';
@@ -1149,13 +1183,13 @@
       copyNames([].concat(cp.dataset.list === 'fail' ? ent.fail || [] : ent.rst || []), $('.copymsg', cp.parentElement));
       return;
     }
-    const add = e.target.closest('[data-accadd]'), rm = e.target.closest('[data-accrm]');
-    const b = add || rm; if (!b) return;
+    const add = e.target.closest('[data-accadd]'), rm = e.target.closest('[data-accrm]'), ext = e.target.closest('[data-accuntil]');
+    const b = add || rm || ext; if (!b) return;
     const box = b.closest('.acc') || b.closest('.card');
     const msg = box ? $('.accmsg', box) : null;
     const say = (t) => { if (msg) msg.textContent = t; else alert(t); };
     if (rm && !confirm('Remove this accepted risk? It counts again from now on.')) return;
-    const body = add ? { action: 'add', kind: add.dataset.accadd, key: add.dataset.acckey, reason: $('[name=accReason]', box).value, until: $('[name=accUntil]', box).value } : { action: 'remove', id: rm.dataset.accrm };
+    const body = add ? { action: 'add', kind: add.dataset.accadd, key: add.dataset.acckey, reason: $('[name=accReason]', box).value, until: $('[name=accUntil]', box).value } : ext ? { action: 'until', id: ext.dataset.accuntil, until: $('[name=accNew]', ext.closest('.accx')).value } : { action: 'remove', id: rm.dataset.accrm };
     b.disabled = true; say('Saving...');
     const r = await api('api/accepted', body);
     b.disabled = false;
@@ -1230,11 +1264,12 @@
 
     const get = { n: (r) => r.d.nl, src: (r) => srcLabel(r.d), os: (r) => r.d.osLabel, b: (r) => r.d.b, patch: (r) => (STATUS[r.d.status] || STATUS.none).order,
       m: (r) => r.d.m, seen: (r) => (r.d.age == null ? 1e9 : r.d.age), u: (r) => r.d.u, site: (r) => r.d.site, dept: (r) => r.d.dept, found: (r) => r.f };
-    Object.assign(get, devGets((r) => r.d), { found: (r) => r.f });
+    const evText = (r) => [...new Set(r.gs.map((gi) => evShort(r.d, M.groups[gi])))].join('; ');
+    Object.assign(get, devGets((r) => r.d), { found: (r) => r.f, ev: evText });
     const [sk, sd] = state.sort.cvedev; sortRows(rows, sk, sd, get);
     const shown = rows.slice(0, state.limit.cvedev);
-    const cols = devCols((r) => r.d, [{ k: 'found', h: 'Found by', td: (r) => `<td class="nowrap">${esc(FOUND[r.f])}</td>` }],
-      ['n', 'src', 'os', 'b', 'patch', 'm', 'seen', 'u', 'site', 'dept', 'found']);
+    const cols = devCols((r) => r.d, [{ k: 'ev', h: 'Found as', title: 'The software and version that put the device on this list', td: (r) => `<td>${esc(evText(r))}</td>` }, { k: 'found', h: 'Found by', td: (r) => `<td class="nowrap">${esc(FOUND[r.f])}</td>` }],
+      ['n', 'src', 'os', 'b', 'ev', 'patch', 'm', 'seen', 'u', 'site', 'dept', 'found']);
     const chips = Object.keys(filt).map((k) => `<button class="ghost" data-clear="${k}" type="button">${esc(MEASURES.find((m) => m.k === k).label)}: ${esc(filt[k])} &#10005;</button>`).join(' ');
     const links = [`<a href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.id)}" target="_blank" rel="noopener noreferrer">NVD</a>`];
     const viaCveOrg = (v.src || []).includes('cveorg');
@@ -1267,7 +1302,7 @@
       <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} ${possOnly ? 'devices to check' : 'affected devices'}</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} <button class="ghost" id="cExport" type="button">Export CSV</button></div>
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} <button class="ghost" id="cExport" type="button">Export CSV</button> <button class="ghost" id="cEvid" type="button" title="A document with this CVE, its dates, the accepted risk and the record behind each device">Evidence (HTML)</button></div>
         ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
         ${moreHtml('cvedev', shown.length, rows.length)}
       </div>`;
@@ -1287,8 +1322,14 @@
     resultsWire(v, view);
     aiWire({ key: v.id, ask: { cve: v.id }, name: v.id, title: v.t || '', file: v.id, n: AGG.count[v.i] || 0 }, $('#aiBox', view));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
-      rows.map((r) => [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou])));
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Found as', 'Reported by', 'Matched to'],
+      rows.map((r) => { const es = r.gs.map((gi) => evOf(r.d, M.groups[gi])); const uniq = (f) => [...new Set(es.map(f))].join('; ');
+        return [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou, evText(r), uniq((e) => e.from), uniq((e) => e.to)]; })));
+    $('#cEvid', view).addEventListener('click', async () => {
+      let log = [];
+      if (SERVER) { try { const j = await api(`api/evidence?cve=${encodeURIComponent(v.id)}`); if (j && j.ok) log = arr(j.log); } catch (e) { /* the document is made without the change list */ } }
+      saveFile(`${v.id}-evidence-${today}.html`, new Blob([evidenceCveHtml(v, rows, log, await reportCfg())], { type: 'text/html' }));
+    });
   }
 
   // ------------------------------------------------------------------ AI help: the plan and the runbook
@@ -1611,7 +1652,7 @@
       let kev = 0; for (const c of fx.set) if (M.vulns[c].kev) kev++;
       const seen = new Set(); const guides = main.filter((g) => { const k = `${g.k}|${g.kb || g.fix}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
       const cve0 = fx.set.size ? M.vulns[fx.set.values().next().value].id : '';
-      return { whats, g: g0, n: fx.set.size, kev, f: fx.f, guides, cve0 };
+      return { whats, g: g0, n: fx.set.size, kev, f: fx.f, guides, cve0, gs: fx.gs };
     });
     fixes.sort((a, b) => b.kev - a.kev || b.n - a.n);
     const list = Array.from(cves.entries()).map(([c, e]) => ({ v: M.vulns[c], f: e.f })).sort((a, b) => b.v.w - a.v.w);
@@ -1629,7 +1670,7 @@
       </dl>
       ${accHtml('device', d.n)}
       <h3 class="section">What to fix (${fixes.length})</h3>
-      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n) : '') + fixGuide(g, x.cve0)).join('')}</div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
+      ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n) : '') + fixGuide(g, x.cve0)).join('')}<details class="evd"><summary>Why this device is listed</summary>${evTable(d, x.gs)}<div class="muted">The device was last seen ${esc(seenText(d))}. This is the run of ${esc(new Date(D.meta.generated).toLocaleString())}.</div></details></div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
       <h3 class="section">Vulnerabilities (${fmt(list.length)}, highest weight first)</h3>
       <div class="table-wrap"><table class="data"><thead><tr><th>CVE</th><th>Vulnerability</th><th>Severity</th><th>Exploitation</th><th>Found by</th></tr></thead><tbody>
       ${list.slice(0, 300).map((x) => `<tr data-cve="${esc(x.v.id)}" tabindex="0"><td class="mono nowrap">${esc(x.v.id)}</td><td>${esc(x.v.t)}</td><td>${sevHtml(x.v.sev)}</td><td>${exploitHtml(x.v)}</td><td class="nowrap">${FOUND[x.f]}</td></tr>`).join('')}
@@ -2295,6 +2336,80 @@ body.rpt-doc{margin:28px;background:#fff}
     RPTCFG = cfg;
     return cfg;
   }
+  // ------------------------------------------------------------------ evidence: found, fixed and accepted, as a document
+  const ACC_ACT = { add: 'Accepted', date: 'End date changed', remove: 'Removed' };
+  const arr = (x) => [].concat(x || []);
+  function evDoc(title, sub, body, c) {
+    return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${rptCss(c)}
+.rpt td.d{white-space:nowrap}</style></head><body class="rpt-doc"><div class="rpt">
+<section class="rpt-cover">${rptBrandHtml(c)}<h1>${esc(title)}</h1>
+<div class="rpt-meta">${esc(sub)} · Made on ${esc(longDate(new Date()))}${c.PreparedBy ? ` · Prepared by ${esc(c.PreparedBy)}` : ''}</div>
+${D.meta.demo ? '<div class="rpt-demo">Demo data: the devices in this document are made up.</div>' : ''}</section>
+${body}
+<div class="rpt-foot">Made from the Bworld Secure run of ${esc(new Date(D.meta.generated).toLocaleString())}. · Bworld Secure</div></div></body></html>`;
+  }
+  function evLogHtml(log) {
+    if (!log.length) return '<p>None.</p>';
+    return `<table><thead><tr><th>When</th><th>What</th><th>Type</th><th>Name</th><th>End date</th><th>By</th><th>Reason</th></tr></thead><tbody>${log.map((l) =>
+      `<tr><td class="d">${esc(l.at)}</td><td>${esc(ACC_ACT[l.action] || l.action)}</td><td>${l.kind === 'cve' ? 'CVE' : 'Device'}</td><td class="d">${esc(l.key)}</td><td class="d">${esc(l.until)}${l.from ? `<div class="sub">was ${esc(l.from)}</div>` : ''}</td><td>${esc(l.by)}</td><td>${esc(l.reason)}</td></tr>`).join('')}</tbody></table>`;
+  }
+  // One CVE: what it is, since when, the fix, the accepted risk, and each device with the record that put it on the list.
+  function evidenceCveHtml(v, rows, log, c) {
+    const kv = (l, x) => (x ? `<div class="k">${l}</div><div>${x}</div>` : '');
+    const a = accFor('cve', v.id);
+    const fixes = [...new Set(rows.flatMap((r) => r.gs.map((gi) => M.groups[gi].fix || 'Update the affected software')))];
+    const lines = rows.flatMap((r) => r.gs.map((gi) => ({ d: r.d, e: evOf(r.d, M.groups[gi]) })));
+    const body = `<h2>The vulnerability</h2><div class="rpt-kv">${kv('CVE', esc(v.id))}${kv('Title', esc(v.t))}
+${kv('Severity', esc(v.sev) + (v.cvss != null ? `, CVSS ${v.cvss.toFixed(1)}` : ''))}
+${kv('Known exploited', v.kev ? `Yes. CISA added it on ${esc(v.kev.a)}. CISA due date ${esc(v.kev.d)}.` : 'Not on the CISA list')}
+${kv('Published', esc((v.pub || '').slice(0, 10)))}${kv('First found here', v.fs ? `${esc(v.fs)}, open for ${fmt(v.open)} ${v.open === 1 ? 'day' : 'days'}` : '')}
+${kv('Due', v.due ? `${esc(v.due)}${v.od ? ' (past due)' : ''}` : '')}${kv('Fix', fixes.map(esc).join('; '))}</div>
+<h2>Accepted risk</h2>${a ? `<p>Accepted until ${esc(a.until)}${a.by ? ` by ${esc(a.by)}` : ''}: ${esc(a.reason)}</p>` : '<p>Not accepted as a risk.</p>'}
+${log.length ? evLogHtml(log) : ''}
+<h2>Devices listed now (${fmt(rows.length)})</h2>
+<p class="rpt-scope">Each line is the inventory record that put the device on the list. The device filters of the page apply.</p>
+<table><thead><tr><th>Device</th><th>Found as</th><th>Version on the device</th><th>Reported by</th><th>Matched to</th><th>Last seen</th></tr></thead><tbody>
+${lines.map((x) => `<tr><td>${esc(x.d.n)}</td><td>${esc(x.e.name)}</td><td>${esc(x.e.ver)}</td><td>${esc(x.e.from)}</td><td>${esc(x.e.to)}</td><td class="d">${esc(String(x.d.ls || '').slice(0, 10))}</td></tr>`).join('')}
+</tbody></table>`;
+    return evDoc(`Evidence for ${v.id}`, v.t || '', body, c);
+  }
+  // One month: the runs, what was fixed and how fast, what was found, and every change to the accepted risks.
+  function evidenceMonthHtml(E, c) {
+    const month = new Date(E.from + 'T00:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'long' });
+    const dueOf = (r) => { let due = addDays(r.first, slaDays(r.sev)); if (r.kevDue && r.kevDue < due) due = r.kevDue; return due; };
+    const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / day);
+    const tracked = (r) => !E.start || r.first >= E.start;
+    const fixed = arr(E.fixed).sort((a, b) => a.fixed.localeCompare(b.fixed) || a.id.localeCompare(b.id));
+    const found = arr(E.found).sort((a, b) => a.first.localeCompare(b.first) || a.id.localeCompare(b.id));
+    const timed = fixed.filter(tracked);
+    const inTime = timed.filter((r) => r.fixed <= dueOf(r)).length;
+    const avg = timed.length ? Math.round(timed.reduce((s, r) => s + days(r.first, r.fixed), 0) / timed.length) : null;
+    const runs = HIST.filter((h) => !!h.demo === !!D.meta.demo && h.date >= E.from && h.date <= E.to).sort((a, b) => a.date.localeCompare(b.date));
+    const log = arr(E.log);
+    const acc = arr(E.accepted).filter((a) => String(a.until) >= today).sort((a, b) => String(a.until).localeCompare(String(b.until)));
+    const kpi = (val, l, t) => `<div class="rpt-kpi"><div class="v">${val}</div><div class="l">${l}</div>${t ? `<div class="t">${t}</div>` : ''}</div>`;
+    const name = (r) => `${esc(r.id)}${r.t ? `<div class="sub">${esc(r.t)}</div>` : ''}`;
+    const body = `<h2>Summary</h2><div class="rpt-kpis">
+${kpi(fmt(found.length), 'Vulnerabilities first found')}${kpi(fmt(fixed.length), 'Fixed on every device')}
+${kpi(timed.length ? `${fmt(inTime)} of ${fmt(timed.length)}` : '-', 'Fixed before the due date', timed.length < fixed.length ? `${fmt(fixed.length - timed.length)} more were open before the first run` : '')}
+${kpi(avg == null ? '-' : fmt(avg), 'Average days to fix')}${kpi(fmt(E.openAtEnd), 'Open at the end of the month')}</div>
+<h2>Runs in ${esc(month)} (${fmt(runs.length)})</h2>
+${runs.length ? `<table><thead><tr><th>Day</th><th class="n">Devices</th><th class="n">With a vulnerability</th><th class="n">With a known exploited one</th><th class="n">Vulnerabilities</th><th class="n">Known exploited</th></tr></thead><tbody>
+${runs.map((h) => `<tr><td>${esc(h.date)}</td><td class="n">${fmt(h.devices)}</td><td class="n">${fmt(h.exposed)}</td><td class="n">${fmt(h.kevDevices)}</td><td class="n">${fmt(h.cves)}</td><td class="n">${fmt(h.kevCves)}</td></tr>`).join('')}</tbody></table>` : '<p>No run of this month is in the trend history.</p>'}
+<h2>Fixed on every device (${fmt(fixed.length)})</h2>
+${fixed.length ? `<table><thead><tr><th>Vulnerability</th><th>Severity</th><th>First found</th><th>Fixed</th><th class="n">Days</th><th>Due</th><th>In time</th></tr></thead><tbody>
+${fixed.map((r) => { const t = tracked(r), due = dueOf(r); return `<tr><td>${name(r)}</td><td>${esc(r.sev)}${r.kevDue ? '<div class="sub">Known exploited</div>' : ''}</td><td>${esc(r.first)}</td><td>${esc(r.fixed)}</td><td class="n">${t ? fmt(days(r.first, r.fixed)) : '-'}</td><td>${t ? esc(due) : '-'}</td><td>${!t ? '<span class="sub">Open before the first run</span>' : r.fixed <= due ? '<span class="rpt-ok">Yes</span>' : '<span class="rpt-gap">No</span>'}</td></tr>`; }).join('')}</tbody></table>` : '<p>None.</p>'}
+<h2>First found (${fmt(found.length)})</h2>
+${found.length ? `<table><thead><tr><th>Vulnerability</th><th>Severity</th><th>First found</th><th>Due</th><th>Now</th></tr></thead><tbody>
+${found.map((r) => `<tr><td>${name(r)}</td><td>${esc(r.sev)}${r.kevDue ? '<div class="sub">Known exploited</div>' : ''}</td><td>${esc(r.first)}</td><td>${esc(dueOf(r))}</td><td>${r.fixed ? `Fixed on ${esc(r.fixed)}` : 'Open'}</td></tr>`).join('')}</tbody></table>` : '<p>None.</p>'}
+<h2>Changes to accepted risks (${fmt(log.length)})</h2>${evLogHtml(log)}
+<h2>Accepted risks in force today (${fmt(acc.length)})</h2>
+${acc.length ? `<table><thead><tr><th>Type</th><th>Name</th><th>Reason</th><th>Until</th><th>Accepted by</th><th>Since</th></tr></thead><tbody>
+${acc.map((a) => `<tr><td>${a.kind === 'cve' ? 'CVE' : 'Device'}</td><td>${esc(a.key)}</td><td>${esc(a.reason)}</td><td>${esc(a.until)}</td><td>${esc(a.by)}</td><td>${esc(a.created)}</td></tr>`).join('')}</tbody></table>` : '<p>None.</p>'}
+<p class="rpt-scope">A vulnerability counts as fixed when a run finds it on no device. Due dates use the fix-time targets of the report, or the CISA date when it is sooner.${E.start ? ` Bworld Secure has tracked dates since ${esc(E.start)}.` : ''}</p>`;
+    return evDoc(`Vulnerability evidence, ${month}`, `${E.from} to ${E.to}`, body, c);
+  }
+
   // The plan or the runbook as a document with the company look, to print or to save as a PDF.
   function aiDocHtml(T, st, kind, c) {
     const p = st.plan || {}, rb = st.runbook || {}, x = kind === 'plan' ? p : rb;
@@ -2563,8 +2678,19 @@ ${body}
         <button class="primary" id="rPrint" type="button">Print or save as PDF</button>
         <button class="ghost" id="rHtml" type="button">Download report (HTML)</button>
         <button class="ghost" id="rCsv" type="button">Download data (CSV)</button>
-        <button class="ghost" id="rCopy" type="button">Copy summary</button><span id="rMsg" class="muted" aria-live="polite"></span></div></div>
+        <button class="ghost" id="rCopy" type="button">Copy summary</button><span id="rMsg" class="muted" aria-live="polite"></span></div>
+        ${SERVER ? `<div class="card-head ev-row"><h2>Evidence for one month</h2><span class="sub">What was found, what was fixed and how fast, and every change to the accepted risks.</span><span class="spacer"></span>
+        <label for="rEvMonth">Month</label> <input type="month" id="rEvMonth" value="${today.slice(0, 7)}" max="${today.slice(0, 7)}">
+        <button class="ghost" id="rEvid" type="button">Download evidence (HTML)</button><span id="rEvMsg" class="muted" aria-live="polite"></span></div>` : ''}</div>
       <div class="rpt-paper">${html}</div>`;
+    if ($('#rEvid')) $('#rEvid').addEventListener('click', async () => {
+      const m = $('#rEvMonth').value, msg = $('#rEvMsg');
+      msg.textContent = 'Reading...';
+      const E = await api(`api/evidence?month=${encodeURIComponent(m)}${D.meta.demo ? '&demo=1' : ''}`);
+      if (!E || !E.ok) { msg.textContent = (E && E.error) || 'Could not read the evidence.'; return; }
+      msg.textContent = '';
+      saveFile(`vulnerability-evidence-${m}.html`, new Blob([evidenceMonthHtml(E, cfg)], { type: 'text/html' }));
+    });
     $('#rPrint').addEventListener('click', () => {
       const old = document.title; document.title = `Vulnerability status report ${stamp}`;
       window.addEventListener('afterprint', () => { document.title = old; }, { once: true });
@@ -2959,7 +3085,7 @@ ${body}
     const list = ACC.slice().sort((a, b) => String(a.until).localeCompare(String(b.until)));
     body.innerHTML = `<div class="help">CVEs and devices accepted as a risk until an end date. Add one from a CVE page or a device panel. They are left out of counts, lists and the report until the end date.</div>
       ${list.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Type</th><th>Name</th><th>Reason</th><th>Until</th><th>Accepted by</th><th></th></tr></thead><tbody>
-      ${list.map((a) => `<tr><td>${a.kind === 'cve' ? 'CVE' : 'Device'}</td><td class="mono">${a.kind === 'cve' ? `<a href="#/cve/${encodeURIComponent(a.key)}">${esc(a.key)}</a>` : esc(a.key)}</td><td>${esc(a.reason)}</td><td class="nowrap">${esc(a.until)}${String(a.until) < today ? ' <span class="muted">(ended)</span>' : ''}</td><td>${esc(a.by || '')}</td><td><button class="ghost small" type="button" data-accrm="${esc(a.id)}">Remove</button></td></tr>`).join('')}
+      ${list.map((a) => `<tr><td>${a.kind === 'cve' ? 'CVE' : 'Device'}</td><td class="mono">${a.kind === 'cve' ? `<a href="#/cve/${encodeURIComponent(a.key)}">${esc(a.key)}</a>` : esc(a.key)}</td><td>${esc(a.reason)}</td><td class="nowrap">${esc(a.until)}${String(a.until) < today ? ' <span class="muted">(ended)</span>' : ''}${a.changed ? `<div class="muted">${accChanged(a)}</div>` : ''}</td><td>${esc(a.by || '')}</td><td><button class="ghost small" type="button" data-accrm="${esc(a.id)}">Remove</button>${accDateHtml(a)}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="muted">None yet.</p>'}<span class="muted accmsg" aria-live="polite"></span>`;
   }
 
@@ -3783,6 +3909,9 @@ ${body}
   ];
   const HELP_MORE_ADMIN = [
     ['Hide a vulnerability I cannot fix yet', 'Open the vulnerability or the device. Select <b>Accept the risk</b>, with a reason and an end date.'],
+    ['Keep an accepted risk longer', 'Open it, or <a href="#/settings">Settings</a> &gt; Accepted risks. Select <b>Change the end date</b>.'],
+    ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
+    ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['Get a mail after each run', '<a href="#/settings">Settings</a> &gt; Email summary'],
@@ -3796,12 +3925,14 @@ ${body}
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['See every product with a vulnerability', '<a href="#/products">Products</a>'],
+    ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
+    ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
     ['Change a setting, start a run or accept a risk', 'Ask an administrator of Bworld Secure.'],
   ];
   const HELP_ROLE_SEES = [
     ['Vulnerabilities, Fix first, Possible, Devices, Products, Groups, Coverage', 'Yes', 'Yes'],
     ['Filters, Columns, Copy computer names and Export CSV', 'Yes', 'Yes'],
-    ['Report: print and download', 'Yes', 'Yes'],
+    ['Report and evidence: print and download', 'Yes', 'Yes'],
     ['Alerts and Code', 'Yes', 'Yes, to read'],
     ['Plan, runbook and slides', 'Yes', 'No'],
     ['Accept a risk, and mark an alert as handled', 'Yes', 'No'],

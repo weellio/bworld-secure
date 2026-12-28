@@ -60,6 +60,8 @@ More things you will want:
 |---|---|
 | Let colleagues see the results | [Who can open the page](#who-can-open-the-page), or the [read-only copy](#read-only-copy-for-other-people) |
 | Hide a CVE I cannot fix yet | [Due dates and accepted risks](#due-dates-and-accepted-risks) |
+| Prove why a device is on a list | [Why a device is listed](#why-a-device-is-listed) |
+| Give an auditor the evidence | [Evidence](#evidence) |
 | Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
 | Get a mail each morning | [Email summary](#email-summary) |
 | See devices by department or site | [Groups](#groups) |
@@ -255,6 +257,40 @@ Each vulnerability gets an **Open since** date: the first run that found it on a
 - On the first run, open since is the CVE's publish date, because there is no earlier run to go by.
 
 Some risks you cannot fix yet, for example a business exception. Open the CVE page or the device panel and select **Accept the risk**. Enter a reason and an end date, up to one year ahead. Until that date, the CVE or device is left out of counts, lists and the report. Tick **Include accepted risks** at the top of the page to see them. The report lists every accepted risk. Remove one in **Settings > Accepted risks**.
+
+To keep an accepted risk longer, select **Change the end date** on the CVE page, the device panel or in **Settings > Accepted risks**. Pick the new date and select **Save the new date**. The reason and the first person stay. Bworld Secure keeps every change: added, end date changed and removed, with the day, the person and the old date.
+
+## Why a device is listed
+
+A list is only useful if you can prove each line. Bworld Secure shows the record behind every match.
+
+- **On a CVE page**, the device list has the column **Found as**. It shows the software and version found on each device. **Export CSV** adds **Reported by** and **Matched to**.
+- **In the device panel**, each fix has **Why this device is listed**. Select it to see the record.
+
+| Column | What it tells you |
+|---|---|
+| Found as | The name, as the inventory gives it |
+| Version on the device | The version or build the inventory gives |
+| Publisher | The publisher the inventory gives |
+| Reported by | SCCM, Intune, Defender or this computer |
+| Matched to | The NVD product the name was matched to, Microsoft's update data, or Defender's own finding |
+
+If the name was matched to the wrong product, correct it in **Settings > General > App name fixes**.
+
+## Evidence
+
+Two documents answer "show me" for an auditor or a change board. Both carry your logo and colors. Administrators and viewers can download them.
+
+| Document | Where | What is in it |
+|---|---|---|
+| Evidence for one month | **Report**, then pick the month and select **Download evidence (HTML)** | The runs of the month, what was first found, what was fixed and in how many days, what was late, and every change to the accepted risks |
+| Evidence for one CVE | The CVE page, **Evidence (HTML)** | The CVE, when it was first found and when it is due, the fix, the accepted risk and its changes, and each device with the record that put it on the list |
+
+Open the file in a browser and print it to make a PDF.
+
+- A vulnerability counts as fixed when a run finds it on no device.
+- Days to fix are counted from the first run that found it. A CVE that was already there on your first run shows no days.
+- CVEs fixed before version 1.31.0 show the ID and the dates, without the severity and title.
 
 ## Email summary
 
@@ -679,7 +715,7 @@ What each role sees:
 |---|---|---|
 | Vulnerabilities, Fix first, Possible, Devices, Products, Groups, Coverage | Yes | Yes |
 | Filters, column choices, Copy and Export | Yes | Yes |
-| Report: print, HTML and CSV | Yes | Yes |
+| Report and evidence: print, HTML and CSV | Yes | Yes |
 | Alerts and Code | Yes | Yes, to read |
 | Mark an alert as handled | Yes | No |
 | Plan, Runbook and slides (AI help) | Yes | No |
@@ -792,6 +828,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\history.json` | Daily totals for the trend line |
 | `data\age.json` | When each CVE was first found and fixed, for due dates and time to fix |
 | `data\accepted.json` | Accepted risks |
+| `data\accepted-log.json` | Every change to the accepted risks: who, when and the old end date |
 | `codescan\` | The code scanner that goes into the kit |
 | `data\codepack\` | Library advisories, made from the OSV downloads in `data\cache\osv\` |
 | `data\code.json` | Code scan results for the Code tab |

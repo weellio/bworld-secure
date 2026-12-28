@@ -522,6 +522,73 @@ def page_checks(p):
     pg.wait_for_selector('#vulnList tr[data-cve]')
     pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
     pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c) && !!document.querySelector('#cExport')", arg=cve)
+
+    # Why a device is listed, a new end date for an accepted risk, and the evidence documents.
+    # Nothing is saved: this test answers for the server.
+    import datetime
+    acc_posts = []
+    acc_item = {'id': 'abc123def456', 'kind': 'cve', 'key': cve, 'reason': 'Vendor fix is due in March', 'by': 'CONTOSO\\alex', 'created': '2026-01-05', 'until': '2099-01-01'}
+    def acc_route(r):
+        if r.request.method == 'POST':
+            b = json.loads(r.request.post_data)
+            acc_posts.append(b)
+            if b.get('action') == 'until':
+                acc_item.update({'until': b['until'], 'changed': '2026-02-01', 'changedBy': 'CONTOSO\\sam'})
+        r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'items': [acc_item]}))
+    ev_month = {'ok': True, 'month': '2026-06', 'from': '2026-06-01', 'to': '2026-06-30', 'start': '2026-01-01', 'openAtEnd': 7,
+                'fixed': [{'id': 'CVE-2099-0001', 'first': '2026-06-01', 'fixed': '2026-06-03', 'sev': 'Critical', 'kevDue': '', 't': 'Fixed in time'},
+                          {'id': 'CVE-2099-0002', 'first': '2026-01-10', 'fixed': '2026-06-20', 'sev': 'Critical', 'kevDue': '', 't': 'Fixed late'},
+                          {'id': 'CVE-2099-0003', 'first': '2025-03-01', 'fixed': '2026-06-21', 'sev': 'High', 'kevDue': '', 't': 'Open before tracking'}],
+                'found': [{'id': 'CVE-2099-0001', 'first': '2026-06-01', 'fixed': '2026-06-03', 'sev': 'Critical', 'kevDue': '', 't': 'Fixed in time'}],
+                'log': [{'at': '2026-06-02 09:00', 'action': 'date', 'kind': 'cve', 'key': cve, 'until': '2026-09-01', 'from': '2026-07-01', 'by': 'CONTOSO\\sam', 'reason': 'Vendor fix is due in March'}],
+                'accepted': [acc_item]}
+    def ev_route(r):
+        if 'cve=' in r.request.url:
+            r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'log': [{'at': '2026-01-05 09:00', 'action': 'add', 'kind': 'cve', 'key': cve, 'until': '2026-07-01', 'from': '', 'by': 'CONTOSO\\alex', 'reason': 'Vendor fix is due in March'}]}))
+        else:
+            r.fulfill(status=200, content_type='application/json', body=json.dumps(ev_month))
+    pg.route('**/api/accepted', acc_route)
+    pg.route('**/api/evidence*', ev_route)
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('.acc.on .accx', timeout=20000)
+    new_until = (datetime.date.today() + datetime.timedelta(days=100)).isoformat()
+    pg.click('.acc.on .accx summary')
+    pg.fill('.acc.on [name=accNew]', new_until)
+    pg.click('.acc.on [data-accuntil]')
+    pg.wait_for_function("() => document.querySelector('.acc.on') && document.querySelector('.acc.on').innerText.includes('End date changed')", timeout=10000)
+    check('an accepted risk gets a new end date without removing it', acc_posts == [{'action': 'until', 'id': 'abc123def456', 'until': new_until}])
+    check('the page shows the new end date, the day and the person', ('until ' + new_until) in pg.inner_text('.acc.on') and 'End date changed on 2026-02-01 by CONTOSO\\sam' in pg.inner_text('.acc.on'))
+    heads = pg.evaluate("() => Array.from(document.querySelectorAll('#view table.data thead th')).map(t => t.textContent)")
+    found_as = pg.evaluate("(i) => document.querySelector('#view tr[data-dev]').children[i].textContent", heads.index('Found as')) if 'Found as' in heads else ''
+    check('the device list of a CVE says what was found on each device', len(found_as.strip()) > 3)
+    with pg.expect_download() as dl:
+        pg.click('#cExport')
+    lines = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()
+    check('the CSV has the record behind each device', lines[0].endswith('Found as,Reported by,Matched to') and found_as.split(';')[0].strip() in lines[1])
+    first_dev = pg.evaluate("() => document.querySelector('#view tr[data-dev] td').textContent")
+    with pg.expect_download() as dl:
+        pg.click('#cEvid')
+    doc = Path(dl.value.path()).read_text(encoding='utf-8-sig')
+    check('the evidence for a CVE names it, its devices and the record behind each', dl.value.suggested_filename.startswith(cve + '-evidence-') and ('Evidence for ' + cve) in doc and first_dev in doc and '<th>Reported by</th>' in doc and '<th>Matched to</th>' in doc)
+    check('the evidence for a CVE has the accepted risk and its changes', 'Vendor fix is due in March' in doc and 'CONTOSO\\alex' in doc and '<td>Accepted</td>' in doc)
+    pg.click('#view tr[data-dev]')
+    pg.wait_for_selector('#drawer .evd', timeout=8000)
+    pg.click('#drawer .evd summary')
+    ev_heads = pg.evaluate("() => Array.from(document.querySelectorAll('#drawer .evd th')).map(t => t.textContent).join()")
+    check('the device panel says why the device is listed', ev_heads.startswith('Found as,Version on the device,Publisher,Reported by,Matched to') and pg.evaluate("() => document.querySelectorAll('#drawer .evd tbody tr').length") >= 1 and 'last seen' in pg.inner_text('#drawer .evd'))
+    pg.keyboard.press('Escape')
+    pg.evaluate("() => { location.hash = '#/report'; }")
+    pg.wait_for_selector('#rEvid', timeout=15000)
+    with pg.expect_download() as dl:
+        pg.click('#rEvid')
+    mdoc = Path(dl.value.path()).read_text(encoding='utf-8-sig')
+    check('the evidence for a month lists what was fixed and what was late', 'Vulnerability evidence, June 2026' in mdoc and '1 of 2' in mdoc and '<span class="rpt-ok">Yes</span>' in mdoc and '<span class="rpt-gap">No</span>' in mdoc and 'Open before the first run' in mdoc)
+    check('the evidence for a month has the changes to accepted risks', 'End date changed' in mdoc and 'was 2026-07-01' in mdoc and 'CONTOSO\\sam' in mdoc)
+    pg.unroute('**/api/accepted')
+    pg.unroute('**/api/evidence*')
+    pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + cve)
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c) && !!document.querySelector('#cExport')", arg=cve)
     # Every fix must say how to get it with any tool, and must not judge by which tool patches.
     found = pg.evaluate("""() => {
           const out = { boxes: 0, ways: 0, sccm: 0, intune: 0, wsus: 0, old: 0, where: 0 };
@@ -876,6 +943,7 @@ def page_checks(p):
     pg.wait_for_selector('#cExport')
     check('a viewer sees no AI help, no accept-the-risk box and no Check live button', pg.query_selector('#aiBox') is None and pg.query_selector('details.acc') is None and pg.query_selector('#cLive') is None)
     check('a viewer can still export the device list', pg.query_selector('#cExport') is not None)
+    check('a viewer can download the evidence, and cannot change an end date', pg.query_selector('#cEvid') is not None and pg.query_selector('.accx') is None)
     pg.evaluate("() => { location.hash = '#/settings'; }")
     pg.wait_for_timeout(500)
     check('the Settings address shows a viewer the vulnerability list', pg.evaluate("() => document.querySelector('#tabs button[aria-selected=true]').dataset.tab") == 'vulns' and pg.query_selector('#saveBtn') is None)
