@@ -172,6 +172,17 @@ function Get-VdSerialKey([string]$S) {
 
 $script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'dept', 'aadId', 'dfHealth', 'dfExposure', 'owner', 'title', 'office', 'mgr', 'ou', 'ring', 'ringState', 'ub')
 
+# The Windows edition, from the name the inventory gives. Microsoft supports the editions for a different time.
+#   iot = IoT Enterprise, lts = LTSC or LTSB, e = Enterprise or Education, w = Home or Pro, '' = not in the name.
+function Get-VdWinEdition([string]$OsName) {
+    if ($OsName -notmatch '(?i)windows' -or $OsName -match '(?i)\bserver\b') { return '' }
+    if ($OsName -match '(?i)\bIoT\b') { return 'iot' }
+    if ($OsName -match '(?i)\bLTS[CB]\b') { return 'lts' }
+    if ($OsName -match '(?i)\b(Pro|Professional|Home)\b') { return 'w' }
+    if ($OsName -match '(?i)\b(Enterprise|Education)\b') { return 'e' }
+    return ''
+}
+
 # Merges the same machine seen by several sources. Match order: Entra device ID, serial, then name.
 function Merge-VdDevices($Sources) {
     $list = New-Object System.Collections.ArrayList
@@ -186,6 +197,7 @@ function Merge-VdDevices($Sources) {
             if ($ak -notmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' -or $ak -eq '00000000-0000-0000-0000-000000000000') { $ak = $null }
             $hit = $null
             $how = $null
+            $ed = if ($d.platform -eq 'Windows') { Get-VdWinEdition ([string]$d.osName) } else { '' }
             if ($ak -and $byAad.ContainsKey($ak)) { $hit = $byAad[$ak]; $how = 'aad' }
             elseif ($sk -and $bySerial.ContainsKey($sk)) { $hit = $bySerial[$sk]; $how = 'serial' }
             elseif ($nk -and $byName.ContainsKey($nk)) {
@@ -203,9 +215,10 @@ function Merge-VdDevices($Sources) {
                 foreach ($f in $script:VdCarry) { if (-not $hit[$f] -and $d[$f]) { $hit[$f] = $d[$f] } }
                 if ($d.coll) { if (-not $hit.coll) { $hit.coll = New-Object System.Collections.ArrayList }; foreach ($c in $d.coll) { if ($hit.coll -notcontains $c) { [void]$hit.coll.Add($c) } } }
                 if ($d.isServer) { $hit.isServer = $true }
+                if ($ed -and -not $hit.edition) { $hit.edition = $ed }
             } else {
                 $hit = @{ idx = $list.Count; name = $d.name; src = @{ $skind = 1 }; osName = $d.osName; build = $d.build; platform = $d.platform; isServer = [bool]$d.isServer
-                    lastSeen = $d.lastSeen; coll = $d.coll; groups = @{}; gsrc = @{} }
+                    lastSeen = $d.lastSeen; coll = $d.coll; groups = @{}; gsrc = @{}; eol = @{}; edition = $ed }
                 foreach ($f in $script:VdCarry) { $hit[$f] = $d[$f] }
                 [void]$list.Add($hit)
                 if ($nk -and -not $byName.ContainsKey($nk)) { $byName[$nk] = $hit }
@@ -296,8 +309,25 @@ function Get-VdPossibleFacts($Groups, $GDevs, $NvdMap, [int]$Top = 15) {
 }
 
 function Invoke-VdCorrelate {
-    param($Sources, $Msrc, $Nvd, $Cfg)
+    param($Sources, $Msrc, $Nvd, $Cfg, $Eol)
     $groups = New-Object System.Collections.ArrayList
+    # End of support: one item per product version that has a date, and the devices that have it.
+    $useEol = [bool]($Eol -and $Eol.Enabled -and $Eol.Products.Count)
+    $eolItems = New-Object System.Collections.ArrayList
+    $eolByKey = @{}
+    $eolItem = {
+        param([string]$kind, [string]$label, $hit)
+        $key = "$($hit.slug)|$($hit.cycle)|$label"
+        if (-not $eolByKey.ContainsKey($key)) {
+            $eolByKey[$key] = $eolItems.Count
+            $it = @{ k = $kind; l = $label; s = [string]$hit.slug; c = [string]$hit.cycle; e = [string]$hit.eol }
+            if ($hit.ext) { $it.x = [string]$hit.ext }; if ($hit.alt) { $it.a = [string]$hit.alt }
+            if ($hit.link) { $it.lk = [string]$hit.link }; if ($hit.note) { $it.nt = [string]$hit.note }
+            [void]$eolItems.Add($it)
+        }
+        return $eolByKey[$key]
+    }
+    $eolOs = @{}
     $groupByKey = @{}
     $newGroup = {
         param($key, $g)
@@ -341,6 +371,8 @@ function Invoke-VdCorrelate {
                         $behind = 0; $latest = 0
                         foreach ($mo in $Msrc.OsMonthMax[$fk].Keys) { $mx = $Msrc.OsMonthMax[$fk][$mo]; if ($mx -gt $latest) { $latest = $mx }; if ($ubr -lt $mx) { $behind++ } }
                         $g.mb = $behind
+                        # Behind every month we know of: the device can be further behind than this number.
+                        if ($behind -gt 0 -and $behind -eq $Msrc.OsMonthMax[$fk].Count) { $g.mbx = $true }
                         $g.st = if ($behind -eq 0) { 'current' } elseif ($behind -eq 1) { 'behind1' } else { 'behind2' }
                         if ($behind -gt 0) {
                             $okb = $Msrc.OsKb[$fk]
@@ -367,6 +399,19 @@ function Invoke-VdCorrelate {
             }
             $d.groups[$g.id] = 1
             $d.osGroup = $g.id
+            if ($useEol -and $key3) {
+                $ek = "$fk|$($d.edition)"
+                if (-not $eolOs.ContainsKey($ek)) {
+                    $eolOs[$ek] = -1
+                    $hit = Find-VdEolWindows $Eol ([bool]$d.isServer) $key3 ([string]$d.edition)
+                    if ($hit) {
+                        $base = [string]$g.l -replace ' \(patch level not reported\)$', ''
+                        $edText = if ($hit.note -eq 'ed') { 'edition not reported' } elseif ($hit.kind -in 'e', 'w', 'lts', 'iot' -and $d.edition) { Get-VdEolEditionText $hit.kind } else { '' }
+                        $eolOs[$ek] = & $eolItem 'os' $(if ($edText) { "$base, $edText" } else { $base }) $hit
+                    }
+                }
+                if ($eolOs[$ek] -ge 0) { $d.eol[$eolOs[$ek]] = 1 }
+            }
         } elseif ($plat -in 'iOS', 'iPadOS', 'macOS') {
             $ver = if ([string]$d.build -match '^\d+(\.\d+)*') { $Matches[0] } else { '' }
             $gkey = "os|$plat|$ver"
@@ -402,6 +447,7 @@ function Invoke-VdCorrelate {
     $nameHits = @{}
     $appGroups = @{}
     $unmatched = @{}
+    $eolApps = @{}; $eolNames = @{}
     # Settings > General > App name mappings: "name contains => vendor:product", one per line.
     $maps = @()
     foreach ($line in ([string]$Cfg.General.AppMappings) -split '\r?\n') {
@@ -409,6 +455,10 @@ function Invoke-VdCorrelate {
     }
     foreach ($k in $distinct.Keys) {
         $a = $distinct[$k]
+        if ($useEol) {
+            $hit = Find-VdEolApp $Eol ([string]$a.n) ([string]$a.v)
+            if ($hit) { $eolApps[$k] = & $eolItem 'app' $hit.label $hit; $eolNames[[string]$a.n] = 1 }
+        }
         $nk = "$($a.n)|$($a.p)"
         $prods = $nameHits[$nk]
         if ($null -eq $prods) {
@@ -452,6 +502,9 @@ function Invoke-VdCorrelate {
 
     $matchedNames = @{}
     foreach ($ag in $appGroups.Values) { $matchedNames[$ag.l] = 1 }
+    # Software with an end of support date is placed on its devices too, CVE or not.
+    foreach ($en in $eolNames.Keys) { $matchedNames[$en] = 1 }
+    if ($eolApps.Count) { Write-VdLog "Matching: $($eolApps.Count) installed app versions have an end of support date" }
     if ($matchedNames.Count -gt 0) {
         foreach ($src in $Sources) {
             $rows = switch ($src.kind) {
@@ -465,6 +518,8 @@ function Invoke-VdCorrelate {
             foreach ($r in $rows) {
                 $dev = $m.idMap[$r[0]]
                 if (-not $dev) { continue }
+                $ei = $eolApps["$($r[1])|$($r[2])"]
+                if ($null -ne $ei) { $dev.eol[[int]$ei] = 1 }
                 $gk = "app|$($r[1])|$($r[2])"
                 $g = $groupByKey[$gk]
                 if (-not $g) {
@@ -536,6 +591,6 @@ function Invoke-VdCorrelate {
         }
     }
 
-    return @{ devices = $m.list; groups = $groups; unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count; noMatchNames = $unmatched.Count; appVersions = $distinct.Count; appHits = $appGroups.Count
+    return @{ devices = $m.list; groups = $groups; eol = $eolItems.ToArray(); unmatched = (Select-VdUnmatchedApps $unmatched 60); appNames = $nameHits.Count; noMatchNames = $unmatched.Count; appVersions = $distinct.Count; appHits = $appGroups.Count
         join = @{ multi = [int]$multi; aad = [int]$m.why.aad; serial = [int]$m.why.serial; name = [int]$m.why.name } }
 }

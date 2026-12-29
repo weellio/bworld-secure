@@ -29,6 +29,7 @@ Only one run can go at a time. A lock file, `data\collect.lock`, stops a second 
 | 2 | Download Microsoft security updates: CVE, KB and fixed build per Windows version | api.msrc.microsoft.com |
 | 3 | Download NVD product and version data | services.nvd.nist.gov |
 | 3b | Download CVE.org product and version data for new CVEs that NVD has not analysed | github.com, release-assets.githubusercontent.com |
+| 3c | Download end of support dates for a fixed list of 19 products, once a week | endoflife.date |
 | 4 | Read devices, software and missing updates | SCCM (SQL), Intune (Graph), Defender (API) |
 | 5 | Join the same device from several sources into one | In memory |
 | 6 | Match devices to vulnerabilities | In memory |
@@ -85,6 +86,7 @@ Everything stays in the program folder on the server.
 | `data\accepted.json` | Accepted risks | Device names, if you accept a risk for a device |
 | `data\accepted-log.json` | Every change to the accepted risks | Device names, and the Windows account of the person who made each change |
 | `data\fixes.json` | The device count of each fix, and the fixes you follow | The Windows account of the person who followed each fix |
+| `data\os-months.json` | The Windows build that each monthly release needed | No |
 | `data\cache\` | Last good copy of each public feed | No |
 | `data\logs\` | Run logs, last 30 kept | Counts and errors |
 | `data\update\` | Backup copies from the last 3 updates | No |

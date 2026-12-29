@@ -68,10 +68,10 @@
     p: { q: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false },
     dq: '', dgrp: null, dset: null, gk: 'type', gq: '', chg: 7,
     sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1], possible: ['risk', -1] },
-    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25, possible: 200 },
+    limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25, possible: 200, eol: 25 },
     cveFilters: {},
     coverageList: 'notDefender',
-    planSort: 'kev', soon: 14, msMonth: '',
+    planSort: 'kev', soon: 14, msMonth: '', eolSpan: 12,
     help: { intune: true, apps: true, users: false, rings: false, defender: false, cloud: 'Global', auth: 'Certificate', maker: 'self', loaded: false, have: null },
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
@@ -92,7 +92,7 @@
       return Object.assign({ id, i, w, kevDue: v.kev && v.kev.d && v.kev.d < today }, v, { kb: list(v.kb), src: list(v.src) });
     });
     const groups = D.groups.map((g, i) => ({
-      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb, kb: g.kb || null, rs: g.rs, pub: g.pub || '', cpe: g.cpe || '',
+      i, k: g.k, l: g.l, v: g.v, prod: g.prod || g.l, prodL: String(g.prod || g.l || '').toLowerCase(), fix: g.fix, st: g.st, mb: g.mb, mbx: !!g.mbx, kb: g.kb || null, rs: g.rs, pub: g.pub || '', cpe: g.cpe || '',
       ci: Int32Array.from((g.c || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       pi: Int32Array.from((g.p || []).map((c) => vIdx.get(c)).filter((x) => x != null)),
       devs: [],
@@ -109,7 +109,8 @@
         i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
         stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
         own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '', rg: d.rg || '', rgs: d.rgs || '',
-        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], gs: d.gs || null, ub: d.ub || null, og,
+        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], gs: d.gs || null, ub: d.ub || null, og, e: d.e || [],
+        mb: og && og.k === 'os' && og.mb != null ? +og.mb : null, mbx: !!(og && og.mbx),
         status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
         nl: (d.n || '').toLowerCase(), ul: ((d.u || '') + ' ' + (d.own || '')).toLowerCase(),
       };
@@ -122,7 +123,11 @@
       for (const c of g.pi) cvePoss[c].push(g.i);
     }
     state.dset = null;
-    M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length, hasOwn: devices.some((d) => d.own) };
+    // End of support: one item per product version with a date, and the devices that have it.
+    const eol = (((D.meta.eol || {}).items) || []).map((it, i) => ({ i, k: it.k === 'os' ? 'os' : 'app', l: String(it.l || ''), e: String(it.e || ''), x: String(it.x || ''), a: String(it.a || ''),
+      lk: /^https:\/\/[^\s"'<>]+$/.test(it.lk || '') ? it.lk : '', nt: it.nt || '', devs: [] }));
+    for (const d of devices) for (const ei of d.e) if (eol[ei]) eol[ei].devs.push(d.i);
+    M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, eol, nD: devices.length, nV: vulns.length, hasOwn: devices.some((d) => d.own) };
     applyAges();
     applyAccepted(ACC.length ? ACC : D.meta.accepted);
     if (!FOLLOW.length) applyFollow(D.meta.follow);
@@ -260,6 +265,9 @@
 
   // ------------------------------------------------------------------ small renderers
   const sevHtml = (s) => `<span class="sev ${esc(s)}"><i></i>${esc(s)}</span>`;
+  // Months behind: the monthly Windows updates a device misses. "or more" when it is behind every month the tool knows.
+  const behindShort = (d) => (d.mb == null ? '' : d.mb + (d.mbx ? '+' : ''));
+  const behindText = (d) => (d.mb == null ? '' : d.mb === 0 ? 'No monthly update is missing' : `${d.mb}${d.mbx ? ' or more' : ''} monthly ${d.mb === 1 && !d.mbx ? 'update is' : 'updates are'} missing`);
   const statusHtml = (st) => { const s = STATUS[st] || STATUS.none; return `<span class="st"><i style="background:${s.color}"></i>${esc(s.label)}</span>`; };
   const srcHtml = (src) => `<span class="srcs">${src.map((s) => `<span>${esc(SRC_NAMES[s] || s)}</span>`).join('')}</span>`;
   function exploitHtml(v) {
@@ -380,6 +388,7 @@
       os: { h: 'OS', td: t('', (d) => esc(d.osLabel)) },
       b: { h: 'Build or version', td: t('mono nowrap', (d) => esc(d.b)) },
       patch: { h: 'Patch status', td: t('', (d) => statusHtml(d.status)) },
+      mb: { h: 'Months behind', num: true, title: 'Monthly Windows updates the device misses', td: t('num', (d) => esc(behindShort(d)) || '-') },
       m: { h: 'Model', td: t('', (d) => esc(d.m)) },
       sn: { h: 'Serial', td: t('mono', (d) => esc(d.sn)) },
       seen: { h: 'Last seen', td: t('nowrap', (d) => esc(seenText(d))) },
@@ -404,7 +413,7 @@
   function devGets(dv) {
     return {
       n: (r) => dv(r).nl, src: (r) => srcLabel(dv(r)), pl: (r) => dv(r).pl, type: (r) => typeOf(dv(r)), os: (r) => dv(r).osLabel, b: (r) => dv(r).b,
-      patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
+      patch: (r) => (STATUS[dv(r).status] || STATUS.none).order, mb: (r) => (dv(r).mb == null ? -1 : dv(r).mb + (dv(r).mbx ? 0.5 : 0)), m: (r) => dv(r).m || '', sn: (r) => dv(r).sn || '',
       seen: (r) => (dv(r).age == null ? 1e9 : dv(r).age), u: (r) => dv(r).u, site: (r) => dv(r).site, dept: (r) => dv(r).dept,
       own: (r) => dv(r).own, ttl: (r) => dv(r).ttl, ofc: (r) => dv(r).ofc, mgr: (r) => dv(r).mgr, ou: (r) => dv(r).ou,
       coll: (r) => dv(r).coll.join(', '), cmp: (r) => dv(r).cmp || '', rg: (r) => dv(r).rg, dx: (r) => dv(r).dx || '',
@@ -1661,7 +1670,7 @@
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
       <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} ${liveBtn('dLive')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${grp ? `<div class="chipbar"><span class="chip">${esc(groupKeyLabel(grp.k))}: <b>${esc(groupName(grp.v))}</b></span> <button class="ghost small" id="dGrpClear" type="button">Show all devices</button></div>` : ''}
-      ${dset ? `<div class="chipbar"><span class="chip">Fix first: <b>${esc(dset.label)}</b></span> <button class="ghost small" id="dSetClear" type="button">Show all devices</button></div>` : ''}
+      ${dset ? `<div class="chipbar"><span class="chip">${esc(dset.from || 'Fix first')}: <b>${esc(dset.label)}</b></span> <button class="ghost small" id="dSetClear" type="button">Show all devices</button></div>` : ''}
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
     const rr = () => renderDevices(view);
     wireSort(view, 'devices', rr); wireMore(view, rr);
@@ -1672,8 +1681,8 @@
     if ($('#dLive', view)) $('#dLive', view).addEventListener('click', () => liveStart(rows.map((d) => d.n), 'Devices list'));
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU'],
-      rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; '), d.own, d.ttl, d.ofc, d.mgr, d.ou]; })));
+      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Months behind', 'End of support'],
+      rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; '), d.own, d.ttl, d.ofc, d.mgr, d.ou, behindShort(d), d.e.map((i) => M.eol[i]).filter(Boolean).map((it) => `${it.l} ${it.e === 'ended' ? 'ended' : it.e}`).join('; ')]; })));
   }
 
   function openDevice(di) {
@@ -1709,7 +1718,8 @@
     const dr = $('#drawer');
     dr.innerHTML = `<div class="drawer-head"><div><h2>${esc(d.n)}</h2><div class="muted">${esc(srcLabel(d))}</div></div><button class="ghost close" type="button">Close</button></div>
       <dl class="kv">
-        <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>Patch status</dt><dd>${statusHtml(d.status)}</dd>
+        <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>Patch status</dt><dd>${statusHtml(d.status)}${d.mb ? ` <span class="muted">${esc(behindText(d))}</span>` : ''}</dd>
+        ${eolDeviceHtml(d)}
         <dt>Model</dt><dd>${esc(d.m) || '-'}</dd><dt>Serial</dt><dd>${esc(d.sn) || '-'}</dd><dt>Primary user</dt><dd>${esc(d.u) || '-'}</dd>
         ${d.own ? `<dt>Owner</dt><dd>${esc(d.own)}${d.ttl ? `<span class="muted">, ${esc(d.ttl)}</span>` : ''}</dd>` : ''}
         <dt>Site</dt><dd>${esc(d.site) || '-'}</dd><dt>Department</dt><dd>${esc(d.dept) || '-'}</dd>
@@ -1741,7 +1751,24 @@
   // The work list. The same ranked actions as the report, with the devices and the fix steps for each,
   // and the devices that no deployment can reach right now. Everything here comes from data already read.
   let PLANSETS = [];
-  function showDevices(label, ids) { state.dset = { label, ids: new Set(ids) }; state.dgrp = null; state.dq = ''; location.hash = '#/devices'; }
+  function showDevices(label, ids, from) { state.dset = { label, ids: new Set(ids), from: from || '' }; state.dgrp = null; state.dq = ''; location.hash = '#/devices'; }
+  // End of support: when it ends, and how far away that is.
+  function timeLeft(days) {
+    const n = Math.abs(days);
+    const t = n < 60 ? `${fmt(n)} ${n === 1 ? 'day' : 'days'}` : n < 730 ? `${fmt(Math.round(n / 30.44))} months` : `${(n / 365.25).toFixed(1)} years`;
+    return days === 0 ? 'Today' : days < 0 ? `${t} ago` : `In ${t}`;
+  }
+  const eolPast = (it) => it.e === 'ended' || it.e < today;
+  const eolNote = (it) => [
+    it.a ? `The inventory does not give the edition, so this is the Home and Pro date. Enterprise and Education: ${it.a}.` : '',
+    it.nt === 'sp' ? 'The date of the latest service pack. An older service pack ended sooner.' : '',
+    it.x && it.x >= today ? `The vendor sells extended updates until ${it.x}.` : '',
+  ].filter(Boolean).join(' ');
+  function eolDeviceHtml(d) {
+    const its = d.e.map((i) => M.eol[i]).filter(Boolean).sort((x, y) => (x.e < y.e ? -1 : x.e > y.e ? 1 : 0));
+    if (!its.length) return '';
+    return `<dt>End of support</dt><dd class="eol-dev">${its.map((it) => `<div>${eolPast(it) ? '<span class="kevtag">Ended</span> ' : ''}${esc(it.l)}: ${it.e === 'ended' ? 'support has ended' : `${esc(it.e)} <span class="muted">(${esc(timeLeft(daysUntil(it.e)).toLowerCase())})</span>`}</div>`).join('')}</dd>`;
+  }
   // Fix first actions for a part of the vulnerabilities, grouped as on Fix first.
   function actionsWhere(pred) {
     const mask = AGG.mask; const A = new Map();
@@ -1915,6 +1942,29 @@
         ${ms.length > 20 ? `<div class="sub">And ${fmt(ms.length - 20)} more. Select <b>Export CSV</b> for all of them.</div>` : ''}` : ''}</div>`;
     }
 
+    // End of support: the Windows versions and the software on your devices that lose security updates.
+    let eolCard = '';
+    EOLROWS = [];
+    if ((D.meta.eol || {}).enabled) {
+      const span = state.eolSpan, end = span ? addDays(today, Math.round(span * 30.44)) : '9999-12-31';
+      const all = M.eol.map((it) => ({ it, ids: it.devs.filter((x) => mask[x]) })).filter((r) => r.ids.length);
+      const rowsE = all.filter((r) => eolPast(r.it) || r.it.e <= end).sort((x, y) => (x.it.e === y.it.e ? y.ids.length - x.ids.length : x.it.e === 'ended' ? -1 : y.it.e === 'ended' ? 1 : x.it.e < y.it.e ? -1 : 1));
+      const past = rowsE.filter((r) => eolPast(r.it)), next = rowsE.filter((r) => !eolPast(r.it));
+      const devsOf = (list) => { const s = new Set(); for (const r of list) for (const x of r.ids) s.add(x); return s.size; };
+      const kindName = { os: 'Operating system', app: 'Software' };
+      EOLROWS = rowsE.map((r) => [r.it.l, kindName[r.it.k], r.it.e === 'ended' ? 'Ended' : r.it.e, r.it.e === 'ended' ? '' : daysUntil(r.it.e), r.ids.length, eolNote(r.it)]);
+      const spanText = span ? `the next ${span} months` : 'the years ahead';
+      const trs = rowsE.slice(0, state.limit.eol || 25).map((r) => { const it = r.it, note = eolNote(it); return `<tr data-eol="${it.i}"><td><b>${esc(it.l)}</b>${it.lk ? ` <a class="sub" href="${esc(it.lk)}" target="_blank" rel="noopener noreferrer">Vendor page</a>` : ''}${note ? `<div class="sub">${esc(note)}</div>` : ''}</td>
+        <td>${kindName[it.k]}</td><td class="nowrap">${eolPast(it) ? '<span class="kevtag">Ended</span> ' : ''}${it.e === 'ended' ? '' : esc(it.e)}</td><td class="nowrap">${it.e === 'ended' ? '-' : esc(timeLeft(daysUntil(it.e)))}</td>
+        <td class="num">${fmt(r.ids.length)}</td><td class="nowrap">${btns(it.l, r.ids)} <span class="muted copymsg" aria-live="polite"></span></td></tr>`; }).join('');
+      eolCard = `<div class="card" id="eolCard"><div class="card-head"><h2>End of support</h2><span class="sub">${rowsE.length
+        ? `${past.length ? `${fmt(past.length)} product ${past.length === 1 ? 'version' : 'versions'} on ${fmt(devsOf(past))} ${devsOf(past) === 1 ? 'device' : 'devices'} ${past.length === 1 ? 'gets' : 'get'} no security updates any more. ` : ''}${next.length ? `${fmt(next.length)} more ${next.length === 1 ? 'loses' : 'lose'} them in ${spanText}, on ${fmt(devsOf(next))} ${devsOf(next) === 1 ? 'device' : 'devices'}.` : `None ${past.length ? 'more ' : ''}in ${spanText}.`}`
+        : `No product version on the devices in view loses support in ${spanText}.`} Uses the device filters above.</span><span class="spacer"></span>
+        ${rowsE.length ? '<button class="ghost" id="eolExport" type="button">Export CSV</button> ' : ''}<label for="eolSpan" class="sub">Show</label> <select id="eolSpan">${[[6, 'Ended, and the next 6 months'], [12, 'Ended, and the next 12 months'], [24, 'Ended, and the next 24 months'], [0, 'Every date']].map(([n, l]) => `<option value="${n}" ${span === n ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div class="help">After the date the vendor writes no security fix for that version, so new vulnerabilities stay open. Plan the upgrade before the date. Checked: Windows, Windows Server, SQL Server, Office, .NET, Java, Exchange, SharePoint, Visual Studio, PowerShell, Python, Node.js, PHP, Tomcat, PostgreSQL, MySQL, MongoDB and Citrix VDA.</div>
+        ${rowsE.length ? `<div class="table-wrap"><table class="data plan"><thead><tr><th>Product version</th><th>Kind</th><th>Security updates end</th><th>Time left</th><th class="num">Devices</th><th></th></tr></thead><tbody>${trs}</tbody></table></div>${moreHtml('eol', Math.min(rowsE.length, state.limit.eol || 25), rowsE.length)}` : ''}</div>`;
+    }
+
     const n5 = Math.min(5, actions.length); let c5 = 0; for (let i = 0; i < n5; i++) c5 += clearedAt[i];
     view.innerHTML = `${followCard}<div class="card" id="planCard"><div class="card-head"><h2>Fix first</h2><span class="sub">${R.withKev
       ? `${fmt(R.withKev)} devices have a known exploited vulnerability. The first ${n5} ${n5 === 1 ? 'action clears' : 'actions clear'} ${fmt(c5)} of them.`
@@ -1923,12 +1973,14 @@
       <div class="help">Work from the top. Select an action for its fix steps, its devices and every way to install it. <b>Left after this step</b> counts the devices that still have a known exploited vulnerability when you have done every step down to that row.</div>
       <div class="table-wrap"><table class="data plan"><thead><tr><th class="num">#</th><th>Action</th><th class="num">Devices</th><th class="num">Vulnerabilities</th><th class="num">With a known exploited CVE</th><th class="num">Known exploited CVEs</th><th class="num">Critical CVEs</th><th class="num">Left after this step</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="8" class="empty">Nothing to fix.</td></tr>'}</tbody></table></div>${moreHtml('plan', shown.length, actions.length)}</div>
-      ${soonCard}${msCard}
+      ${soonCard}${msCard}${eolCard}
       ${blockRows ? `<div class="card" id="blockCard"><div class="card-head"><h2>Devices that cannot get a fix now</h2><span class="sub">A deployment does not reach these. Clear them, or the numbers above do not move.</span></div>
       <div class="table-wrap"><table class="data plan"><thead><tr><th>What stops the update</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th></th></tr></thead><tbody>${blockRows}</tbody></table></div></div>` : ''}`;
     wireMore(view, () => renderPlan(view));
     $('#soonDays').addEventListener('change', (e) => { state.soon = +e.target.value; renderPlan(view); $('#soonCard').scrollIntoView({ block: 'nearest' }); });
     if ($('#soonList')) $('#soonList').addEventListener('click', () => { state.v.soon = state.soon; state.v.due = false; state.v.since = ''; location.hash = '#/vulns'; });
+    if ($('#eolSpan')) $('#eolSpan').addEventListener('change', (e) => { state.eolSpan = +e.target.value; renderPlan(view); $('#eolCard').scrollIntoView({ block: 'nearest' }); });
+    if ($('#eolExport')) $('#eolExport').addEventListener('click', () => csvDownload('bworld-secure-end-of-support-' + today + '.csv', ['Product version', 'Kind', 'Security updates end', 'Days left', 'Devices', 'Note'], EOLROWS));
     if ($('#msMonth')) $('#msMonth').addEventListener('change', (e) => { state.msMonth = e.target.value; renderPlan(view); $('#msCard').scrollIntoView({ block: 'nearest' }); });
     if ($('#msExport')) $('#msExport').addEventListener('click', () => csvDownload('bworld-secure-microsoft-' + $('#msMonth').value + '.csv', ['Fix', 'Devices', 'Vulnerabilities', 'Known exploited', 'Critical', 'Updates'], MSROWS));
     const followSend = async (b, body) => {
@@ -2014,10 +2066,10 @@
       if (!AGG.mask[d.i]) continue;
       const v = groupVal(d, k);
       let e = G.get(v);
-      if (!e) { e = { v, name: groupName(v), n: 0, kev: 0, any: 0, crit: 0, win: 0, cur: 0 }; G.set(v, e); }
+      if (!e) { e = { v, name: groupName(v), n: 0, kev: 0, any: 0, crit: 0, win: 0, cur: 0, b2: 0, uns: 0, mbSum: 0, mbN: 0 }; G.set(v, e); }
       const s = ds[d.i];
       e.n++; if (s.kev) e.kev++; if (s.n) e.any++; if (s.crit) e.crit++;
-      if (d.pl === 'Windows') { e.win++; if (d.status === 'current') e.cur++; }
+      if (d.pl === 'Windows') { e.win++; if (d.status === 'current') e.cur++; if (d.status === 'unsupported') e.uns++; if (d.mb != null) { e.mbSum += d.mb; e.mbN++; if (d.mb >= 2) e.b2++; } }
     }
     return Array.from(G.values());
   }
@@ -2029,7 +2081,7 @@
     const k = state.gk;
     const q = state.gq.toLowerCase();
     const rows = groupStats(k).filter((r) => !q || r.name.toLowerCase().includes(q));
-    const get = { name: (r) => r.name.toLowerCase(), n: (r) => r.n, kev: (r) => r.kev, kevp: (r) => (r.n ? r.kev / r.n : 0), any: (r) => r.any, crit: (r) => r.crit, cur: (r) => (r.win ? r.cur / r.win : -1) };
+    const get = { name: (r) => r.name.toLowerCase(), n: (r) => r.n, kev: (r) => r.kev, kevp: (r) => (r.n ? r.kev / r.n : 0), any: (r) => r.any, crit: (r) => r.crit, cur: (r) => (r.win ? r.cur / r.win : -1), b2: (r) => r.b2, avg: (r) => (r.mbN ? r.mbSum / r.mbN : -1), uns: (r) => r.uns };
     const [sk, sd] = state.sort.groups; sortRows(rows, sk, sd, get);
     const shown = rows.slice(0, state.limit.groups);
     const cols = [
@@ -2040,22 +2092,44 @@
       { k: 'any', h: 'With any CVE', num: true, td: (r) => `<td class="num">${fmt(r.any)}</td>` },
       { k: 'crit', h: 'With a critical CVE', num: true, td: (r) => `<td class="num">${fmt(r.crit)}</td>` },
       { k: 'cur', h: 'Windows up to date', num: true, td: (r) => `<td class="num">${r.win ? `${pct(r.cur, r.win)}% <span class="muted">(${fmt(r.cur)} of ${fmt(r.win)})</span>` : '-'}</td>` },
+      { k: 'b2', h: '2 or more months behind', num: true, title: 'Windows devices that miss two or more monthly updates', td: (r) => `<td class="num">${r.win ? `${r.b2 ? `<b>${fmt(r.b2)}</b>` : '0'} <span class="muted">(${pct(r.b2, r.win)}%)</span>` : '-'}</td>` },
+      { k: 'avg', h: 'Average months behind', num: true, title: 'The monthly updates a Windows device in this group misses, on average', td: (r) => `<td class="num">${r.mbN ? (r.mbSum / r.mbN).toFixed(1) : '-'}</td>` },
+      { k: 'uns', h: 'Windows out of support', num: true, td: (r) => `<td class="num">${r.uns ? `<b>${fmt(r.uns)}</b>` : '0'}</td>` },
       { k: 'act', h: '', td: (r) => `<td class="nowrap"><button class="ghost small" type="button" data-gcopy="${esc(r.v)}" title="Copies the computer names in this group, one per line">Copy names</button></td>` },
     ];
-    view.innerHTML = `<div class="card"><div class="card-head"><h2>Groups</h2><span class="sub">${fmt(rows.length)} ${rows.length === 1 ? 'group' : 'groups'}. Click a row to list its devices.</span><span class="spacer"></span>
+    // Months behind: the Windows devices in view, by the number of monthly updates they miss.
+    const mbSets = new Map();
+    const mbOrd = new Map();
+    const mbAdd = (label, ord, d) => { if (!mbSets.has(label)) { mbSets.set(label, []); mbOrd.set(label, ord); } mbSets.get(label).push(d.i); };
+    const mbLabel = (n, more) => (n === 0 ? 'Up to date' : n >= 6 ? '6 or more months behind' : more ? `${n} or more months behind` : n === 1 ? '1 month behind' : `${n} months behind`);
+    let mbWin = 0;
+    for (const d of M.devices) {
+      if (!AGG.mask[d.i] || d.pl !== 'Windows') continue;
+      mbWin++;
+      if (d.status === 'unsupported') mbAdd('Windows version out of support', 100, d);
+      else if (d.mb == null) mbAdd('Patch level not reported', 101, d);
+      else mbAdd(mbLabel(d.mb, d.mbx), Math.min(d.mb, 6) + (d.mbx && d.mb < 6 ? 0.5 : 0), d);
+    }
+    const mbEntries = Array.from(mbSets.keys()).sort((x, y) => mbOrd.get(x) - mbOrd.get(y)).map((l) => [l, mbSets.get(l).length]);
+    const mbKnown = D.meta.osMonths || 0;
+    const mbCard = mbWin ? `<div class="card" id="mbCard"><div class="card-head"><h2>Months behind</h2><span class="sub">${fmt(mbWin)} Windows devices, by the monthly updates they miss. Select a line for its devices.${mbKnown ? ` The count goes back ${mbKnown} ${mbKnown === 1 ? 'month' : 'months'}, and further with every month the tool runs.` : ''}</span></div>
+      ${barList(mbEntries, mbWin, 'mb', null, 12)}</div>` : '';
+    view.innerHTML = `${mbCard}<div class="card"><div class="card-head"><h2>Groups</h2><span class="sub">${fmt(rows.length)} ${rows.length === 1 ? 'group' : 'groups'}. Click a row to list its devices.</span><span class="spacer"></span>
       <label class="muted">Group by <select id="gKey">${keys.map(([kk, l]) => `<option value="${kk}" ${kk === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="muted">Search <input type="search" id="gQ" value="${esc(state.gq)}" placeholder="${esc(groupKeyLabel(k))}"></label>
       <span id="gMsg" class="muted" role="status"></span> <button class="ghost" id="gExport" type="button">Export CSV</button></div>
       ${tableHtml('groups', cols, shown, (r) => `data-grp="${esc(r.v)}"`, 'No groups match.')}${moreHtml('groups', shown.length, rows.length)}</div>`;
     const rr = () => renderGroups(view);
+    const mbPick = (el) => { const ids = mbSets.get(el.dataset.v); if (ids) showDevices(el.dataset.v, ids, 'Months behind'); };
+    $$('#mbCard .bars [data-m]', view).forEach((el) => { el.addEventListener('click', () => mbPick(el)); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') mbPick(el); }); });
     wireSort(view, 'groups', rr); wireMore(view, rr);
     rowActivate(view, 'tr[data-grp]', (tr) => { state.dgrp = { k, v: tr.dataset.grp }; state.dset = null; location.hash = '#/devices'; });
     $$('[data-gcopy]', view).forEach((b) => b.addEventListener('click', () => copyNames(M.devices.filter((d) => AGG.mask[d.i] && groupVal(d, k) === b.dataset.gcopy).map((d) => d.n), $('#gMsg', view))));
     $('#gKey', view).addEventListener('change', (e) => { state.gk = e.target.value; state.gq = ''; rr(); });
     let qt; $('#gQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.gq = e.target.value.trim(); keepFocus('#gQ', rr); }, 250); });
     $('#gExport', view).addEventListener('click', () => csvDownload(`groups-${k}-${today}.csv`,
-      [groupKeyLabel(k), 'Devices', 'With a known exploited CVE', 'Share %', 'With any CVE', 'With a critical CVE', 'Windows devices', 'Windows up to date', 'Windows up to date %'],
-      rows.map((r) => [r.name, r.n, r.kev, pct(r.kev, r.n), r.any, r.crit, r.win, r.cur, r.win ? pct(r.cur, r.win) : ''])));
+      [groupKeyLabel(k), 'Devices', 'With a known exploited CVE', 'Share %', 'With any CVE', 'With a critical CVE', 'Windows devices', 'Windows up to date', 'Windows up to date %', '2 or more months behind', 'Average months behind', 'Windows out of support'],
+      rows.map((r) => [r.name, r.n, r.kev, pct(r.kev, r.n), r.any, r.crit, r.win, r.cur, r.win ? pct(r.cur, r.win) : '', r.b2, r.mbN ? (r.mbSum / r.mbN).toFixed(1) : '', r.uns])));
   }
 
   // ------------------------------------------------------------------ first page: device types and what changed
@@ -2200,6 +2274,7 @@ body.rpt-doc{margin:28px;background:#fff}
 @media (max-width:720px){.rpt-kpis{grid-template-columns:1fr 1fr}.rpt-grid2{grid-template-columns:1fr}}`;
 
   let MSROWS = [];
+  let EOLROWS = [];
   function actionKey(g) {
     if (g.k === 'os') return (g.st === 'unsupported' ? 'osu|' : 'os|') + g.prod;
     if (g.k === 'dfd' && /^windows/i.test(g.prod)) return 'os|' + g.prod;
@@ -2894,9 +2969,10 @@ ${body}
     { sec: 'General', title: 'General', fields: [
       { k: 'DemoMode', label: 'Use demo data', type: 'bool', help: 'Builds a made-up fleet instead of reading SCCM, Intune and Defender. The vulnerability feeds stay real.' },
       { k: 'StaleDays', label: 'Hide devices not seen for (days)', type: 'number', help: 'These devices are hidden by default and listed under Coverage.' },
-      { k: 'MsrcMonths', label: 'Microsoft months to read', type: 'number', help: 'How many monthly Microsoft security releases to check. Default 3.' },
+      { k: 'MsrcMonths', label: 'Microsoft months to read', type: 'number', help: 'How many monthly Microsoft security releases to check. Default 3. Months behind counts back this far on the first run, and one month further with every month the tool runs.' },
       { k: 'NvdRecentDays', label: 'Recent NVD CVEs (days)', type: 'number', help: 'Also check new CVEs from this many days back, besides all known exploited ones. 0 turns this off.' },
       { k: 'NvdSeverities', label: 'Recent NVD severities', type: 'text', help: 'Comma list from CRITICAL, HIGH, MEDIUM, LOW.' },
+      { k: 'EolEnabled', label: 'Read end of support dates', type: 'bool', help: 'Shows on Fix first which Windows versions and which server software lose security updates, and when. Downloads the dates of a fixed list of products from endoflife.date, once a week. Nothing about your devices is sent.' },
       { k: 'CveOrgEnabled', label: 'Use CVE.org product data for new CVEs', type: 'bool', help: 'NVD names the affected product days or weeks after a CVE is published. With this on, a new CVE is matched from its CVE.org record until NVD has the data. Uses the days and severities above. Downloads one file a day from github.com.' },
       { k: 'NvdApiKey', label: 'NVD API key', type: 'secret', help: 'Optional and free. Makes NVD downloads about ten times faster.', test: 'nvd' },
       { k: 'ProxyUrl', label: 'Proxy address', type: 'text', help: 'Leave blank to use the Windows proxy setting. Example: http://proxy:8080' },
@@ -4082,6 +4158,8 @@ ${body}
     ['See what the new Microsoft release means for my devices', '<a href="#/plan">Fix first</a> &gt; New from Microsoft'],
     ['Find out why a device does not take an update', 'Open the device and read <b>What can stop an update here</b>. For all devices: <a href="#/plan">Fix first</a> &gt; Devices that cannot get a fix now.'],
     ['Find a failed update that a newer one replaced', '<a href="#/plan">Fix first</a> &gt; Devices that cannot get a fix now. Look for <b>An old update still shows as required</b>.'],
+    ['See which Windows version or software loses support soon', '<a href="#/plan">Fix first</a> &gt; End of support'],
+    ['See which department or ring falls behind on updates', '<a href="#/groups">Groups</a>. Read <b>Months behind</b>, then sort the table on <b>Average months behind</b>.'],
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['Get a mail after each run', '<a href="#/settings">Settings</a> &gt; Email summary'],
@@ -4096,6 +4174,7 @@ ${body}
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['See every product with a vulnerability', '<a href="#/products">Products</a>'],
     ['Know what is due next, or what Microsoft just released', '<a href="#/plan">Fix first</a> &gt; Due soon, and New from Microsoft'],
+    ['See which software loses support soon, or which group falls behind', '<a href="#/plan">Fix first</a> &gt; End of support, and <a href="#/groups">Groups</a> &gt; Months behind'],
     ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
     ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
     ['Change a setting, start a run or accept a risk', 'Ask an administrator of Bworld Secure.'],

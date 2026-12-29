@@ -13,6 +13,7 @@ param([switch]$Demo, [int]$DemoSize = 400, [switch]$UseCache)
 
 . (Join-Path $PSScriptRoot 'lib\Common.ps1')
 . (Join-Path $PSScriptRoot 'lib\Feeds.ps1')
+. (Join-Path $PSScriptRoot 'lib\Eol.ps1')
 . (Join-Path $PSScriptRoot 'lib\Sccm.ps1')
 . (Join-Path $PSScriptRoot 'lib\Intune.ps1')
 . (Join-Path $PSScriptRoot 'lib\Defender.ps1')
@@ -68,6 +69,9 @@ try {
     Step 'Downloading Microsoft security updates'
     $msrc = Get-VdMsrc -Months ([int]$cfg.General.MsrcMonths)
     Write-VdLog "MSRC: $($msrc.Vulns.Count) CVEs, $($msrc.OsFix.Count) Windows versions, $($msrc.KbIndex.Count) KBs"
+    $osMonths = [int]$cfg.General.MsrcMonths
+    try { $osMonths = Update-VdOsMonths $msrc (Join-Path $script:VdData 'os-months.json'); Write-VdLog "MSRC: months behind is counted over $osMonths months" }
+    catch { Write-VdLog "MSRC: the older months were not kept: $($_.Exception.Message)" 'WARN' }
 
     Step 'Downloading NVD version data (a few minutes without an API key)'
     $nvd = Get-VdNvd $cfg
@@ -81,6 +85,14 @@ try {
         catch { $cveorg.Enabled = $true; $cveorg.Errors = @($_.Exception.Message); Write-VdLog "CVE.org failed: $($_.Exception.Message)" 'WARN' }
         Write-VdLog "CVE.org: $($cveorg.Days) daily files read. $($cveorg.Added) new CVEs that NVD has not listed yet, and product data for $($cveorg.Filled) CVEs that NVD lists without any"
         if ($cveorg.NoVersion) { Write-VdLog "CVE.org: $($cveorg.NoVersion) of those records give no version to compare. A device with that software is listed as possible, not as vulnerable" }
+    }
+
+    $eol = @{ Enabled = $false; Products = @{}; Error = $null; Fresh = 0; Cached = 0; Seed = 0 }
+    if ($cfg.General.EolEnabled) {
+        Step 'Downloading end of support dates'
+        try { $eol = Get-VdEol $cfg } catch { $eol.Enabled = $true; $eol.Error = [string]$_.Exception.Message }
+        if ($eol.Error) { Write-VdLog "End of support: endoflife.date was not read: $($eol.Error)" 'WARN' }
+        Write-VdLog "End of support: dates for $($eol.Products.Count) products ($($eol.Fresh) downloaded, $($eol.Cached) from the saved copy, $($eol.Seed) from the built-in list)"
     }
 
     # ---- inventory sources (Defender last, so it merges onto SCCM and Intune devices)
@@ -106,7 +118,7 @@ try {
     }
 
     Step 'Matching devices to vulnerabilities'
-    $res = Invoke-VdCorrelate -Sources $sources -Msrc $msrc -Nvd $nvd.Map -Cfg $cfg
+    $res = Invoke-VdCorrelate -Sources $sources -Msrc $msrc -Nvd $nvd.Map -Cfg $cfg -Eol $eol
 
     $wanted = @{}
     foreach ($g in $res.groups) { foreach ($c in $g.c.Keys) { $wanted[$c] = 1 }; foreach ($c in $g.p.Keys) { $wanted[$c] = 1 } }
@@ -209,7 +221,7 @@ try {
         $hk = $false; foreach ($x in $c) { if ($kev.Map.ContainsKey($x)) { $hk = $true; break } }
         $gHasC[$g.id] = ($c.Count -gt 0); $gHasKev[$g.id] = $hk
         $o = @{ k = $g.k; l = $g.l; v = $g.v; prod = $g.prod; fix = $g.fix; c = $c; p = $p }
-        if ($g.k -eq 'os') { $o.st = $g.st; $o.mb = $g.mb }
+        if ($g.k -eq 'os') { $o.st = $g.st; $o.mb = $g.mb; if ($g.mbx) { $o.mbx = $true } }
         if ($g.kb) { $o.kb = [string]$g.kb; if ($g.rs) { $o.rs = $true } }
         # For "Why this device is listed": the publisher the inventory gives, and the NVD product the name matched.
         if ($g.pub) { $o.pub = [string]$g.pub }; if ($g.cpe) { $o.cpe = [string]$g.cpe }
@@ -247,6 +259,7 @@ try {
     $dout = New-Object System.Collections.ArrayList
     $sum = @{ devices = 0; exposed = 0; kevDevices = 0; current = 0; windows = 0 }
     $watchPatterns = @(ConvertTo-VdWatchPatterns ([string]$cfg.Alerts.Watch)); $watchKev = @{}
+    $eolDevs = @{}
     foreach ($d in $res.devices) {
         $gids = [int[]]@($d.groups.Keys); [Array]::Sort($gids)
         $ci = @()
@@ -265,12 +278,15 @@ try {
         if ($d.ring) { $o.rg = $d.ring }; if ($d.ringState) { $o.rgs = $d.ringState }
         # Update health: a waiting restart, free disk space and the last update scan. Only written when known.
         if ($d.ub -and $d.ub.Count) { $o.ub = $d.ub }
+        # End of support: the numbers of the items in meta.eol that this device has.
+        $eids = @(); if ($d.eol -and $d.eol.Count) { $eids = [int[]]@($d.eol.Keys); [Array]::Sort($eids); $o.e = $eids }
         # Only for a device in more than one inventory: which one reported each app. Same order as g.
         if ($d.gsrc -and $d.gsrc.Count -and $d.src.Count -gt 1) { $o.gs = [int[]]@(foreach ($gid in $gids) { [int]$d.gsrc[$gid] }) }
         [void]$dout.Add($o)
         if ($d.lastSeen -and ([string]$d.lastSeen -lt $stale)) { continue }
         foreach ($gid in $gids) { if (-not $gDevs.ContainsKey($gid)) { $gDevs[$gid] = New-Object System.Collections.ArrayList }; [void]$gDevs[$gid].Add($dout.Count - 1) }
         $sum.devices++
+        foreach ($ei in $eids) { $eolDevs[$ei] = 1 + [int]$eolDevs[$ei] }
         $anyC = $false; $anyK = $false
         foreach ($gid in $gids) { if ($gHasC[$gid]) { $anyC = $true }; if ($gHasKev[$gid]) { $anyK = $true } }
         if ($anyC) { $sum.exposed++ }; if ($anyK) { $sum.kevDevices++ }
@@ -317,6 +333,17 @@ try {
         $follow = @(Update-VdFixCounts $fixCounts $useDemo)
         Write-VdLog "Fix first: $($fixCounts.Count) actions counted, $($follow.Count) followed"
     } catch { Write-VdLog "Fix counts not kept: $($_.Exception.Message)" 'WARN' }
+    # End of support in the next 90 days, for the email. Only what is on a device in view counts.
+    $eolSoon = -1
+    if ($eol.Enabled) {
+        $eolSoon = 0; $eolPast = 0; $soon90 = (Get-Date).AddDays(90).ToString('yyyy-MM-dd')
+        for ($i = 0; $i -lt @($res.eol).Count; $i++) {
+            if (-not $eolDevs[$i]) { continue }
+            $e = [string]$res.eol[$i].e
+            if ($e -eq 'ended' -or $e -lt $todayS) { $eolPast++ } elseif ($e -le $soon90) { $eolSoon++ }
+        }
+        Write-VdLog "End of support: $(@($res.eol).Count) product versions on devices, $eolPast past their date, $eolSoon end in the next 90 days"
+    }
     $checks = Get-VdDataChecks $sources $res $cfg
     foreach ($c in $checks) { Write-VdLog "Check: $c" 'WARN' }
 
@@ -356,6 +383,7 @@ try {
         unmatched = @($res.unmatched); appNames = [int]$res.appNames; join = $res.join
         rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
         sla = $sla; checks = $checks; accepted = @(Get-VdAccepted); watch = $watchPatterns; follow = $follow
+        eol = @{ enabled = [bool]$eol.Enabled; items = @($res.eol); error = $eol.Error }; osMonths = $osMonths
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Step 'Writing the results file'
@@ -440,7 +468,7 @@ try {
             if ($dg.first) { Write-VdLog 'Email: first run with email on. The summary starts with the next run.' }
             elseif ($cfg.Email.SendWhen -eq 'Changes' -and -not $dg.newKev.Count -and -not $dg.newCve.Count) { Write-VdLog 'Email: no new vulnerabilities, so no email (Settings: only when something is new).' }
             else {
-                $mail = New-VdDigestMail $dg $sum $age $overdue $cfg $useDemo $dueSoon
+                $mail = New-VdDigestMail $dg $sum $age $overdue $cfg $useDemo $dueSoon $eolSoon
                 Write-VdLog ('Email: ' + (Send-VdMail $cfg $mail.subject $mail.html))
             }
         } catch { Write-VdLog "Email not sent: $($_.Exception.Message)" 'WARN' }

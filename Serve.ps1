@@ -302,6 +302,7 @@ function Invoke-VdTest([string]$Target, $Cfg) {
                 'https://services.nvd.nist.gov/rest/json/cves/2.0?resultsPerPage=1', 'https://epss.empiricalsecurity.com/epss_scores-current.csv.gz')
             # The CVE.org daily file is on GitHub, which sends the download on to its file server. This tests both.
             if ($Cfg.General.CveOrgEnabled) { $d2 = (Get-Date).ToUniversalTime().AddDays(-2).ToString('yyyy-MM-dd'); $urls += "https://github.com/CVEProject/cvelistV5/releases/download/cve_${d2}_at_end_of_day/${d2}_delta_CVEs_at_end_of_day.zip" }
+            if ($Cfg.General.EolEnabled) { $urls += 'https://endoflife.date/api/windows.json' }
             foreach ($u in $urls) {
                 $h1 = ([Uri]$u).Host
                 if ($h1 -eq 'github.com') { $h1 = 'github.com and release-assets.githubusercontent.com (CVE.org daily file)' }

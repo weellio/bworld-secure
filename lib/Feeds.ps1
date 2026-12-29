@@ -189,6 +189,30 @@ function Get-VdMsrc {
     return $r
 }
 
+# The build each month needed, kept from run to run. "Microsoft months to read" sets how many months one run reads.
+# This file remembers the older months, so "months behind" can count further back the longer the tool runs.
+function Update-VdOsMonths($Msrc, [string]$Path, [int]$Keep = 36) {
+    $saved = $null
+    try { $saved = Read-VdJsonFile $Path } catch { $saved = $null }
+    $cut = (Get-Date -Day 1).AddMonths(-$Keep).ToString('yyyy-MM')
+    $out = @{}
+    if ($saved) {
+        foreach ($fk in @($saved.Keys)) {
+            $h = @{}
+            foreach ($mo in @($saved[$fk].Keys)) { $u = 0; if ([string]$mo -match '^\d{4}-\d{2}$' -and [string]$mo -ge $cut -and [int]::TryParse([string]$saved[$fk][$mo], [ref]$u)) { $h[[string]$mo] = $u } }
+            if ($h.Count) { $out[[string]$fk] = $h }
+        }
+    }
+    foreach ($fk in @($Msrc.OsMonthMax.Keys)) {
+        if (-not $out.ContainsKey($fk)) { $out[$fk] = @{} }
+        foreach ($mo in @($Msrc.OsMonthMax[$fk].Keys)) { $out[$fk][[string]$mo] = [int]$Msrc.OsMonthMax[$fk][$mo] }
+    }
+    Write-VdJsonFile $Path $out
+    $n = 0
+    foreach ($fk in @($Msrc.OsMonthMax.Keys)) { $Msrc.OsMonthMax[$fk] = $out[$fk]; if ($out[$fk].Count -gt $n) { $n = $out[$fk].Count } }
+    return $n
+}
+
 # ---------------------------------------------------------------- NVD 2.0
 function ConvertFrom-VdCpe([string]$Criteria) {
     $f = [regex]::Split($Criteria, '(?<!\\):')

@@ -2,6 +2,19 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.34.0
+
+- **End of support (new).** Fix first has a card **End of support**. It lists the Windows versions and the software on your devices that get no security updates any more, and those that lose them in the next 6, 12 or 24 months. Each row has the date, the time left and the devices.
+- It checks Windows, Windows Server, SQL Server, Office, .NET, Java, Exchange, SharePoint, Visual Studio, PowerShell, Python, Node.js, PHP, Tomcat, PostgreSQL, MySQL, MongoDB and Citrix VDA.
+- Windows Enterprise and Education get a later date than Home and Pro, and LTSC a later one again. Bworld Secure reads the edition from the inventory. Where the inventory does not give it, the row shows the Home and Pro date and names the later date.
+- A device panel shows the end of support of its Windows version and its software. The device export has it too.
+- The dates come from endoflife.date, a public list. Bworld Secure downloads a fixed list of products once a week. It sends nothing about your devices. If the server cannot reach the site, it uses its saved copy, or the list that comes with this version. Switch it off in **Settings > General > Read end of support dates**.
+- **Months behind (new).** The Groups tab has a card **Months behind**: your Windows devices by the number of monthly updates they miss. Select a line for its devices.
+- The groups table has three new columns: **2 or more months behind**, **Average months behind** and **Windows out of support**. Sort on them to see which department, site or update ring falls behind.
+- The count now goes back further than **Microsoft months to read**. Bworld Secure keeps the build of each month in `data\os-months.json`, so the count grows by one month with every month it runs, up to three years. A device behind every month it knows shows as "3 or more".
+- Device tables have a column **Months behind**. It is off at first. Turn it on with **Columns**.
+- The email summary has a line for the product versions that lose support in the next 90 days.
+
 ## 1.33.0
 
 - **Why a device does not take an update (new).** Open a device. The box **What can stop an update here** says if a restart is waiting, if C: is low on space, if the update scan fails, or if the device has not scanned for 14 days.

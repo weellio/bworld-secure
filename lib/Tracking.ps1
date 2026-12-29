@@ -382,7 +382,7 @@ function Send-VdProblemMail($Cfg, [string]$Title, [string[]]$Problems, [bool]$De
     } catch { Write-VdLog "Problem email not sent: $($_.Exception.Message)" 'WARN' }
 }
 
-function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo, [int]$DueSoon = -1) {
+function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo, [int]$DueSoon = -1, [int]$EolSoon = -1) {
     $h = { param($s) ConvertTo-VdHtmlText ([string]$s) }
     $n = { param($x) ([int]$x).ToString('N0', [Globalization.CultureInfo]::InvariantCulture) }
     $delta = {
@@ -403,6 +403,7 @@ function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo, [in
         @('Windows devices up to date', "$pct%" + $(if ($null -ne $pctOld) { & $delta $pct $pctOld $false } else { '' })),
         @('Vulnerabilities past their due date', (& $n $Overdue)),
         @('Vulnerabilities due in the next 7 days', $(if ($DueSoon -ge 0) { & $n $DueSoon } else { $null })),
+        @('Product versions that lose support in the next 90 days', $(if ($EolSoon -ge 0) { & $n $EolSoon } else { $null })),
         @('New since the last run', "$(& $n $Dg.newKev.Count) known exploited, $(& $n $Dg.newCve.Count) other"),
         @('Fixed since the last run', (& $n $Dg.fixed))
     )

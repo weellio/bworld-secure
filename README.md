@@ -67,6 +67,8 @@ More things you will want:
 | See what the new Microsoft release means for my devices | [New from Microsoft](#new-from-microsoft) |
 | Find a failed update that a newer one replaced | [Deployment status](#deployment-status) |
 | Find out why a device does not take an update | [What stops an update](#what-stops-an-update) |
+| See which Windows version or software loses support soon | [End of support](#end-of-support) |
+| See which department or ring falls behind on updates | [Months behind](#months-behind) |
 | Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
 | Get a mail each morning | [Email summary](#email-summary) |
 | See devices by department or site | [Groups](#groups) |
@@ -102,6 +104,7 @@ The request, review and notice documents are templates. Replace the parts in `<a
 | NIST NVD | Known exploited CVEs and recent critical and high CVEs, with affected product versions | Public API, optional free key |
 | CVE.org | Product and versions of new CVEs that NVD has not analysed yet | Public daily file on GitHub |
 | FIRST EPSS | Exploit likelihood per CVE | Public daily file |
+| endoflife.date (optional) | The date on which a Windows version or a software version loses security updates | Public JSON, a fixed list of 19 products, once a week |
 | SCCM | Devices, OS build, model, serial, primary user, OU, site, collections, installed software, missing updates | SQL SELECT on site database views |
 | CM_SysSupport views (optional) | Owner, department, office, job title and manager of each SCCM device, and the Lenovo model name | SQL SELECT on two views in the TOOLS database |
 | Intune | Managed devices, installed apps, user department and office, and optionally update rings | Microsoft Graph, app-only sign-in |
@@ -113,7 +116,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 ## How matching works
 
 - **Windows:** the device build (for example `10.0.26100.7019`) is compared with the fixed build Microsoft lists for each CVE. A build Microsoft no longer lists is shown as an unsupported version.
-- **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported.
+- **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported. The exact number of months is on the Groups tab. See [Months behind](#months-behind).
 - **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version to compare is a possible match. Possible matches are listed on the **Possible** tab for a check by hand. They are not counted as vulnerable, unless **Include possible matches** is ticked.
 - **New CVEs:** NVD names the affected product days or weeks after a CVE is published. Until then the CVE is matched from its CVE.org record, which names the product and versions on the first day. Only a product with a version to compare is used. The CVE page then shows **Matched with: CVE.org product data**. Switch it off in **Settings > General**.
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
@@ -199,6 +202,18 @@ The **Groups** tab answers "who has the most to fix". Pick what to group by: wor
 - **Copy names** copies the computer names of one group, one per line.
 - Department, manager and office need owner details. See the next section.
 
+### Months behind
+
+The card **Months behind** at the top of the Groups tab counts your Windows devices by the monthly updates they miss.
+
+- Select a line, for example **2 months behind**, to list its devices.
+- The table below has **2 or more months behind**, **Average months behind** and **Windows out of support** for each group. Sort on a column to see which department, site or update ring falls behind.
+- Device tables have a column **Months behind**. Turn it on with **Columns**. The device export has it too.
+- Bworld Secure compares the Windows build of a device with the build that each monthly release needs.
+- On the first run the count goes back as far as **Microsoft months to read** in Settings, 3 by default. Bworld Secure keeps each month in `data\os-months.json`. So the count grows by one month with every month it runs, up to three years.
+- A device behind every month that Bworld Secure knows shows as "3 or more". The card says how far back the count goes.
+- A Windows version that gets no updates any more has no count. It is on the line **Windows version out of support**.
+
 ## Fix first
 
 The **Fix first** tab is the work list. It ranks actions the same way as the report: first by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities. **Order** changes the ranking to the most vulnerabilities closed, or to the most devices.
@@ -260,6 +275,35 @@ The card **New from Microsoft** shows what one monthly Microsoft release means f
 - The table has one row per fix, with its devices and the KB.
 - **Release** picks an earlier month. **Export CSV** gives the table for a change request.
 - The card counts only what is on your devices. It follows the device filters at the top.
+
+### End of support
+
+The card **End of support** lists the Windows versions and the software on your devices that lose security updates. After that date the vendor writes no fix, so new vulnerabilities stay open.
+
+- Versions that have lost support are at the top, marked **Ended**. Then come the versions that lose it next, soonest first.
+- Each row has the date, the time left and the devices. **Show devices** lists them. **Export CSV** gives the table for a budget or an upgrade plan.
+- **Show** picks how far ahead to look: 6, 12 or 24 months, or every date.
+- **Vendor page** opens the lifecycle page of the vendor.
+- A device panel shows the end of support of its Windows version and its software.
+
+What it checks:
+
+| Kind | Products |
+|---|---|
+| Operating system | Windows and Windows Server |
+| Microsoft software | SQL Server, Office, Visio, Project, .NET, .NET Framework, Exchange, SharePoint, Visual Studio, PowerShell |
+| Other software | Oracle Java, Python, Node.js, PHP, Apache Tomcat, PostgreSQL, MySQL, MongoDB, Citrix Virtual Delivery Agent |
+
+Things to know:
+
+- Microsoft gives Windows Enterprise and Education a later date than Home and Pro, and LTSC a later one again. Bworld Secure reads the edition from the name that SCCM gives. Intune does not give the edition. For a device that is only in Intune, the row shows the Home and Pro date and names the later date.
+- For SQL Server the date is that of the latest service pack. An older service pack ended sooner.
+- Where the vendor sells extended updates after the date, the row says until when.
+- Software that updates itself and has no versions with an end date, such as a browser or Microsoft 365 Apps, is not in this list.
+- macOS, iOS and Android are not checked. Their vendors publish no end dates.
+- The dates come from [endoflife.date](https://endoflife.date), a public list kept by volunteers. Check the vendor page before you commit a budget to a date.
+- Bworld Secure downloads the same 19 products on every server, once a week. It sends nothing about your devices or your software.
+- If the server cannot reach endoflife.date, Bworld Secure uses its saved copy. With no saved copy, it uses the list that came with the version you installed. Switch the download off in **Settings > General > Read end of support dates**.
 
 ## Patched or not
 
@@ -382,7 +426,7 @@ Bworld Secure can send an email after each run. Fill in **Settings > Email summa
 
 **Email me when a run fails** is on by default. You then also get a short email when a run fails, or when it finishes but SCCM, Intune or Defender was not read. It cannot tell you that the scheduled run never started, so check the "Data from" date on the page now and then.
 
-The email lists new known exploited CVEs, new CVEs, fixed CVEs, items past due and items due in the next 7 days, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
+The email lists new known exploited CVEs, new CVEs, fixed CVEs, items past due, items due in the next 7 days and the product versions that lose support in the next 90 days, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
 
 ## Alerts
 
@@ -914,6 +958,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\accepted.json` | Accepted risks |
 | `data\accepted-log.json` | Every change to the accepted risks: who, when and the old end date |
 | `data\fixes.json` | The device count of each fix at the last run, and the fixes you follow with their count at each run |
+| `data\os-months.json` | The Windows build that each monthly release needed, kept for three years, for the months behind count |
 | `codescan\` | The code scanner that goes into the kit |
 | `data\codepack\` | Library advisories, made from the OSV downloads in `data\cache\osv\` |
 | `data\code.json` | Code scan results for the Code tab |
@@ -948,6 +993,8 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - Linux and other non-Windows devices get app matches only from Defender.
 - The NVD check covers known exploited CVEs and recent critical and high CVEs, not all of NVD. Change the window in **Settings > General**.
 - Microsoft data covers the last 3 monthly releases by default. Older Windows CVEs that CISA lists as exploited are still checked through NVD.
+- Months behind counts back as far as Bworld Secure has data: 3 months on the first run, and one more with every month it runs.
+- End of support covers the products in its list. Software that is not in the list has no row, also when its vendor has ended support.
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
 - The read-only copy has no Alerts tab, no Code tab, no API tab and no Live check tab.
 - The live check reaches only Windows devices that the server can reach. Laptops off the network and devices managed only by Intune will often give no answer.

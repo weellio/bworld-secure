@@ -1252,6 +1252,8 @@ try {
     Assert-True  'the email has the count that is due in the next 7 days' ($mailT.html -match 'due in the next 7 days</td><td[^>]*>12<')
     $mailT2 = New-VdDigestMail $dgT $sumT @{ mttr = $null } 2 $cfgT $true
     Assert-True  'without that count the email leaves the line out' ($mailT2.html -notmatch 'due in the next 7 days')
+    $mailT3 = New-VdDigestMail $dgT $sumT @{ mttr = $null } 2 $cfgT $true 12 3
+    Assert-True  'the email has the count that loses support in the next 90 days' ($mailT3.html -match 'lose support in the next 90 days</td><td[^>]*>3<' -and $mailT.html -notmatch 'lose support')
 
     . (Join-Path $PSScriptRoot '..\lib\Demo.ps1')
     $dd = New-VdDemoDeployStatus @{ groups = @(@{ id = 0; kb = '5001001' }, @{ id = 1; kb = '5001002' }, @{ id = 2; kb = '5001003' }); devices = @(1..40 | ForEach-Object { @{ name = "PC-$_"; groups = @{ 0 = 1; 1 = 1; 2 = 1 } } }) } @('5001001', '5001002', '5001003')
@@ -1273,6 +1275,114 @@ try {
     Remove-Item $script:VdData -Recurse -Force -ErrorAction SilentlyContinue
     $script:VdData = $savedData5; $script:VdFixesPath = $savedFixes
 }
+
+# ---------------------------------------------------------------- end of support and months behind
+Write-Host 'End of support and months behind'
+. (Join-Path $PSScriptRoot '..\lib\Eol.ps1')
+Assert-Equal 'edition: Enterprise'                 'e'   (Get-VdWinEdition 'Microsoft Windows 11 Enterprise')
+Assert-Equal 'edition: Pro'                        'w'   (Get-VdWinEdition 'Microsoft Windows 10 Pro')
+Assert-Equal 'edition: Pro Education follows Pro'  'w'   (Get-VdWinEdition 'Microsoft Windows 11 Pro Education')
+Assert-Equal 'edition: LTSC'                       'lts' (Get-VdWinEdition 'Microsoft Windows 10 Enterprise LTSC')
+Assert-Equal 'edition: IoT'                        'iot' (Get-VdWinEdition 'Microsoft Windows 10 IoT Enterprise LTSC')
+Assert-Equal 'edition: not in the name'            ''    (Get-VdWinEdition 'Windows')
+Assert-Equal 'edition: a server has none'          ''    (Get-VdWinEdition 'Microsoft Windows Server 2019 Standard')
+$te = @{ Enabled = $true; Products = @{
+        'windows' = (ConvertTo-VdEolCycles @(
+                @{ cycle = '11-24H2-E'; eol = '2027-10-12'; latest = '10.0.26100'; link = 'https://learn.microsoft.com/windows/release-health' },
+                @{ cycle = '11-24h2-w'; eol = '2026-10-13'; latest = '10.0.26100' },
+                @{ cycle = '11-24h2-e-lts'; eol = '2029-10-09'; latest = '10.0.26100' },
+                @{ cycle = '10-22h2'; eol = '2025-10-14'; extendedSupport = '2028-10-10'; latest = '10.0.19045'; link = 'javascript:alert(1)' }))
+        'windows-server' = (ConvertTo-VdEolCycles @(
+                @{ cycle = '1809-sac'; eol = '2020-11-10'; latest = '10.0.17763' }, @{ cycle = '2019'; eol = '2029-01-09'; latest = '10.0.17763' },
+                @{ cycle = '2016'; eol = '2027-01-12'; extendedSupport = '2030-01-08'; latest = '10.0.14393' }))
+        'mssqlserver' = (ConvertTo-VdEolCycles @(@{ cycle = '13.0-sp2'; eol = '2022-10-11' }, @{ cycle = '13.0-sp3'; eol = '2026-07-14'; extendedSupport = '2029-07-17' }, @{ cycle = '15.0'; eol = '2030-01-08' }))
+        'office' = (ConvertTo-VdEolCycles @(@{ cycle = '2016'; eol = '2025-10-14' }, @{ cycle = '2024-ltsc'; eol = '2029-10-09' }))
+        'dotnet' = (ConvertTo-VdEolCycles @(@{ cycle = '8'; eol = '2026-11-10' }, @{ cycle = '6'; eol = '2024-11-12' }, @{ cycle = '3.1'; eol = '2022-12-13' }))
+        'dotnetfx' = (ConvertTo-VdEolCycles @(@{ cycle = '4.8'; eol = $false }))
+        'oracle-jdk' = (ConvertTo-VdEolCycles @(@{ cycle = '8'; eol = '2022-03-31'; extendedSupport = '2030-12-31' }))
+        'python' = (ConvertTo-VdEolCycles @(@{ cycle = '3.8'; eol = '2024-10-07' }))
+        'nodejs' = (ConvertTo-VdEolCycles @(@{ cycle = '3'; eol = $true }))
+        'tomcat' = (ConvertTo-VdEolCycles @(@{ cycle = '9.0'; eol = '2027-03-31' }, @{ cycle = '7'; eol = '2021-03-31' }))
+    } }
+Assert-Equal 'feed rows: the version name is in lower case' '11-24h2-e' $te.Products['windows'][0].cycle
+Assert-Equal 'feed rows: a link that is not https is dropped' '' $te.Products['windows'][3].link
+$w = Find-VdEolWindows $te $false '10.0.26100' 'e'
+Assert-Equal 'Windows 11 Enterprise gets the Enterprise date' '2027-10-12' $w.eol
+Assert-Equal 'Windows 11 Pro gets the Home and Pro date' '2026-10-13' (Find-VdEolWindows $te $false '10.0.26100' 'w').eol
+Assert-Equal 'Windows 11 LTSC gets the LTSC date' '2029-10-09' (Find-VdEolWindows $te $false '10.0.26100' 'lts').eol
+$w = Find-VdEolWindows $te $false '10.0.26100' ''
+Assert-True  'no edition: the Home and Pro date, with the Enterprise date beside it' ($w.eol -eq '2026-10-13' -and $w.alt -eq '2027-10-12' -and $w.note -eq 'ed')
+$w = Find-VdEolWindows $te $false '10.0.19045' 'e'
+Assert-True  'Windows 10 22H2 has one date for every edition, and paid updates after it' ($w.eol -eq '2025-10-14' -and $w.ext -eq '2028-10-10' -and $w.kind -eq 'all')
+Assert-Equal 'Windows Server 2019 is not mixed up with the 1809 channel' '2029-01-09' (Find-VdEolWindows $te $true '10.0.17763' '').eol
+Assert-Equal 'Windows Server 2016' '2027-01-12' (Find-VdEolWindows $te $true '10.0.14393' '').eol
+Assert-True  'a build the feed does not know gives nothing' ($null -eq (Find-VdEolWindows $te $false '10.0.99999' 'e'))
+$a = Find-VdEolApp $te 'Microsoft SQL Server 2016 (64-bit)' '13.0.6300.2'
+Assert-True  'SQL Server 2016: the date of the latest service pack' ($a.eol -eq '2026-07-14' -and $a.note -eq 'sp' -and $a.label -eq 'Microsoft SQL Server 2016' -and $a.ext -eq '2029-07-17')
+Assert-True  'SQL Server setup files are not the product' ($null -eq (Find-VdEolApp $te 'Microsoft SQL Server 2016 Setup (English)' '13.0.1601.5'))
+$a = Find-VdEolApp $te 'Microsoft Office Professional Plus 2016' '16.0.4266.1001'
+Assert-True  'Office 2016' ($a.eol -eq '2025-10-14' -and $a.label -eq 'Microsoft Office 2016')
+Assert-True  'an Office language pack is not the product' ($null -eq (Find-VdEolApp $te 'Microsoft Office Proofing Tools 2016 - English' '16.0.4266.1001'))
+Assert-True  'Microsoft 365 Apps has no end date' ($null -eq (Find-VdEolApp $te 'Microsoft 365 Apps for enterprise - en-us' '16.0.18227.20162'))
+Assert-Equal '.NET 6 runtime' 'Microsoft .NET 6|2024-11-12' $($x = Find-VdEolApp $te 'Microsoft .NET Runtime - 6.0.36 (x64)' '6.0.36.34217'; "$($x.label)|$($x.eol)")
+Assert-Equal '.NET 8 desktop runtime' 'Microsoft .NET 8' (Find-VdEolApp $te 'Microsoft Windows Desktop Runtime - 8.0.11 (x64)' '8.0.11.34221').label
+Assert-Equal 'ASP.NET Core 3.1' 'Microsoft .NET Core 3.1' (Find-VdEolApp $te 'Microsoft ASP.NET Core 3.1.32 - Shared Framework (x64)' '3.1.32.0').label
+Assert-True  '.NET Framework 4.8 is still supported, so it is not listed' ($null -eq (Find-VdEolApp $te 'Microsoft .NET Framework 4.8' '4.8.03761'))
+$a = Find-VdEolApp $te 'Java 8 Update 401 (64-bit)' '8.0.4010.10'
+Assert-True  'Java 8, with the paid updates' ($a.label -eq 'Oracle Java 8' -and $a.eol -eq '2022-03-31' -and $a.ext -eq '2030-12-31')
+Assert-Equal 'Java development kit' 'Oracle Java 8' (Find-VdEolApp $te 'Java(TM) SE Development Kit 8 Update 202 (64-bit)' '8.0.2020.8').label
+Assert-Equal 'Python 3.8' 'Python 3.8' (Find-VdEolApp $te 'Python 3.8.10 (64-bit)' '3.8.10150.0').label
+Assert-True  'the Python launcher is not Python' ($null -eq (Find-VdEolApp $te 'Python Launcher' '3.8.7072.0'))
+Assert-Equal 'a version that ended with no date in the feed' 'ended' (Find-VdEolApp $te 'Node.js' '3.1.0').eol
+Assert-Equal 'Tomcat 9.0' '2027-03-31' (Find-VdEolApp $te 'Apache Tomcat 9.0 Tomcat9 (remove only)' '9.0.85').eol
+Assert-Equal 'Tomcat 7.0 falls back to the row for 7' '2021-03-31' (Find-VdEolApp $te 'Apache Tomcat 7.0' '7.0.109').eol
+Assert-True  'a browser has no end date' ($null -eq (Find-VdEolApp $te 'Google Chrome' '131.0.6778.205'))
+$seedJ = Read-VdJsonFile (Join-Path $PSScriptRoot '..\lib\eol-seed.json')
+$seedOk = $true; foreach ($sl in $script:VdEolSlugs) { $sc = ConvertTo-VdEolCycles $seedJ['products'][$sl]; if ($sc.Count -lt 3) { $seedOk = $false } }
+Assert-True  'the built-in list has every product' $seedOk
+Assert-True  'endoflife.date stays in a cleaned log' ($script:VdPublicHosts -contains 'endoflife.date')
+Assert-True  'end of support dates are on in a new install' ((Get-VdDefaultConfig).General.EolEnabled -eq $true)
+
+# Matching: the items, the devices that have them, and months behind.
+$mo1 = (Get-Date).AddMonths(-1).ToString('yyyy-MM'); $mo0 = (Get-Date).ToString('yyyy-MM')
+$cm = @{ OsFix = @{ 'client|10.0.26100' = @{ 'CVE-2099-10' = 300; 'CVE-2099-11' = 200 } }; OsMonthMax = @{ 'client|10.0.26100' = @{ $mo1 = 200; $mo0 = 300 } }
+    OsLabel = @{ 'client|10.0.26100' = 'Windows 11 Version 24H2' }; OsKb = @{}; OsCpe = @{ 'client|10.0.26100' = @{} }; KbIndex = @{}; OsCves = @{}; Vulns = @{} }
+$cs = @{ kind = 'demo'; demoOf = 'sccm'; name = 'Test'; warnings = (New-Object System.Collections.ArrayList); kbs = @()
+    devices = @(
+        @{ id = 'sccm:1'; name = 'PC-E1'; osName = 'Microsoft Windows 11 Enterprise'; build = '10.0.26100.100'; platform = 'Windows'; isServer = $false },
+        @{ id = 'sccm:2'; name = 'PC-E2'; osName = 'Microsoft Windows 11 Pro'; build = '10.0.26100.250'; platform = 'Windows'; isServer = $false },
+        @{ id = 'sccm:3'; name = 'SRV-E3'; osName = 'Microsoft Windows Server 2016 Standard'; build = '10.0.14393.1'; platform = 'Windows'; isServer = $true })
+    distinctApps = @(@{ n = 'Microsoft SQL Server 2016 (64-bit)'; v = '13.0.6300.2'; p = 'Microsoft Corporation'; c = 1 }, @{ n = 'Python 3.8.10 (64-bit)'; v = '3.8.10150.0'; p = 'Python Software Foundation'; c = 2 })
+    installs = @(@('sccm:3', 'Microsoft SQL Server 2016 (64-bit)', '13.0.6300.2', ''), @('sccm:1', 'Python 3.8.10 (64-bit)', '3.8.10150.0', ''), @('sccm:2', 'Python 3.8.10 (64-bit)', '3.8.10150.0', '')) }
+$cr = Invoke-VdCorrelate -Sources @($cs) -Msrc $cm -Nvd @{} -Cfg (Get-VdDefaultConfig) -Eol $te
+$byName = @{}; foreach ($d in $cr.devices) { $byName[$d.name] = $d }
+$labels = { param($d) (@($d.eol.Keys | ForEach-Object { $cr.eol[$_].l } | Sort-Object) -join ' ; ') }
+Assert-Equal 'end of support on an Enterprise PC' 'Python 3.8 ; Windows 11 Version 24H2, Enterprise and Education' (& $labels $byName['PC-E1'])
+Assert-Equal 'end of support on a Pro PC' 'Python 3.8 ; Windows 11 Version 24H2, Home and Pro' (& $labels $byName['PC-E2'])
+Assert-Equal 'end of support on a server' 'Microsoft SQL Server 2016 ; Windows Server 2016' (& $labels $byName['SRV-E3'])
+Assert-Equal 'one item per product version' 5 @($cr.eol).Count
+$g1 = $cr.groups[$byName['PC-E1'].osGroup]; $g2 = $cr.groups[$byName['PC-E2'].osGroup]
+Assert-True  'behind every known month: 2 or more' ($g1.mb -eq 2 -and $g1.mbx -eq $true)
+Assert-True  'behind one month of two: exactly 1' ($g2.mb -eq 1 -and -not $g2.mbx)
+$crOff = Invoke-VdCorrelate -Sources @($cs) -Msrc $cm -Nvd @{} -Cfg (Get-VdDefaultConfig) -Eol @{ Enabled = $false; Products = @{} }
+Assert-Equal 'switched off: no end of support items' 0 @($crOff.eol).Count
+
+# The months kept from run to run.
+$omPath = Join-Path ([IO.Path]::GetTempPath()) ('bws-months-' + [Guid]::NewGuid().ToString('N') + '.json')
+try {
+    $mo2 = (Get-Date).AddMonths(-2).ToString('yyyy-MM'); $mo3 = (Get-Date).AddMonths(-3).ToString('yyyy-MM'); $moOld = (Get-Date).AddMonths(-60).ToString('yyyy-MM')
+    Write-VdJsonFile $omPath @{ 'client|10.0.26100' = @{ $mo3 = 50; $mo2 = 70; $moOld = 5 }; 'client|10.0.19045' = @{ $mo2 = 9 } }
+    $om = @{ OsMonthMax = @{ 'client|10.0.26100' = @{ $mo1 = 100; $mo0 = 200 } } }
+    $nMo = Update-VdOsMonths $om $omPath
+    Assert-Equal 'months behind counts over the saved months too' 4 $nMo
+    Assert-True  'a month older than three years is dropped' (-not $om.OsMonthMax['client|10.0.26100'].ContainsKey($moOld))
+    Assert-True  'a version Microsoft no longer lists is not brought back' (-not $om.OsMonthMax.ContainsKey('client|10.0.19045'))
+    $omSaved = Read-VdJsonFile $omPath
+    Assert-True  'the months file keeps both versions' ($omSaved['client|10.0.26100'].Count -eq 4 -and $omSaved['client|10.0.19045'].Count -eq 1)
+    Remove-Item $omPath -Force
+    $om2 = @{ OsMonthMax = @{ 'client|10.0.26100' = @{ $mo0 = 200 } } }
+    Assert-Equal 'a first run counts the months it read' 1 (Update-VdOsMonths $om2 $omPath)
+} finally { Remove-Item $omPath -Force -ErrorAction SilentlyContinue }
 
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }

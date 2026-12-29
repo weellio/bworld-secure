@@ -867,6 +867,13 @@ def page_checks(p):
           const set = [{ fd: 2.5, sz: 237, sc: '2000-01-01' }, { fd: 80, sz: 237, se: '0x8024402C', sc: day }, { rb: 4, fd: 90, sz: 237, sc: day }];
           pick.forEach((d, i) => { d.ub = set[i]; });
           sessionStorage.setItem('bwsHealthNames', JSON.stringify(pick.map((d) => d.n)));
+          // End of support: two made-up product versions on those devices.
+          const soon = new Date(Date.now() + 100 * 86400000).toISOString().slice(0, 10);
+          x.meta.eol = { enabled: true, items: [
+            { k: 'os', l: 'Test Windows 99', s: 'windows', c: '99', e: '2000-01-01', x: '2099-01-01', lk: 'https://example.com/lifecycle' },
+            { k: 'app', l: 'Test Database 7', s: 'test', c: '7', e: soon, nt: 'sp', lk: 'javascript:alert(1)' }] };
+          x.devices.forEach((d) => { delete d.e; });
+          pick.forEach((d, i) => { d.e = i === 0 ? [0, 1] : [0]; });
         } catch (e) { /* the page loads without the test data */ }
       } });
     })();""")
@@ -877,6 +884,26 @@ def page_checks(p):
     if len(hnames) == 3:
         btxt = pg.inner_text('#blockCard')
         check('Fix first lists a full disk, a failing update scan and a missing update scan', 'Low disk space (under 10 GB free)' in btxt and 'The update scan fails' in btxt and 'No update scan for 14 days or more' in btxt)
+        # End of support, with the two product versions the page got above.
+        pg.wait_for_selector('#eolCard tr[data-eol]', timeout=8000)
+        etxt = pg.inner_text('#eolCard')
+        erows = pg.evaluate("() => Array.from(document.querySelectorAll('#eolCard tr[data-eol]')).map(r => [r.children[0].innerText, r.children[2].innerText, r.children[3].innerText, +r.children[4].textContent])")
+        check('End of support lists what has ended first, then what ends next', len(erows) == 2 and erows[0][0].startswith('Test Windows 99') and 'Ended' in erows[0][1] and 'years ago' in erows[0][2] and erows[0][3] == 3 and erows[1][0].startswith('Test Database 7') and erows[1][2] == 'In 3 months' and erows[1][3] == 1)
+        check('End of support says how many versions and devices', '1 product version on 3 devices gets no security updates any more. 1 more loses them in the next 12 months, on 1 device.' in etxt)
+        check('End of support adds the notes of a version', 'The vendor sells extended updates until 2099-01-01.' in erows[0][0] and 'The date of the latest service pack.' in erows[1][0])
+        check('End of support links to the vendor page, and only over https', pg.evaluate("() => Array.from(document.querySelectorAll('#eolCard a')).map(a => a.getAttribute('href')).join()") == 'https://example.com/lifecycle')
+        pg.select_option('#eolSpan', '6')
+        pg.wait_for_function("() => document.querySelectorAll('#eolCard tr[data-eol]').length === 2", timeout=8000)
+        with pg.expect_download() as dl:
+            pg.click('#eolExport')
+        eol_lines = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()
+        check('End of support exports one line per version', eol_lines[0] == 'Product version,Kind,Security updates end,Days left,Devices,Note' and len(eol_lines) == 3 and eol_lines[1].startswith('Test Windows 99,Operating system,2000-01-01,-'))
+        pg.click('#eolCard tr[data-eol] [data-planset]')
+        pg.wait_for_selector('#dSetClear', timeout=8000)
+        check('End of support shows the devices of a version', 'Test Windows 99' in pg.inner_text('.chipbar') and pg.evaluate("() => document.querySelectorAll('#view tr[data-dev]').length") == 3)
+        pg.click('#dSetClear')
+        pg.evaluate("() => { location.hash = '#/plan'; }")
+        pg.wait_for_selector('#blockCard', timeout=15000)
         pg.evaluate("() => { location.hash = '#/devices'; }")
         pg.wait_for_selector('#dQ', timeout=15000)
         pg.fill('#dQ', hnames[0])
@@ -885,6 +912,8 @@ def page_checks(p):
         pg.wait_for_selector('#drawer .blk', timeout=8000)
         dtxt = pg.inner_text('#drawer .blk')
         check('the device panel says what can stop an update', 'Low disk space: 2.5 GB free on C: of 237 GB' in dtxt and 'No update scan for' in dtxt and 'The last one was on 2000-01-01' in dtxt)
+        ktxt = pg.inner_text('#drawer dl.kv')
+        check('the device panel has the end of support of its Windows and software', 'End of support' in ktxt and 'Test Windows 99: 2000-01-01' in ktxt and 'Test Database 7:' in ktxt and '(in 3 months)' in ktxt)
         pg.keyboard.press('Escape')
         pg.fill('#dQ', hnames[1])
         pg.wait_for_function("(n) => { const r = document.querySelector('#view tr[data-dev]'); return r && r.textContent.includes(n); }", arg=hnames[1], timeout=8000)
@@ -976,6 +1005,19 @@ def page_checks(p):
     print('\nGroups and Devices')
     pg.goto(BASE + '#/groups', wait_until='domcontentloaded')
     pg.wait_for_selector('#gKey')
+    # Months behind: the Windows devices by the monthly updates they miss, and the same per group.
+    mb = pg.evaluate("() => Array.from(document.querySelectorAll('#mbCard .track')).map(t => [t.dataset.v, +t.querySelector('.val').textContent.replace(/,/g,'')])")
+    mb_win = pg.evaluate("() => { const m = (document.querySelector('#mbCard .sub') || {}).textContent || ''; const x = m.match(/^([\\d,]+) Windows devices/); return x ? +x[1].replace(/,/g,'') : -1; }")
+    check('Groups has a Months behind card that counts every Windows device once (%d)' % mb_win, len(mb) >= 1 and sum(n for _, n in mb) == mb_win)
+    heads = pg.evaluate("() => Array.from(document.querySelectorAll('#view table.data thead th')).map(t => t.textContent.trim())")
+    check('the groups table has the months behind columns', all(any(h.startswith(w) for h in heads) for w in ['2 or more months behind', 'Average months behind', 'Windows out of support']))
+    if mb:
+        pg.click('#mbCard .track')
+        pg.wait_for_selector('#dSetClear', timeout=8000)
+        check('a Months behind line lists its devices', pg.inner_text('.chipbar').startswith('Months behind: ' + mb[0][0]) and pg.inner_text('.card-head .sub').startswith('{:,} device'.format(mb[0][1])))
+        pg.click('#dSetClear')
+        pg.goto(BASE + '#/groups', wait_until='domcontentloaded')
+        pg.wait_for_selector('#gKey')
     opts = pg.evaluate("() => Array.from(document.querySelectorAll('#gKey option')).map(o => o.value)")
     check('group by type, department, manager and update ring', all(k in opts for k in ['type', 'dept', 'mgr', 'rg']))
     first = pg.evaluate("() => { const r = document.querySelector('tr[data-grp]'); return [r.dataset.grp, +r.children[1].textContent.replace(/,/g,'')]; }")
