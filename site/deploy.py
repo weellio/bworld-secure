@@ -51,6 +51,7 @@ IMAGES = [
     ('site/netfence/img/site.png', 'netfence/img/site.png'),
     ('site/netfence/img/security.png', 'netfence/img/security.png'),
     ('site/netfence/img/alerts.png', 'netfence/img/alerts.png'),
+    ('site/netfence/img/rules.png', 'netfence/img/rules.png'),
 ]
 LAST = [('site/dot-htaccess.txt', '.htaccess')]
 

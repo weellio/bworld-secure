@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bworld NetFence - one screen for every router, switch and firewall</title>
-<meta name="description" content="Bworld NetFence scans your network, shows every router, switch and firewall on a globe, finds unknown devices and weak settings, and controls who may change what.">
+<meta name="description" content="Bworld NetFence scans your network, shows every router, switch and firewall on a globe, reviews firewall rules, finds unknown devices and weak settings, and controls who may change what.">
 <link rel="canonical" href="https://security.bworldtools.com/netfence/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Bworld NetFence">
@@ -34,7 +34,7 @@
       <div>
         <p class="kicker">Network dashboard</p>
         <h1>One screen for every router, switch and firewall.</h1>
-        <p class="lede">Find the devices. See them on a globe. Control who may touch what. Ask an AI what is wrong. Catch intruders.</p>
+        <p class="lede">Find the devices. See them on a globe. Review the firewall rules. Control who may touch what. Ask an AI what is wrong. Catch intruders.</p>
         <div class="actions">
           <a class="btn" href="#install">Install it</a>
           <a class="btn line" href="#state">State of the work</a>
@@ -53,10 +53,16 @@
       <ul class="qa">
         <li><b>Find</b><span>Scans your network. Names the maker, model and software of each router, switch, firewall and access point.</span></li>
         <li><b>See</b><span>A globe of sites, a diagram of each site, lists and groups. One filter bar drives every view.</span></li>
-        <li><b>Watch</b><span>Shows what is down, what is slow and what changed. Alerts arrive by themselves.</span></li>
-        <li><b>Defend</b><span>Finds unknown devices, changed configs, login attacks, weak settings and software with known flaws.</span></li>
-        <li><b>Ask</b><span>A chat that knows your network. "We have an issue in Bogota." The globe turns there and the AI says what is down.</span></li>
+        <li><b>Watch</b><span>Shows what is down, what is slow and what changed. Alerts reach you on screen, by email, in Teams or in Slack.</span></li>
+        <li><b>Listen</b><span>Takes in traffic records (NetFlow, IPFIX, sFlow) and device logs. Reads OSPF and BGP neighbours.</span></li>
+        <li><b>Defend</b><span>Finds unknown devices, changed configs, login attacks, weak settings, changed SSH keys, port scans and software with known flaws.</span></li>
+        <li><b>Review</b><span>Reads the rules of firewalls, router ACLs and Linux packet filters. Marks the rules that let too much through or never act. Shows what a change would block or open before you apply it.</span></li>
+        <li><b>Ask</b><span>A chat that knows your network. "We have an issue in Bogota." The globe turns there and the AI says what is down, and shows how it knows.</span></li>
         <li><b>Act</b><span>Read-only commands run at once. A change waits for one click, is backed up first, and can be rolled back.</span></li>
+        <li><b>Compare</b><span>Keeps snapshots of each device's routes, ARP, MAC and neighbour tables. Shows what moved between two, and before and after a change.</span></li>
+        <li><b>Check</b><span>Standing checks watch a web page, a certificate, a route, a neighbour, a port or a firewall rule. An alert is raised when one fails.</span></li>
+        <li><b>Trace</b><span>Open any port to see what is plugged in and how busy it is right now. Look up any name, IP, MAC or serial.</span></li>
+        <li><b>Report</b><span>Nine reports: uptime, outages, inventory, backups, changes, findings and more. Lists export as CSV, JSON and Excel.</span></li>
         <li><b>Share</b><span>Teams with a role and a reach: the US team sees US sites. Every action is logged.</span></li>
         <li><b>Print</b><span>Any view as a drawing sized for a plotter. Also draw.io and Mermaid files.</span></li>
       </ul>
@@ -70,6 +76,7 @@
       <div class="shots">
         <figure class="shot"><img src="/netfence/img/site.png" alt="One site, drawn tier by tier" width="1440" height="900" loading="lazy"><figcaption>One site, tier by tier</figcaption></figure>
         <figure class="shot"><img src="/netfence/img/security.png" alt="Security findings, worst first" width="1440" height="900" loading="lazy"><figcaption>Security findings, worst first</figcaption></figure>
+        <figure class="shot"><img src="/netfence/img/rules.png" alt="The rules of one firewall, with the problems marked" width="1680" height="1000" loading="lazy"><figcaption>Firewall rules, with the problems marked</figcaption></figure>
         <figure class="shot"><img src="/netfence/img/alerts.png" alt="Active alerts, newest first" width="1440" height="900" loading="lazy"><figcaption>Alerts, newest first</figcaption></figure>
       </div>
     </div>
@@ -84,7 +91,7 @@
           <tbody>
             <tr><th>A network engineer</th><td>One place for every device. Find a fault fast. Change a config safely.</td></tr>
             <tr><th>Help desk or operations</th><td>See what is down and where. Run safe checks. Hand the rest to an engineer.</td></tr>
-            <tr><th>A security team</th><td>A list of weak spots and strangers on the network, worst first, with what to do.</td></tr>
+            <tr><th>A security team</th><td>A list of weak spots and strangers on the network, worst first, with what to do. Every firewall rule, with the risky ones marked.</td></tr>
             <tr><th>An IT manager</th><td>How old is our gear? What must be upgraded? A printed network for the meeting.</td></tr>
             <tr><th>A small office or home lab</th><td>Scan one subnet. See every phone, PC, printer and router by name.</td></tr>
           </tbody>
@@ -103,6 +110,7 @@
         <li><b>A person applies every change</b><span>The config is saved first. Roll back restores it.</span></li>
         <li><b>A log that shows edits</b><span>Every action is logged, and the log shows if someone changed it.</span></li>
         <li><b>Roles with a reach</b><span>Viewer, Operator, Engineer, Admin and Global admin. A person with no team sees nothing.</span></li>
+        <li><b>Device keys are remembered</b><span>NetFence stores the SSH key of each device. If the key changes, it stops before any password is sent and tells you.</span></li>
         <li><b>Your choice of AI</b><span>Claude with names hidden, a local Ollama model, or off. The AI cannot change a device.</span></li>
       </ul>
     </div>
@@ -133,7 +141,7 @@
         <li>Open NetFence from the Start menu. The page opens in your browser.</li>
         <li>To learn on a made-up company first, open NetFence Demo.</li>
       </ol>
-      <p class="note">The first download is not on the download page yet.</p>
+      <p class="note">On Linux, download the <code>linux-x64.tar.gz</code> file, unpack it and run <code>./netfence</code>. Windows may warn about an unknown publisher the first time: press More info, then Run anyway.</p>
     </div>
   </section>
 
@@ -144,11 +152,15 @@
         <table>
           <thead><tr><th>Part</th><th>State today</th></tr></thead>
           <tbody>
-            <tr><th>Scan of a real network</th><td>A sweep works.</td></tr>
-            <tr><th>Device login, SNMP reads and crawl</th><td>Built, and tested on sample output. Not yet run on real gear.</td></tr>
+            <tr><th>Scan of a real network</th><td>A sweep of a real home network works.</td></tr>
+            <tr><th>Linux routers with FRRouting</th><td>Run on a practice lab: scan, login, SNMP, commands, one applied change, snapshots, checks, the port view and the firewall rule review.</td></tr>
+            <tr><th>Other brands</th><td>Cisco, Juniper, Arista, Fortinet, Palo Alto, MikroTik, VyOS, pfSense and OPNsense are built and tested on sample output. Not yet run on real gear of those brands.</td></tr>
+            <tr><th>Traffic and device logs</th><td>The listeners run. Logs from a lab router were stored. No real NetFlow or sFlow sender has been received yet.</td></tr>
+            <tr><th>Routing neighbours</th><td>OSPF was read on the lab. BGP is tested on sample output.</td></tr>
             <tr><th>The AI chat</th><td>Tested with a scripted stand-in. Not yet run with a real model.</td></tr>
             <tr><th>Active Directory, Entra ID, Intune</th><td>Built, and tested with made-up replies.</td></tr>
-            <tr><th>Traffic view, company sign-in, SNMP v3, IPv6 scans</th><td>Not built</td></tr>
+            <tr><th>Very old SSH devices</th><td>Devices that only offer SHA-1 key exchange stay out of reach.</td></tr>
+            <tr><th>Company sign-in</th><td>Not built</td></tr>
           </tbody>
         </table>
       </div>
