@@ -76,6 +76,7 @@
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
     live: { err: '', filter: 'all', q: '', open: {}, limit: 300 },
+    checks: { names: '', view: '', err: '', msg: '', filter: 'all', q: '', open: {}, det: {}, limit: 300, edit: null, editErr: '' },
     api: { tool: 'claude', newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
   };
 
@@ -515,7 +516,7 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  let TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live')));
+  let TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['checks', 'Custom checks'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live' || t[0] === 'checks')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -533,7 +534,7 @@
   function renderFilters() {
     const r = route();
     const el = $('#filters');
-    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api' || r.tab === 'live' || r.tab === 'help') { el.hidden = true; el.innerHTML = ''; return; }
+    if (!D || r.tab === 'settings' || r.tab === 'alerts' || r.tab === 'code' || r.tab === 'api' || r.tab === 'live' || r.tab === 'checks' || r.tab === 'help') { el.hidden = true; el.innerHTML = ''; return; }
     el.hidden = false;
     const f = state.f;
     const opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
@@ -1361,7 +1362,7 @@
       <div class="card-head" style="margin:18px 0 8px"><h2>${fmt(rows.length)} ${possOnly ? 'devices to check' : 'affected devices'}</h2>${chips ? `<span class="sub">Filtered by:</span> ${chips}` : '<span class="sub">Click a bar to filter the devices below.</span>'}</div>
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
-        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} <button class="ghost" id="cExport" type="button">Export CSV</button> <button class="ghost" id="cEvid" type="button" title="A document with this CVE, its dates, the accepted risk and the record behind each device">Evidence (HTML)</button></div>
+        <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} ${checksBtn('cChecks')} <button class="ghost" id="cExport" type="button">Export CSV</button> <button class="ghost" id="cEvid" type="button" title="A document with this CVE, its dates, the accepted risk and the record behind each device">Evidence (HTML)</button></div>
         ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
         ${moreHtml('cvedev', shown.length, rows.length)}
       </div>`;
@@ -1374,6 +1375,7 @@
     $$('[data-clear]', view).forEach((b) => b.addEventListener('click', () => { delete filt[b.dataset.clear]; rr(); }));
     $$('[data-open]', view).forEach((b) => b.addEventListener('click', () => { state.openMeasure = state.openMeasure === b.dataset.open ? null : b.dataset.open; rr(); }));
     if ($('#cLive', view)) $('#cLive', view).addEventListener('click', () => liveStart(rows.map((r) => r.d.n), `${id}`));
+    if ($('#cChecks', view)) $('#cChecks', view).addEventListener('click', () => checksOpen(rows.map((r) => r.d.n)));
     if ($('#cPossShow', view)) $('#cPossShow', view).addEventListener('click', () => { state.f.possible = true; AGG = null; DSTATS = null; render(); });
     $('#cCopy', view).addEventListener('click', () => copyNames(rows.map((r) => r.d.n), $('#cCopyMsg', view)));
     if ($('#cDetect', view)) $('#cDetect', view).addEventListener('click', () => detectDownload(v, detectRules(v)));
@@ -1668,7 +1670,7 @@
       { k: 'risk', h: 'Priority', num: true, title: 'Sum of the weights of its CVEs', td: (d) => `<td class="num">${fmt(S[d.i].risk)}</td>` },
     ], ['n', 'src', 'os', 'b', 'patch', 'cves', 'kev', 'crit', 'risk', 'seen', 'u', 'site', 'dept']);
     view.innerHTML = `<div class="card"><div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices. Click a device for its vulnerabilities and fixes.</span><span class="spacer"></span>
-      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} ${liveBtn('dLive')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
+      <label class="muted">Search <input type="search" id="dQ" value="${esc(state.dq)}" placeholder="Name, user, owner, OS, site, department"></label> ${colsBtn('devices')} ${copyBtn('dCopy')} ${liveBtn('dLive')} ${checksBtn('dChecks')} <button class="ghost" id="dExport" type="button">Export CSV</button></div>
       ${grp ? `<div class="chipbar"><span class="chip">${esc(groupKeyLabel(grp.k))}: <b>${esc(groupName(grp.v))}</b></span> <button class="ghost small" id="dGrpClear" type="button">Show all devices</button></div>` : ''}
       ${dset ? `<div class="chipbar"><span class="chip">${esc(dset.from || 'Fix first')}: <b>${esc(dset.label)}</b></span> <button class="ghost small" id="dSetClear" type="button">Show all devices</button></div>` : ''}
       ${tableHtml('devices', cols, shown, (d) => `data-dev="${d.i}"`, 'No devices match.')}${moreHtml('devices', shown.length, rows.length)}</div>`;
@@ -1679,6 +1681,7 @@
     if (dset) $('#dSetClear', view).addEventListener('click', () => { state.dset = null; rr(); });
     let qt; $('#dQ', view).addEventListener('input', (e) => { clearTimeout(qt); qt = setTimeout(() => { state.dq = e.target.value.trim(); keepFocus('#dQ', rr); }, 250); });
     if ($('#dLive', view)) $('#dLive', view).addEventListener('click', () => liveStart(rows.map((d) => d.n), 'Devices list'));
+    if ($('#dChecks', view)) $('#dChecks', view).addEventListener('click', () => checksOpen(rows.map((d) => d.n)));
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
       ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Months behind', 'End of support'],
@@ -3058,9 +3061,10 @@ ${body}
       { k: 'KeepDays', label: 'Keep results for (days)', type: 'number', help: 'A result that is older is left out. Default 90.' },
     ], tests: [['codekit', 'Write the kit now']] },
     { sec: 'Live', title: 'Live check', fields: [
-      { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It shows each device as fixed, still vulnerable, or restart needed. It only reads. The account that runs Bworld Secure needs administrator rights on the devices.' },
+      { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It shows each device as fixed, still vulnerable, or restart needed. It only reads. The account that runs Bworld Secure needs administrator rights on the devices. This also switches on the Custom checks tab.' },
       { k: 'MaxDevices', label: 'Most devices in one check', type: 'number', help: 'Default 500. A larger list is refused.' },
       { k: 'Threads', label: 'Devices asked at the same time', type: 'number', help: 'Default 30. A lower number is slower and puts less load on the network.' },
+      { k: 'AnyName', label: 'Allow computers that are not in the results', type: 'bool', help: 'For the Custom checks tab. When this is on, you can type or paste any computer name. When it is off, only devices that SCCM, Intune or Defender reported are asked.' },
     ] , tests: [] },
     { sec: 'Api', title: 'API and MCP', fields: [
       { k: 'Enabled', label: 'Switch on the API and MCP address', type: 'bool', help: 'Lets other tools and AI assistants read Bworld Secure data with a key. Read-only. It runs on its own port, so this page and its Settings stay on this computer. Make the keys on the API tab.' },
@@ -3670,6 +3674,239 @@ ${body}
     $$('[data-livedev]', view).forEach((a) => a.addEventListener('click', () => { state.dq = a.dataset.livedev; }));
     if (running) liveTimer = setTimeout(() => { if (route().tab === 'live') renderLive(view); }, 1500);
   }
+  // ---- Custom checks: your own questions to a list of devices. Administrators only.
+  let CHK = null, chkTimer = null;
+  const CHK_TYPES = [['reg', 'Registry'], ['file', 'File or folder'], ['svc', 'Service'], ['wmi', 'WMI'], ['evt', 'Event log'], ['log', 'Text log file']];
+  const CHK_OPS = [['', 'Only show the answer'], ['exists', 'Must exist'], ['missing', 'Must not exist'], ['eq', 'Must be equal to'], ['ne', 'Must not be equal to'], ['has', 'Must contain'], ['ge', 'Must be at least'], ['le', 'Must be at most']];
+  const CHK_CMP = { reg: 'the value', file: 'the file version', svc: 'the state, such as Running', wmi: 'the first property of the first row', evt: 'the number of events', log: 'the number of lines found' };
+  const CHK_FIELDS = {
+    reg: [['hive', 'Hive', 'sel', [['HKLM', 'HKEY_LOCAL_MACHINE'], ['HKU', 'HKEY_USERS']]], ['key', 'Key', 'wide', 'SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'], ['name', 'Value name', '', 'Leave empty to test the key']],
+    file: [['path', 'Full path on the device', 'wide', 'C:\\Windows\\System32\\kernel32.dll']],
+    svc: [['name', 'Service name', '', 'wuauserv']],
+    wmi: [['ns', 'Namespace', '', 'root\\cimv2'], ['cls', 'Class', '', 'Win32_BIOS'], ['props', 'Properties', '', 'SMBIOSBIOSVersion, ReleaseDate'], ['where', 'Filter', 'wide', "Optional, such as DeviceID='C:'"]],
+    evt: [['log', 'Log', '', 'System'], ['src', 'Source', '', 'Optional'], ['ids', 'Event IDs', '', 'Optional, such as 20, 41'], ['level', 'Level', 'sel', [['', 'Any'], ['warn', 'Errors and warnings'], ['error', 'Errors']]], ['days', 'Last days', 'num'], ['max', 'Most events', 'num']],
+    log: [['path', 'Full path on the device', 'wide', 'C:\\Windows\\CCM\\Logs\\WUAHandler.log'], ['lines', 'Last lines', 'num'], ['has', 'Only lines with this text', '', 'Optional']],
+  };
+  const CHK_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows' };
+  const chkNames = (text) => Array.from(new Set(String(text || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)));
+  const chkNew = (t) => ({ t, label: '', op: '', v: '', ...({ reg: { hive: 'HKLM', key: '', name: '' }, file: { path: '' }, svc: { name: '' }, wmi: { ns: 'root\\cimv2', cls: '', props: '', where: '' }, evt: { log: 'System', src: '', ids: '', level: '', days: 7, max: 50 }, log: { path: '', lines: 50, has: '' } }[t]) });
+  const chkPill = (p) => (p === 'pass' ? '<span class="st st-good">Pass</span>' : p === 'fail' ? '<span class="st st-bad">Fail</span>' : '');
+  const chkGroup = (r) => (r.status === 'ok' ? (r.fail ? 'fail' : 'ok') : r.status === 'offline' || r.status === 'notfound' ? 'noans' : 'noread');
+  const checksBtn = (id) => (ADMIN ? `<button class="ghost" id="${id}" type="button" title="Puts the devices of this list on the Custom checks tab. There you ask them your own questions: a registry value, a file, a service, WMI, the event log or a log file.">Custom checks</button>` : '');
+  function checksOpen(names) {
+    state.checks.names = [...new Set(names.filter(Boolean).map(String))].join('\n'); state.checks.err = ''; state.checks.msg = '';
+    if (location.hash === '#/checks') render(); else location.hash = '#/checks';
+  }
+  async function renderChecks(view) {
+    if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>Custom checks need the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
+    if (chkTimer) { clearTimeout(chkTimer); chkTimer = null; }
+    const st = state.checks;
+    const load = async () => { try { CHK = await fetch('api/livechecks' + (st.view ? `?set=${encodeURIComponent(st.view)}` : ''), { cache: 'no-store' }).then((r) => r.json()); } catch (e) { CHK = null; } };
+    if (!CHK) view.innerHTML = '<div class="card empty">Loading...</div>';
+    await load();
+    if (route().tab !== 'checks') return;
+    if (!CHK || !CHK.ok) { view.innerHTML = '<div class="card empty">Could not load the custom checks. Reload the page.</div>'; return; }
+    const C = CHK, run = C.run, R = (run && run.rows) || [];
+    const running = !!(run && run.state === 'running');
+    const intro = `<p>Ask a list of devices your own questions, directly from this server. One check reads one thing: a registry value, a file, a service, a WMI class, the event log, or the end of a text log file.</p>
+      <p>A check runs nothing on a device and changes nothing. Save your checks as a set, and run the set again when you need it.</p>`;
+    if (!C.enabled) {
+      view.innerHTML = `<div class="card welcome"><h1>Custom checks</h1>${intro}<ol class="steps"><li>Open <a href="#/settings">Settings</a> and find <b>Live check</b>.</li><li>Tick <b>Switch on the live check</b> and select <b>Save</b>.</li><li>Come back to this tab.</li></ol>
+        <p class="muted">The account that runs Bworld Secure needs administrator rights on the devices. Tell your security team before a large run: one server that asks many devices can look like an attack to their tools.</p></div>`;
+      return;
+    }
+    const names = chkNames(st.names);
+    const sets = C.sets || [];
+    const checks = (run && run.set && run.set.checks) || [];
+    const answered = R.filter((r) => r.status === 'ok');
+    const grp = (k) => R.filter((r) => chkGroup(r) === k).length;
+    const hasRule = checks.some((c) => c.op);
+    const pct = run && run.total ? Math.round((100 * (run.done || 0)) / run.total) : 0;
+    const stateLine = !run ? 'No run yet' : running ? `Running: ${fmt(run.done || 0)} of ${fmt(run.total || 0)} devices` : `${{ done: 'Finished', stopped: 'Stopped', failed: 'Failed' }[run.state] || run.state}: ${fmt(R.length)} of ${fmt(run.total || 0)} devices${run.finished ? `, ${esc(new Date(run.finished).toLocaleString())}` : ''}`;
+
+    // The editor of one check set.
+    const E = st.edit;
+    const field = (c, ci, f) => {
+      const [k, label, kind, extra] = f; const val = c[k] == null ? '' : c[k];
+      if (kind === 'sel') return `<label>${label} <select data-ci="${ci}" data-cf="${k}">${extra.map(([v, l]) => `<option value="${v}" ${String(val) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+      if (kind === 'num') return `<label>${label} <input type="number" min="1" data-ci="${ci}" data-cf="${k}" value="${esc(val)}" style="width:80px"></label>`;
+      return `<label${kind === 'wide' ? ' class="wide"' : ''}>${label} <input type="text" data-ci="${ci}" data-cf="${k}" value="${esc(val)}" placeholder="${esc(extra || '')}" spellcheck="false"></label>`;
+    };
+    const editor = E ? `<div class="ck-edit" id="ckEdit">
+        <label class="wide"><b>Name of the set</b> <input type="text" id="ckSetName" value="${esc(E.name)}" maxlength="60" placeholder="Such as Patch health"></label>
+        ${E.checks.map((c, ci) => `<fieldset class="ck-check" data-ckrow="${ci}"><legend>Check ${ci + 1}</legend>
+          <div class="ck-fields"><label>Type <select data-ci="${ci}" data-cf="t">${CHK_TYPES.map(([v, l]) => `<option value="${v}" ${c.t === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          ${CHK_FIELDS[c.t].map((f) => field(c, ci, f)).join('')}</div>
+          <div class="ck-fields"><label>Result <select data-ci="${ci}" data-cf="op">${CHK_OPS.map(([v, l]) => `<option value="${v}" ${c.op === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+          ${['eq', 'ne', 'has', 'ge', 'le'].includes(c.op) ? `<label>Value <input type="text" data-ci="${ci}" data-cf="v" value="${esc(c.v)}" spellcheck="false"></label><span class="muted">Compared with ${CHK_CMP[c.t]}.</span>` : ''}
+          <label>Column name <input type="text" data-ci="${ci}" data-cf="label" value="${esc(c.label)}" maxlength="80" placeholder="Optional"></label>
+          <button class="ghost small" type="button" data-ckdel="${ci}">Remove this check</button></div></fieldset>`).join('')}
+        <div class="actions"><button class="ghost" id="ckAdd" type="button">Add a check</button> <button class="primary" id="ckSave" type="button">Save the set</button> <button class="ghost" id="ckCancel" type="button">Cancel</button> <span class="bad-text" id="ckEditErr" aria-live="polite">${esc(st.editErr || '')}</span></div>
+        <p class="muted">A file path is a full path on the device, such as <code>C:\\Windows\\notepad.exe</code>. Wildcards and variables such as <code>%windir%</code> do not work. A text log file is read over the administrator share of the device, such as <code>C$</code>.</p></div>` : '';
+    const setRows = sets.map((s) => `<tr data-ckset="${esc(s.id)}"><td><b>${esc(s.name)}</b></td><td>${(s.checks || []).map((c) => `<span class="chip" title="${esc((CHK_TYPES.find((t) => t[0] === c.t) || ['', ''])[1])}">${esc(c.label)}</span>`).join(' ')}</td>
+      <td class="nowrap"><button class="primary small" type="button" data-ckrun="${esc(s.id)}" ${running || C.busy ? 'disabled' : ''}>Run</button> <button class="ghost small" type="button" data-ckedit="${esc(s.id)}">Edit</button> <button class="ghost small" type="button" data-ckcopy="${esc(s.id)}">Copy</button> <button class="ghost small" type="button" data-ckrm="${esc(s.id)}">Delete</button></td></tr>`).join('');
+
+    // The results of one run.
+    const q = st.q.trim().toLowerCase();
+    const order = ['fail', 'ok', 'noread', 'noans'];
+    const rows = R.filter((r) => (st.filter === 'all' || chkGroup(r) === st.filter || (st.filter === 'ok' && r.status === 'ok')) && (!q || `${r.n} ${r.os} ${(r.c || []).map((c) => c.val).join(' ')}`.toLowerCase().includes(q)))
+      .sort((a, b) => order.indexOf(chkGroup(a)) - order.indexOf(chkGroup(b)) || a.n.localeCompare(b.n));
+    const dkey = (n) => `${C.shown}|${n}`;
+    const detail = (r) => {
+      const d = st.det[dkey(r.n)];
+      let inner = '';
+      if (r.status !== 'ok') inner = '';
+      else if (!checks.length) inner = '<p>The device answered. This run asked no question.</p>';
+      else if (!d) inner = '<p class="muted">Loading the answer...</p>';
+      else if (d.error) inner = `<p class="bad-text">${esc(d.error)}</p>`;
+      else inner = checks.map((c) => { const x = (d.checks || []).find((y) => y.id === c.id) || {}; return `<div class="ck-ans"><b>${esc(c.label)}</b> ${chkPill(x.pass)} <span class="mono">${esc(x.val || '')}</span>${x.err ? ` <span class="bad-text">Could not read: ${esc(x.err)}</span>` : ''}${(x.rows || []).length ? `<pre class="ck-rows">${esc(x.rows.join('\n'))}</pre>` : ''}</div>`; }).join('');
+      return `<tr class="live-detail"><td colspan="${3 + checks.length}">${r.why ? `<p>${esc(r.why)}</p>` : ''}${inner}<p class="muted">${r.ip ? `Address ${esc(r.ip)}. ` : ''}${r.ms ? `Took ${(r.ms / 1000).toFixed(1)} s.` : ''}</p></td></tr>`;
+    };
+    const cell = (r, c) => { const x = (r.c || []).find((y) => y.id === c.id); if (!x) return '<td></td>'; return `<td>${x.err ? '<span class="muted">Could not read</span>' : `<span class="mono">${esc(x.val)}</span>`} ${chkPill(x.pass)}</td>`; };
+    const body = rows.slice(0, st.limit).map((r) => { const g = chkGroup(r); return `<tr class="live-row${g === 'fail' ? ' live-bad' : g === 'ok' && hasRule ? ' live-fixed' : ''}" data-ckdev="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b></td><td>${esc(CHK_STATUS[r.status] || r.status)}</td><td>${esc(r.os || '')}</td>${checks.map((c) => cell(r, c)).join('')}</tr>${st.open[r.n] ? detail(r) : ''}`; }).join('');
+    const opt = (v, l) => `<option value="${v}" ${st.filter === v ? 'selected' : ''}>${l}</option>`;
+    const tile = (k, cls, label, num, sub) => `<div class="tile link ${cls}${st.filter === k ? ' on' : ''}" data-ckf="${k}" tabindex="0" role="button" title="Show only these devices"><div class="label">${label}</div><div class="value">${fmt(num)}</div><div class="delta">${sub}</div></div>`;
+    const runPick = (C.runs || []).length > 1 ? `<label class="muted">Saved run <select id="ckRun">${C.runs.map((x) => `<option value="${esc(x.set)}" ${x.set === C.shown ? 'selected' : ''}>${esc(x.name)}, ${esc(new Date(x.started).toLocaleString())}</option>`).join('')}</select></label>` : '';
+    const results = !run ? '' : `
+      ${run.state === 'failed' ? `<div class="card warn-card" style="margin-top:16px"><b>The run failed.</b> ${esc(run.error || '')}</div>` : ''}
+      <div class="tiles" id="ckTiles" style="margin-top:16px">
+        ${tile('ok', '', 'Answered', answered.length, `of ${fmt(R.length)} asked`)}
+        ${tile('noans', '', 'No answer', grp('noans'), 'Offline, or not in DNS')}
+        ${tile('noread', grp('noread') ? 't-warn' : '', 'Could not read', grp('noread'), 'No access, WMI blocked, or an error')}
+        ${hasRule ? tile('fail', grp('fail') ? 't-bad' : '', 'Failed a check', grp('fail'), `${fmt(grp('ok'))} passed every check`) : ''}
+      </div>
+      <div class="card" id="ckResults" style="margin-top:16px">
+        <div class="card-head"><h2>Results</h2><span class="sub">${esc(run.set ? run.set.name : '')}${run.by ? `, started by ${esc(run.by)}` : ''}${run.demo ? '. Demo data: the answers are made up.' : ''}</span><span class="spacer"></span>${runPick}</div>
+        <div class="actions" style="margin-bottom:10px">
+          <label class="muted">Show <select id="ckFilter">${opt('all', 'All')}${opt('ok', 'Answered')}${hasRule ? opt('fail', 'Failed a check') : ''}${opt('noans', 'No answer')}${opt('noread', 'Could not read')}</select></label>
+          <label class="muted">Search <input type="search" id="ckQ" value="${esc(st.q)}" placeholder="Name, Windows, answer"></label>
+          <button class="ghost" id="ckCopy" type="button">Copy computer names</button><span class="muted copymsg" id="ckCopyMsg" aria-live="polite"></span>
+          <button class="ghost" id="ckCsv" type="button">Export CSV</button>${checks.length ? ' <button class="ghost" id="ckCsvAll" type="button" title="One row for each line of each answer: every event, every log line, every WMI row.">Export CSV with every line</button>' : ''}</div>
+        ${body ? `<div class="table-wrap"><table class="data" id="ckTable"><thead><tr><th>Device</th><th>Answer</th><th>Windows</th>${checks.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>` : `<div class="muted">${running ? 'Waiting for the first answers...' : 'No devices to show.'}</div>`}
+        ${rows.length > st.limit ? '<div class="actions"><button class="ghost" id="ckMore" type="button">Show more</button></div>' : ''}
+        ${checks.length ? '<p class="muted">Select a row for the full answer.</p>' : ''}
+      </div>`;
+
+    view.innerHTML = `
+      ${st.err ? `<div class="card warn-card" id="ckErr"><b>The run did not start.</b> ${esc(st.err)}</div>` : ''}
+      ${st.msg ? `<div class="card warn-card" id="ckMsg">${esc(st.msg)}</div>` : ''}
+      <div class="card">
+        <div class="card-head"><h1 style="margin:0">Custom checks</h1><span class="sub" id="ckState">${stateLine}${run && run.set ? `: ${esc(run.set.name)}` : ''}</span><span class="spacer"></span>${running ? '<button class="ghost" id="ckStop" type="button">Stop</button>' : ''}</div>
+        ${running ? `<div class="live-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div style="width:${pct}%"></div></div>` : ''}
+        ${intro}
+      </div>
+      <div class="card" id="ckDevCard" style="margin-top:16px">
+        <div class="card-head"><h2>1. Devices</h2><span class="sub" id="ckCount">${fmt(names.length)} ${names.length === 1 ? 'name' : 'names'}</span><span class="spacer"></span>
+          ${answered.length && !running ? `<button class="ghost" id="ckUseOk" type="button" title="Replaces the list with the ${fmt(answered.length)} devices that answered in the run below.">Use the devices that answered</button>` : ''} <button class="ghost" id="ckClear" type="button">Clear</button></div>
+        <div class="form"><textarea id="ckNames" rows="5" placeholder="One computer name on each line" aria-label="Computer names" spellcheck="false">${esc(st.names)}</textarea></div>
+        <p class="muted">Type or paste the names. Or open <a href="#/devices">Devices</a>, filter the list, and select <b>Custom checks</b>. One run takes ${fmt(C.max || 0)} devices at most.${C.anyName ? '' : ' Only devices that are in the results are asked.'}</p>
+      </div>
+      <div class="card" id="ckSetCard" style="margin-top:16px">
+        <div class="card-head"><h2>2. What to ask</h2><span class="sub">${fmt(sets.length)} ${sets.length === 1 ? 'check set' : 'check sets'}</span><span class="spacer"></span>${E ? '' : '<button class="ghost" id="ckNewSet" type="button">New check set</button>'}</div>
+        ${E ? editor : `<div class="actions" style="margin-bottom:10px"><button class="ghost" id="ckOnline" type="button" ${running || C.busy ? 'disabled' : ''} title="Asks no question. It only tests which devices are on and let this server in.">Only test which devices answer</button><span class="muted">Then select <b>Use the devices that answered</b>, and run a check set on those.</span></div>
+        ${setRows ? `<div class="table-wrap"><table class="data" id="ckSets"><thead><tr><th>Check set</th><th>Checks</th><th></th></tr></thead><tbody>${setRows}</tbody></table></div>` : '<p class="muted">No check sets yet. Select <b>New check set</b>.</p>'}`}
+      </div>
+      ${results}`;
+
+    const on = (sel, ev, fn) => { const el = $(sel, view); if (el) el.addEventListener(ev, fn); };
+    const again = () => renderChecks(view);
+    on('#ckNames', 'input', (e) => { st.names = e.target.value; const n = chkNames(st.names).length; $('#ckCount', view).textContent = `${fmt(n)} ${n === 1 ? 'name' : 'names'}`; });
+    on('#ckClear', 'click', () => { st.names = ''; again(); });
+    on('#ckUseOk', 'click', () => { st.names = answered.map((r) => r.n).join('\n'); again(); });
+    const start = async (setId, label) => {
+      const list = chkNames(st.names);
+      st.msg = '';
+      if (!list.length) { st.err = 'Add at least one computer name under Devices first.'; again(); return; }
+      if (!confirm(`Ask ${fmt(list.length)} ${list.length === 1 ? 'device' : 'devices'}?\n\n${label}\n\nBworld Secure asks each device directly from this server. It only reads.`)) return;
+      const r = await api('api/livechecks', { action: 'start', names: list, set: setId });
+      st.err = r && r.ok ? '' : (r && r.error) || 'The run did not start.';
+      if (r && r.ok) { st.view = ''; st.open = {}; st.det = {}; st.filter = 'all'; st.q = ''; st.limit = 300; if (r.skipped) st.msg = `${fmt(r.skipped)} ${r.skipped === 1 ? 'name was' : 'names were'} left out. A name must be a computer name${C.anyName ? '' : ' that is in the results'}.`; }
+      again();
+    };
+    on('#ckOnline', 'click', () => start('online', 'This run asks no question. It only tests which devices answer.'));
+    $$('[data-ckrun]', view).forEach((b) => b.addEventListener('click', () => { const s = sets.find((x) => x.id === b.dataset.ckrun); if (s) start(s.id, `Check set: ${s.name} (${s.checks.length} ${s.checks.length === 1 ? 'check' : 'checks'})`); }));
+    on('#ckStop', 'click', async () => { await api('api/livechecks', { action: 'stop' }); });
+    // The editor.
+    const toEdit = (s, copy) => ({ id: copy ? '' : s.id, name: copy ? `${s.name} (copy)`.slice(0, 60) : s.name, checks: (s.checks || []).map((c) => ({ ...c, id: copy ? '' : c.id, props: Array.isArray(c.props) ? c.props.join(', ') : c.props, ids: Array.isArray(c.ids) ? c.ids.join(', ') : c.ids })) });
+    on('#ckNewSet', 'click', () => { st.edit = { id: '', name: '', checks: [chkNew('reg')] }; st.editErr = ''; again(); });
+    $$('[data-ckedit]', view).forEach((b) => b.addEventListener('click', () => { const s = sets.find((x) => x.id === b.dataset.ckedit); if (s) { st.edit = toEdit(s, false); st.editErr = ''; again(); } }));
+    $$('[data-ckcopy]', view).forEach((b) => b.addEventListener('click', () => { const s = sets.find((x) => x.id === b.dataset.ckcopy); if (s) { st.edit = toEdit(s, true); st.editErr = ''; again(); } }));
+    $$('[data-ckrm]', view).forEach((b) => b.addEventListener('click', async () => {
+      const s = sets.find((x) => x.id === b.dataset.ckrm); if (!s) return;
+      if (!confirm(`Delete the check set "${s.name}"?\n\nIts saved run is deleted too.`)) return;
+      const r = await api('api/livechecks', { action: 'delete', id: s.id });
+      if (!(r && r.ok)) st.msg = (r && r.error) || 'The check set was not deleted.';
+      if (st.view === s.id) st.view = '';
+      again();
+    }));
+    if (E) {
+      on('#ckSetName', 'input', (e) => { E.name = e.target.value; });
+      $$('[data-cf]', view).forEach((el) => {
+        const ci = +el.dataset.ci, k = el.dataset.cf;
+        el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
+          if (k === 't') { const old = E.checks[ci]; E.checks[ci] = { ...chkNew(el.value), id: '', label: '', op: old.op, v: old.v }; again(); return; }
+          E.checks[ci][k] = el.value;
+          if (k === 'op') again();
+        });
+      });
+      $$('[data-ckdel]', view).forEach((b) => b.addEventListener('click', () => { E.checks.splice(+b.dataset.ckdel, 1); if (!E.checks.length) E.checks.push(chkNew('reg')); again(); }));
+      on('#ckAdd', 'click', () => { if (E.checks.length >= 12) { st.editErr = 'A check set takes 12 checks at most.'; } else { E.checks.push(chkNew('reg')); st.editErr = ''; } again(); });
+      on('#ckCancel', 'click', () => { st.edit = null; st.editErr = ''; again(); });
+      on('#ckSave', 'click', async () => {
+        const r = await api('api/livechecks', { action: 'save', set: E });
+        if (r && r.ok) { st.edit = null; st.editErr = ''; } else st.editErr = (r && r.error) || 'The check set was not saved.';
+        again();
+      });
+    }
+    // The results.
+    on('#ckRun', 'change', (e) => { st.view = e.target.value; st.open = {}; st.filter = 'all'; again(); });
+    on('#ckFilter', 'change', (e) => { st.filter = e.target.value; again(); });
+    on('#ckQ', 'change', (e) => { st.q = e.target.value; again(); });
+    on('#ckMore', 'click', () => { st.limit += 300; again(); });
+    $$('[data-ckf]', view).forEach((el) => { const t = () => { st.filter = st.filter === el.dataset.ckf ? 'all' : el.dataset.ckf; again(); }; el.addEventListener('click', t); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); }); });
+    on('#ckCopy', 'click', () => copyNames(rows.map((r) => r.n), $('#ckCopyMsg', view)));
+    const passText = (p) => ({ pass: 'Pass', fail: 'Fail', na: 'Could not read' }[p] || '');
+    on('#ckCsv', 'click', () => {
+      const head = ['Device', 'Answer', 'Reason', 'Address', 'Windows', 'Failed checks'];
+      for (const c of checks) { head.push(c.label); if (c.op) head.push(`${c.label}: result`); }
+      const out = rows.map((r) => { const line = [r.n, CHK_STATUS[r.status] || r.status, r.why || '', r.ip || '', r.os || '', r.status === 'ok' && hasRule ? r.fail || 0 : '']; for (const c of checks) { const x = (r.c || []).find((y) => y.id === c.id) || {}; line.push(x.err ? 'Could not read' : String(x.val == null ? '' : x.val)); if (c.op) line.push(passText(x.pass)); } return line; });
+      csvDownload(`custom-checks-${today}.csv`, head, out);
+    });
+    on('#ckCsvAll', 'click', async () => {
+      let all = null; try { all = await fetch(`api/livechecks?set=${encodeURIComponent(C.shown)}&all=1`, { cache: 'no-store' }).then((r) => r.json()); } catch (e) { all = null; }
+      if (!all || !all.ok) { st.msg = 'The answers could not be loaded.'; again(); return; }
+      const keep = new Set(rows.map((r) => r.n.toLowerCase())); const out = [];
+      for (const d of all.details || []) {
+        if (!keep.has(String(d.n).toLowerCase())) continue;
+        for (const c of checks) { const x = (d.checks || []).find((y) => y.id === c.id); if (!x) continue; const base = [d.n, c.label, String(x.val || ''), passText(x.pass), x.err || '']; if ((x.rows || []).length) for (const l of x.rows) out.push([...base, String(l)]); else out.push([...base, '']); }
+      }
+      out.sort((a, b) => a[0].localeCompare(b[0]));
+      csvDownload(`custom-checks-lines-${today}.csv`, ['Device', 'Check', 'Answer', 'Result', 'Error', 'Line'], out);
+    });
+    $$('[data-ckdev]', view).forEach((tr) => {
+      const t = async () => {
+        const n = tr.dataset.ckdev; st.open[n] = !st.open[n];
+        const r = R.find((x) => x.n === n);
+        if (st.open[n] && r && r.status === 'ok' && checks.length && !st.det[dkey(n)]) {
+          again();
+          let d = null; try { d = await fetch(`api/livechecks?set=${encodeURIComponent(C.shown)}&device=${encodeURIComponent(n)}`, { cache: 'no-store' }).then((x) => x.json()); } catch (e) { d = null; }
+          st.det[dkey(n)] = d && d.ok ? d.detail : { error: (d && d.error) || 'The answer could not be loaded.' };
+        }
+        again();
+      };
+      tr.addEventListener('click', t); tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); });
+    });
+    // While a run is going, refresh. Not while you type, so the cursor stays where it is.
+    if (running) {
+      const tick = () => {
+        if (route().tab !== 'checks') return;
+        const a = document.activeElement;
+        if (a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { chkTimer = setTimeout(tick, 1500); return; }
+        renderChecks(view);
+      };
+      chkTimer = setTimeout(tick, 1500);
+    }
+  }
   async function renderApi(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The API needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
     view.innerHTML = '<div class="card empty">Loading...</div>';
@@ -4153,6 +4390,8 @@ ${body}
     ['Keep an accepted risk longer', 'Open it, or <a href="#/settings">Settings</a> &gt; Accepted risks. Select <b>Change the end date</b>.'],
     ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
     ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
+    ['Ask devices my own question', '<a href="#/checks">Custom checks</a>. Add the computer names, then run a check set. A check reads a registry value, a file, a service, WMI, the event log or a log file.'],
+    ['See which devices are online', '<a href="#/checks">Custom checks</a>. Add the names and select <b>Only test which devices answer</b>.'],
     ['See if a fix is reaching the devices', '<a href="#/plan">Fix first</a>. Open the fix and select <b>Follow this fix</b>. Its device count is kept at every run.'],
     ['Know what is due next', '<a href="#/plan">Fix first</a> &gt; Due soon'],
     ['See what the new Microsoft release means for my devices', '<a href="#/plan">Fix first</a> &gt; New from Microsoft'],
@@ -4187,6 +4426,7 @@ ${body}
     ['Plan, runbook and slides', 'Yes', 'No'],
     ['Accept a risk, and mark an alert as handled', 'Yes', 'No'],
     ['Check live', 'Yes', 'No'],
+    ['Custom checks', 'Yes', 'No'],
     ['Settings, Run now, API and Updates', 'Yes', 'No'],
   ];
   function helpGuideHtml() {
@@ -4370,6 +4610,7 @@ ${body}
     if (r.tab === 'code') { renderCode(view); return; }
     if (r.tab === 'api') { renderApi(view); return; }
     if (r.tab === 'live') { renderLive(view); return; }
+    if (r.tab === 'checks') { renderChecks(view); return; }
     if (r.tab === 'help') { renderHelp(view); return; }
     if (!D) { renderWelcome(view); return; }
     if (r.tab === 'cve') renderCve(view, r.arg);
@@ -4401,7 +4642,7 @@ ${body}
       try { WHO = await api('api/whoami'); SERVER = !!(WHO && WHO.ok !== false && 'admin' in WHO); } catch (e) { SERVER = false; }
       ADMIN = SERVER && !SNAP && !!WHO.admin;
       // A viewer reads. The tabs that only change or start things are left out.
-      if (SERVER && !ADMIN) TABS = TABS.filter((t) => t[0] !== 'settings' && t[0] !== 'api' && t[0] !== 'live');
+      if (SERVER && !ADMIN) TABS = TABS.filter((t) => t[0] !== 'settings' && t[0] !== 'api' && t[0] !== 'live' && t[0] !== 'checks');
       if (SERVER && WHO.signIn && WHO.name) { const w = $('#whoTag'); w.textContent = `${WHO.name} \u00b7 ${ADMIN ? 'Administrator' : 'Viewer'}`; w.hidden = false; }
       if (SERVER && D) await loadServerState();
     }

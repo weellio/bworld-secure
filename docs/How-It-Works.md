@@ -132,6 +132,19 @@ The full list of protections is in [Security-Review.md](Security-Review.md).
 
 It reads only. The counts on the other tabs do not change.
 
+## Custom checks
+
+`LiveChecks.ps1` is started by the page when you select **Run** on the **Custom checks** tab. It runs once and ends.
+
+1. The page sends the computer names and the ID of a check set. The server makes every check safe: known types only, full paths, plain class and property names.
+2. For each device, in its own thread: a ping (or port 135), then a WMI connection, then one read for each check. A check that fails does not stop the next one.
+3. A registry check uses `StdRegProv`. A file check uses `CIM_DataFile`. A service check uses `Win32_Service`. An event log check uses `Win32_NTLogEvent`. A WMI check runs one `SELECT`.
+4. A text log file check opens the file for reading over the administrator share of the device, and takes the last lines from the last 256 KB.
+5. Each answer is compared with the rule of its check: Pass, Fail, or no result.
+6. Progress goes to `data\livechecks\run-<set>\run.json`. The full answer of each device goes to its own file in the same folder.
+
+It reads only. The counts on the other tabs do not change.
+
 ## The API and MCP address
 
 `Api.ps1` is a second, separate listener. `Serve.ps1` starts it when **Settings > API and MCP** is switched on, and stops it when the page stops.
@@ -162,6 +175,7 @@ The guide is in [API.md](API.md).
 | `lib\Demo.ps1` | The made-up demo devices |
 | `Api.ps1` | The API and MCP listener |
 | `LiveScan.ps1`, `lib\LiveScan.ps1` | The live check: the question to a device and the comparison with the inventory |
+| `LiveChecks.ps1`, `lib\LiveChecks.ps1` | Custom checks: the check sets, the questions to a device and the Pass or Fail rule |
 | `lib\Query.ps1`, `lib\ApiTools.ps1`, `lib\ApiAccess.ps1`, `lib\ApiSetup.ps1` | Answers for the API, the list of tools and MCP messages, keys and masked names, and the network setup |
 | `web\` | The page: `index.html`, `app.js`, `app.css`, and `detect.js` for the detection scripts |
 | `tests\Run-Tests.ps1` | Unit checks for the matching logic |

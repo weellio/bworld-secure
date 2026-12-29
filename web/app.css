@@ -165,6 +165,19 @@ b.bad { color: var(--critical); }
 .st-good { color: var(--good-ink); border-color: var(--good); background: rgba(10,172,35,.12); }
 .st-bad { color: var(--bad-ink); border-color: var(--critical); background: rgba(220,60,61,.12); }
 .st-warn { color: var(--warn-ink); border-color: var(--warning); background: rgba(251,179,21,.16); }
+.ck-edit { display: grid; gap: 12px; }
+.ck-edit label { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
+.ck-edit label.wide { flex: 1 1 320px; }
+.ck-edit input[type="text"], .ck-edit input[type="number"], .ck-edit select { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 8px; color: var(--ink); min-width: 0; }
+.ck-edit label.wide input { width: 100%; }
+.ck-check { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; margin: 0; min-width: 0; }
+.ck-check legend { font-weight: 600; padding: 0 6px; }
+.ck-fields { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; }
+.ck-fields + .ck-fields { margin-top: 10px; }
+.ck-ans { margin: 8px 0; }
+.ck-rows { margin: 4px 0 0; padding: 8px 10px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+#ckSets .chip { margin: 1px 0; }
+#ckTable td { max-width: 320px; overflow-wrap: anywhere; }
 .live-fixed > td:first-child { box-shadow: inset 4px 0 0 var(--good); }
 .live-bad > td:first-child { box-shadow: inset 4px 0 0 var(--critical); }
 .live-reboot > td:first-child { box-shadow: inset 4px 0 0 var(--warning); }

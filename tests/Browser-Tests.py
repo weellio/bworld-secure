@@ -123,6 +123,8 @@ def security_checks():
         ('GET cannot install an update', 'GET', '/api/update/install', {}, None, 'localhost', 405),
         ('a live check cannot start without the app header', 'POST', '/api/livescan', {'Content-Type': 'application/json'}, '{"action":"start","names":["x"]}', 'localhost', 400),
         ('the live check results file is not served', 'GET', '/data/livescan.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
+        ('custom checks cannot start without the app header', 'POST', '/api/livechecks', {'Content-Type': 'application/json'}, '{"action":"start","names":["x"],"set":"online"}', 'localhost', 400),
+        ('the custom check sets file is not served', 'GET', '/data/livechecks/sets.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
         ('GET cannot make an API key', 'GET', '/api/apikeys', {}, None, 'localhost', 405),
         ('an API key cannot be made without the app header', 'POST', '/api/apikeys', {'Content-Type': 'application/json'}, '{"action":"create","name":"x y","areas":["vuln"]}', 'localhost', 400),
         ('the key file is not served', 'GET', '/data/api-keys.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
@@ -302,6 +304,114 @@ def api_checks(pg):
             pass
 
 
+def custom_checks(pg):
+    """The Custom checks tab. The run uses the demo results, where the answers are made up. No setting is saved."""
+    print('\nCustom checks')
+    data = ROOT / 'data'
+    live = data / 'livechecks'
+    aside = data / 'livechecks.testkeep'
+    try:
+        if aside.exists():
+            shutil.rmtree(aside)
+        if live.exists():
+            live.rename(aside)
+        pg.goto(BASE + '#/devices', wait_until='domcontentloaded', timeout=8000)
+        pg.wait_for_selector('#dChecks', timeout=8000)
+        check('the device list has a Custom checks button', pg.inner_text('#dChecks') == 'Custom checks')
+        st = json.loads(raw('GET', '/api/livechecks', {'Sec-Fetch-Site': 'same-origin'})[2].decode('utf-8-sig'))
+        check('the status lists two starter check sets', st.get('ok') is True and len(st.get('sets', [])) == 2 and st.get('run') is None)
+        if not st.get('enabled'):
+            r = pg.evaluate(POST, ['api/livechecks', {'action': 'start', 'names': ['WS-10001'], 'set': 'online'}])
+            check('custom checks do not start while the live check is switched off', r.get('ok') is False and 'switched off' in r.get('error', ''))
+        r = pg.evaluate(POST, ['api/livechecks', {'action': 'save', 'set': {'name': 'Bad', 'checks': [{'t': 'file', 'path': '..\\x'}]}}])
+        check('a check set with a bad path is not saved', r.get('ok') is False and 'full path' in r.get('error', '') and not (live / 'sets.json').exists())
+        names = ['WS-%05d' % n for n in range(10001, 10061)]
+        checks = [{'id': 'a', 't': 'reg', 'hive': 'HKLM', 'key': 'SOFTWARE\\Test', 'name': 'Version', 'op': 'ge', 'v': '3000', 'label': 'Test version'},
+                  {'id': 'b', 't': 'svc', 'name': 'Spooler', 'op': 'eq', 'v': 'Running', 'label': 'Print spooler'},
+                  {'id': 'c', 't': 'evt', 'log': 'System', 'ids': [41], 'days': 7, 'max': 20, 'label': 'Unexpected restarts'},
+                  {'id': 'd', 't': 'run', 'path': 'C:\\x.exe'}]
+        live.mkdir(exist_ok=True)
+        (live / 'job.json').write_text(json.dumps({'names': names + ['bad name;x'], 'set': {'id': 'bwstest', 'name': 'Browser test', 'checks': checks[:3]}, 'by': 'test', 'threads': 30}), encoding='utf-8')
+        r = subprocess.run(PS + [str(ROOT / 'LiveChecks.ps1')], cwd=str(ROOT), capture_output=True, timeout=180)
+        res = json.loads((live / 'run-bwstest' / 'run.json').read_text(encoding='utf-8-sig'))
+        check('a run of 60 demo devices finishes (%s, %d rows)' % (res.get('state'), len(res.get('rows', []))), r.returncode == 0 and res.get('state') == 'done' and len(res.get('rows', [])) == 60)
+        ok_rows = [x for x in res['rows'] if x['status'] == 'ok']
+        check('each device that answered has one answer for each check', len(ok_rows) > 30 and all(len(x['c']) == 3 for x in ok_rows))
+        check('each device that answered has its own answer file', all((live / 'run-bwstest' / ('d-%s.json' % x['n'].lower())).exists() for x in ok_rows))
+        check('the job file is removed after the run', not (live / 'job.json').exists())
+        (live / 'now.json').write_text(json.dumps({'set': 'bwstest'}), encoding='utf-8')
+        (live / 'job.json').write_text(json.dumps({'names': names[:3], 'set': {'id': 'bwsbad', 'name': 'Bad', 'checks': checks[3:]}, 'by': 'test', 'threads': 30}), encoding='utf-8')
+        subprocess.run(PS + [str(ROOT / 'LiveChecks.ps1')], cwd=str(ROOT), capture_output=True, timeout=180)
+        bad = json.loads((live / 'run-bwsbad' / 'run.json').read_text(encoding='utf-8-sig'))
+        check('a job file with an unknown check type fails, and asks no device', bad.get('state') == 'failed' and not bad.get('rows'))
+        shutil.rmtree(live / 'run-bwsbad', ignore_errors=True)
+
+        # The tab shows results only when the live check is on. Here the answer of the server is changed on the way, so no setting is saved.
+        pg.evaluate("() => { window.__bwsFetch = window.fetch; window.fetch = async (u, o) => { const r = await window.__bwsFetch(u, o); if (typeof u === 'string' && u.startsWith('api/livechecks') && !/device=|all=/.test(u) && !(o && o.method)) { const j = await r.json(); j.enabled = true; return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } }); } return r; }; }")
+        pg.click('#dChecks')
+        pg.wait_for_selector('#ckTable tbody tr.live-row', timeout=8000)
+        n_names = len([x for x in pg.input_value('#ckNames').split('\n') if x.strip()])
+        check('the button puts the devices of the list in the names box (%d)' % n_names, n_names > 50)
+        check('the tab lists the 60 devices of the run', pg.locator('#ckTable tbody tr.live-row').count() == 60)
+        check('the table has a column for each check', pg.locator('#ckTable thead th').all_inner_texts()[3:] == ['Test version', 'Print spooler', 'Unexpected restarts'])
+        t = pg.inner_text('#ckTiles')
+        check('the tiles count the answers and the failed checks', 'Answered' in t and 'No answer' in t and 'Could not read' in t and 'Failed a check' in t)
+        check('answers are marked Pass and Fail', pg.locator('#ckTable .st-good').count() > 0 and pg.locator('#ckTable .st-bad').count() > 0)
+        check('the page says the answers are made up', 'made up' in pg.inner_text('#ckResults'))
+        pg.locator('#ckTable tbody tr.live-bad').first.click()
+        pg.wait_for_selector('.live-detail .ck-ans', timeout=8000)
+        check('a row opens with the full answer of each check', pg.locator('.live-detail .ck-ans').count() == 3)
+        pg.click('[data-ckf="noans"]')
+        pg.wait_for_function("() => document.querySelector('#ckFilter').value === 'noans'", timeout=8000)
+        rows = pg.locator('#ckTable tbody tr.live-row').all_inner_texts()
+        check('a tile shows only those devices (%d)' % len(rows), 0 < len(rows) < 60 and all(('Offline' in x or 'Not in DNS' in x) for x in rows))
+        pg.select_option('#ckFilter', 'all')
+        pg.wait_for_function("() => document.querySelectorAll('#ckTable tbody tr.live-row').length === 60", timeout=8000)
+        with pg.expect_download() as dl:
+            pg.click('#ckCsv')
+        head = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()[0]
+        check('the results download as CSV, with a result column for each rule', dl.value.suggested_filename.startswith('custom-checks-') and 'Print spooler: result' in head)
+        with pg.expect_download() as dl:
+            pg.click('#ckCsvAll')
+        lines = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()
+        check('the long CSV has every line of every answer (%d rows)' % len(lines), lines[0] == 'Device,Check,Answer,Result,Error,Line' and len(lines) > 100)
+        pg.click('#ckUseOk')
+        pg.wait_for_function("(n) => document.querySelector('#ckNames').value.split('\\n').filter(Boolean).length === n", arg=len(ok_rows), timeout=8000)
+        check('"Use the devices that answered" keeps only those', True)
+        check('the two starter sets are listed', pg.locator('#ckSets tbody tr').count() == 2 and 'Patch health' in pg.inner_text('#ckSets'))
+        pg.click('#ckNewSet')
+        pg.wait_for_selector('#ckEdit', timeout=8000)
+        pg.select_option('[data-ci="0"][data-cf="t"]', 'evt')
+        pg.wait_for_selector('[data-ci="0"][data-cf="ids"]', timeout=8000)
+        check('the editor shows the fields of the chosen type', pg.locator('[data-ci="0"][data-cf="days"]').count() == 1 and pg.locator('[data-ci="0"][data-cf="key"]').count() == 0)
+        pg.select_option('[data-ci="0"][data-cf="op"]', 'eq')
+        pg.wait_for_selector('[data-ci="0"][data-cf="v"]', timeout=8000)
+        check('a rule that compares asks for a value, and says with what', 'number of events' in pg.inner_text('[data-ckrow="0"]'))
+        pg.click('#ckAdd')
+        pg.wait_for_selector('[data-ckrow="1"]', timeout=8000)
+        pg.click('#ckSave')
+        pg.wait_for_function("() => document.querySelector('#ckEditErr') && document.querySelector('#ckEditErr').textContent.length > 5", timeout=8000)
+        check('a set without a name is refused with a reason, and the editor stays open', 'name' in pg.inner_text('#ckEditErr') and pg.locator('[data-ckrow]').count() == 2)
+        pg.click('#ckCancel')
+        pg.wait_for_selector('#ckSets', timeout=8000)
+        check('nothing was saved', not (live / 'sets.json').exists())
+        over = pg.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        check('the Custom checks tab does not scroll sideways (%d)' % over, over <= 1)
+    except Exception as ex:
+        check('the Custom checks tab works (%s)' % str(ex).splitlines()[0][:160], False)
+    finally:
+        try:
+            pg.evaluate("() => { if (window.__bwsFetch) { window.fetch = window.__bwsFetch; delete window.__bwsFetch; } }")
+        except Exception:
+            pass
+        shutil.rmtree(live, ignore_errors=True)
+        try:
+            if aside.exists():
+                aside.rename(live)
+        except Exception:
+            pass
+
+
 def live_checks(pg):
     """The Live check tab. The check itself runs on the demo results, where the answers are made up. No setting is saved."""
     print('\nLive check')
@@ -399,7 +509,7 @@ def page_checks(p):
     pg.wait_for_timeout(1000)
     n = pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length")
     check('the list has rows (%d)' % n, n > 0)
-    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,possible,alerts,code,api,devices,products,groups,coverage,live,report,settings,help')
+    check('the tabs include Groups and Settings', pg.evaluate("() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.dataset.tab).join()") == 'vulns,plan,possible,alerts,code,api,devices,products,groups,coverage,live,checks,report,settings,help')
     t = pg.inner_text('#chgCard')
     check('What changed has three tiles', 'New vulnerabilities' in t and 'Fixed on every device' in t and 'Newly past due' in t)
     rows = pg.evaluate("() => Array.from(document.querySelectorAll('#typeCard tr[data-plat]')).map(r => r.innerText)")
@@ -740,6 +850,7 @@ def page_checks(p):
 
     api_checks(pg)
     live_checks(pg)
+    custom_checks(pg)
 
     # A run that the page just started must count as running before the collector writes its lock file.
     sp = ROOT / 'data' / 'status.json'
@@ -1132,7 +1243,7 @@ def page_checks(p):
     check('Help starts with how to use the page (7 steps)', pg.evaluate("() => document.querySelectorAll('#helpUseSteps tbody tr').length") == 7 and pg.evaluate("() => document.querySelector('#view .card').id") == 'helpUse')
     check('each step links to its tab', pg.evaluate("() => Array.from(document.querySelectorAll('#helpUseSteps a')).map(a => a.getAttribute('href')).join()") == '#/settings,#/vulns,#/plan,#/plan,#/live,#/report')
     check('Help lists common goals', pg.evaluate("() => document.querySelectorAll('#helpMore tbody tr').length") >= 8)
-    check('Help explains the roles and how to let colleagues in', pg.evaluate("() => document.querySelectorAll('#helpSees tbody tr').length") == 8 and pg.evaluate("() => document.querySelectorAll('#helpRoleSteps li').length") == 4)
+    check('Help explains the roles and how to let colleagues in', pg.evaluate("() => document.querySelectorAll('#helpSees tbody tr').length") == 9 and pg.evaluate("() => document.querySelectorAll('#helpRoleSteps li').length") == 4)
     check('Help says who you are', pg.query_selector('#helpMe') is not None or pg.query_selector('#helpSignOff') is not None)
     pg.evaluate("() => { for (const k of ['users', 'rings', 'defender']) { const e = document.querySelector('[data-hk=\"' + k + '\"]'); if (e.checked) e.click(); } }")
     pg.evaluate("() => { for (const k of ['intune', 'apps']) { const e = document.querySelector('[data-hk=\"' + k + '\"]'); if (!e.checked) e.click(); } }")

@@ -756,6 +756,90 @@ try {
     $gone = & $script:VdLiveProbe 'no-such-host-bws-test.invalid' @() 10
     Assert-True  'live: a name that does not exist is reported, with no long wait' ($gone.status -in 'notfound', 'offline' -and $gone.ms -lt 15000)
 
+    # ---- Custom checks: your own questions to a list of devices.
+    . (Join-Path $PSScriptRoot '..\lib\LiveChecks.ps1')
+    . (Join-Path $PSScriptRoot '..\lib\Access.ps1')
+    $ck = ConvertTo-VdCheck @{ t = 'reg'; key = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\'; name = 'UBR'; op = 'ge'; v = '1' }
+    Assert-True  'checks: a registry key loses its hive name and its last backslash' ($ck.hive -eq 'HKLM' -and $ck.key -eq 'SOFTWARE\Microsoft\Windows NT\CurrentVersion' -and $ck.id -match '^[a-z0-9]{8}$')
+    Assert-True  'checks: a check gets a column name' ($ck.label -like 'HKLM\SOFTWARE*UBR')
+    Assert-Equal 'checks: HKU is kept' 'HKU' (ConvertTo-VdCheck @{ t = 'reg'; key = 'HKU\.DEFAULT\Software'; name = '' }).hive
+    $refused = { param($c) try { [void](ConvertTo-VdCheck $c); $false } catch { $true } }
+    Assert-True  'checks: an unknown type is refused' (& $refused @{ t = 'run'; path = 'C:\x.exe' })
+    Assert-True  'checks: a path that is not a full path is refused' ((& $refused @{ t = 'file'; path = 'windows\x.dll' }) -and (& $refused @{ t = 'file'; path = '\\server\share\x' }) -and (& $refused @{ t = 'log'; path = '%windir%\x.log' }))
+    Assert-True  'checks: a path with a wildcard or a way up is refused' ((& $refused @{ t = 'file'; path = 'C:\Windows\*.dll' }) -and (& $refused @{ t = 'log'; path = 'C:\Logs\..\..\x.log' }) -and (& $refused @{ t = 'file'; path = 'C:\a:b' }))
+    Assert-True  'checks: a WMI class or property with other characters is refused' ((& $refused @{ t = 'wmi'; cls = 'Win32_BIOS; x'; props = 'Name' }) -and (& $refused @{ t = 'wmi'; cls = 'Win32_BIOS'; props = 'Name FROM x' + [char]39 }) -and (& $refused @{ t = 'wmi'; cls = 'Win32_BIOS'; props = '' }))
+    Assert-True  'checks: a WMI namespace must start with root' (& $refused @{ t = 'wmi'; ns = '\\other\root'; cls = 'A'; props = 'B' })
+    Assert-True  'checks: a service name with a quote is refused' (& $refused @{ t = 'svc'; name = "x' OR Name LIKE '%" })
+    Assert-True  'checks: an event ID must be a number' (& $refused @{ t = 'evt'; log = 'System'; ids = '20, abc' })
+    Assert-True  'checks: a comparison needs a value' (& $refused @{ t = 'svc'; name = 'wuauserv'; op = 'eq'; v = '' })
+    $cw = ConvertTo-VdCheck @{ t = 'wmi'; cls = 'Win32_LogicalDisk'; props = 'DeviceID, FreeSpace'; where = "WHERE DeviceID='C:'"; rows = 9999 }
+    Assert-True  'checks: WMI properties are split, the word WHERE is dropped, and the row limit holds' (@($cw.props).Count -eq 2 -and $cw.where -eq "DeviceID='C:'" -and $cw.rows -eq 50 -and $cw.ns -eq 'root\cimv2')
+    $ce = ConvertTo-VdCheck @{ t = 'evt'; log = ''; ids = '20 41'; days = 0; max = 100000 }
+    Assert-True  'checks: an event log check has limits' ($ce.log -eq 'System' -and @($ce.ids).Count -eq 2 -and $ce.days -eq 1 -and $ce.max -eq 200)
+    Assert-Equal 'checks: text for a WMI query is marked' "C:\\a\\b\'c" (ConvertTo-VdWqlText "C:\a\b'c")
+    Assert-Equal 'checks: a log file is read over the administrator share' '\\PC1\C$\Windows\CCM\Logs\x.log' (ConvertTo-VdCheckUnc 'PC1' 'C:\Windows\CCM\Logs\x.log')
+    $ex = { param($op, $v, $cmp, $found, $t) Test-VdCheckExpect @{ op = $op; v = $v; t = $(if ($t) { $t } else { 'reg' }) } @{ ok = $true; found = $found; cmp = $cmp } }
+    Assert-Equal 'checks: no rule gives no result' '' (& $ex '' '' 'x' $true)
+    Assert-Equal 'checks: must exist' 'pass' (& $ex 'exists' '' '' $true)
+    Assert-Equal 'checks: must not exist' 'fail' (& $ex 'missing' '' '' $true)
+    Assert-Equal 'checks: equal ignores case' 'pass' (& $ex 'eq' 'running' 'Running' $true)
+    Assert-Equal 'checks: versions compare as versions' 'pass' (& $ex 'ge' '10.0.19041.900' '10.0.19041.7940' $true)
+    Assert-Equal 'checks: big numbers compare as numbers' 'fail' (& $ex 'ge' '10737418240' '9999999999' $true)
+    Assert-Equal 'checks: contains' 'pass' (& $ex 'has' 'windows 1' 'Windows 10 Home' $true)
+    Assert-Equal 'checks: a value that is not there fails a comparison' 'fail' (& $ex 'ne' '5' '' $false)
+    Assert-Equal 'checks: no events can be what you want' 'pass' (& $ex 'eq' '0' '0' $false 'evt')
+    Assert-Equal 'checks: a log file that is missing fails a count' 'fail' (& $ex 'eq' '0' '' $false 'log')
+    Assert-Equal 'checks: a failed read is not a fail' 'na' (Test-VdCheckExpect @{ op = 'eq'; v = '1'; t = 'reg' } @{ ok = $false; found = $false; cmp = '' })
+    $starter = @(Get-VdCheckStarterSets)
+    Assert-True  'checks: a new install starts with two example sets' ($starter.Count -eq 2 -and @($starter[0].checks).Count -ge 4 -and -not (Test-Path $script:VdCheckSetsPath))
+    Assert-True  'checks: custom checks are for administrators only' (-not (Test-VdViewerRoute 'GET' '/api/livechecks'))
+    Assert-True  'checks: any computer name is allowed in a new install, and there is a setting for it' ((Get-VdDefaultConfig).Live.AnyName -eq $true)
+    Assert-True  'checks: a run does not start while the live check is switched off' ((Start-VdCheckRun $dc2 @('PC1') 'online' 't').error -like '*switched off*')
+    $on2 = Get-VdDefaultConfig; $on2.Live.Enabled = $true; $on2.Live.MaxDevices = 1
+    Assert-True  'checks: a list above the limit is refused' ((Start-VdCheckRun $on2 @('PC1', 'PC2') 'online' 't').error -like '*at most*')
+    Assert-True  'checks: names that cannot be computer names are refused' ((Start-VdCheckRun $on2 @('a b', 'pc;calc', '..\x') 'online' 't').error -like '*no name*')
+    $on2.Live.AnyName = $false
+    Assert-True  'checks: with the setting off, a name outside the results is refused' ((Start-VdCheckRun $on2 @('not-in-results') 'online' 't').error -like '*None of these*')
+    $on2.Live.AnyName = $true
+    Assert-True  'checks: a set that does not exist is refused' ((Start-VdCheckRun $on2 @('PC1') 'nosuchset' 't').error -like '*does not exist*')
+    Assert-True  'checks: nothing was started' (-not (Test-Path $script:VdCheckNowPath))
+    $dchecks = @($starter[0].checks)
+    $dfa = New-VdCheckDemoFacts 'WS-10001' $dchecks
+    $drow = ConvertTo-VdCheckRow $dchecks $dfa
+    Assert-True  'checks: a demo answer has one line for each check' ($dfa.status -ne 'ok' -or (@($drow.row.c).Count -eq $dchecks.Count -and @($drow.detail.checks).Count -eq $dchecks.Count))
+    Assert-True  'checks: a device that is off has no answers' (@((ConvertTo-VdCheckRow $dchecks @{ n = 'X'; status = 'offline'; why = 'off'; ip = ''; ms = 1; os = ''; checks = @() }).row.c).Count -eq 0)
+    $csrc = $script:VdCheckProbe.ToString()
+    Assert-True  'checks: the questions change nothing on a device' (-not ($csrc -match 'SetStringValue|SetDWORDValue|SetBinaryValue|SetMultiStringValue|SetExpandedStringValue|SetQWORDValue|CreateKey|DeleteKey|DeleteValue|ChangeStartMode|StartService|StopService|Win32_Process|TriggerSchedule|ClearEventlog|\.Delete\(|\.Put\(|FileAccess\]::(Write|ReadWrite)|FileMode\]::(Create|Append|Truncate|OpenOrCreate)'))
+    Assert-True  'checks: the only methods they call are registry reads' (@([regex]::Matches($csrc, "InvokeMethod\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'EnumValues' }).Count -eq 0 -and $csrc -match "1 = 'GetStringValue'; 2 = 'GetExpandedStringValue'; 3 = 'GetBinaryValue'; 4 = 'GetDWORDValue'; 7 = 'GetMultiStringValue'; 11 = 'GetQWORDValue'")
+    # The real questions, to this computer.
+    $tmpLog = Join-Path ([IO.Path]::GetTempPath()) "bws-check-$PID.log"
+    [IO.File]::WriteAllLines($tmpLog, @('line one', 'an error here', 'line three', 'ERROR again', 'last'))
+    $rc = @(
+        (ConvertTo-VdCheck @{ id = 'a'; t = 'reg'; key = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion'; name = 'CurrentBuild'; op = 'ge'; v = '9000' }),
+        (ConvertTo-VdCheck @{ id = 'b'; t = 'reg'; key = 'SOFTWARE\NoSuchKeyBwsTest'; name = ''; op = 'missing' }),
+        (ConvertTo-VdCheck @{ id = 'c'; t = 'file'; path = (Join-Path $env:SystemRoot 'System32\kernel32.dll'); op = 'ge'; v = '6.0' }),
+        (ConvertTo-VdCheck @{ id = 'd'; t = 'svc'; name = 'EventLog'; op = 'eq'; v = 'running' }),
+        (ConvertTo-VdCheck @{ id = 'e'; t = 'wmi'; cls = 'Win32_OperatingSystem'; props = 'Version, LastBootUpTime' }),
+        (ConvertTo-VdCheck @{ id = 'f'; t = 'wmi'; cls = 'No_Such_Class_Bws'; props = 'X' }),
+        (ConvertTo-VdCheck @{ id = 'g'; t = 'evt'; log = 'System'; days = 30; max = 2 }),
+        (ConvertTo-VdCheck @{ id = 'h'; t = 'log'; path = $tmpLog; lines = 1; has = 'error'; op = 'eq'; v = '2' })
+    )
+    $mine = & $script:VdCheckProbe $env:COMPUTERNAME ([object[]]$rc) 30
+    try { Remove-Item $tmpLog -Force } catch { }
+    Assert-True  "checks: this computer answers ($($mine.status) $($mine.why))" ($mine.status -eq 'ok' -and @($mine.checks).Count -eq 8)
+    if ($mine.status -eq 'ok') {
+        $mr = @{}; foreach ($x in (ConvertTo-VdCheckRow $rc $mine).detail.checks) { $mr[$x.id] = $x }
+        Assert-True  "checks: a registry value is read and compared ($($mr.a.val))" ($mr.a.pass -eq 'pass' -and $mr.a.val -match '^\d+$')
+        Assert-True  'checks: a key that is not there is reported' ($mr.b.pass -eq 'pass' -and $mr.b.val -eq 'Key not found')
+        Assert-True  "checks: a file version is read ($($mr.c.val))" ($mr.c.pass -eq 'pass' -and $mr.c.val -match '^\d+\.\d+\.')
+        Assert-True  'checks: a service state is read' ($mr.d.pass -eq 'pass' -and $mr.d.val -eq 'Running')
+        Assert-True  'checks: a WMI class is read, with dates made readable' (@($mr.e.rows).Count -eq 1 -and $mr.e.rows[0] -match '^Version=\d+\.\d+.*LastBootUpTime=\d{4}-\d\d-\d\d ')
+        Assert-True  'checks: one check that fails does not stop the others' ($mr.f.err -ne '' -and $mr.g.err -eq '')
+        Assert-True  "checks: the event log is read, up to the limit ($($mr.g.val))" (@($mr.g.rows).Count -le 2 -and $mr.g.val -match 'event')
+        # The administrator share needs an elevated account. Where it is refused, the check says so.
+        Assert-True  "checks: a log file gives its last lines with the text, or says why not ($($mr.h.val)$($mr.h.err))" (($mr.h.pass -eq 'pass' -and @($mr.h.rows).Count -eq 1 -and $mr.h.rows[0] -eq 'ERROR again') -or $mr.h.err -ne '')
+    }
+
     # Removing a key.
     Remove-VdApiKey $k1.id
     Assert-True  'keys: a removed key stops working' ($null -eq (Test-VdApiKey $k1.key))

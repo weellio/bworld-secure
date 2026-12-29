@@ -27,6 +27,7 @@ param([switch]$Open, [switch]$Background)
 . (Join-Path $PSScriptRoot 'lib\ApiAccess.ps1')
 . (Join-Path $PSScriptRoot 'lib\ApiTools.ps1')
 . (Join-Path $PSScriptRoot 'lib\LiveScan.ps1')
+. (Join-Path $PSScriptRoot 'lib\LiveChecks.ps1')
 . (Join-Path $PSScriptRoot 'lib\Ai.ps1')
 
 $ErrorActionPreference = 'Stop'
@@ -363,7 +364,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
     if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|follow|events|apikeys|livescan|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|follow|events|apikeys|livescan|livechecks|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     # 5. Who is asking. Administrators do everything. Viewers only read. Everyone else gets nothing.
     $who = Get-VdCaller $Ctx $Cfg
@@ -524,6 +525,27 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             try {
                 if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 (Stop-VdLiveScan) }
                 else { Send-VdJson $Ctx 200 (Start-VdLiveScan $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['title'])) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/livechecks$' {
+            # Custom checks: your own questions to a list of devices. They only read. Administrators only.
+            try {
+                if ($method -eq 'GET') {
+                    $set = [string]$req.QueryString['set']; $dev = [string]$req.QueryString['device']
+                    if ($dev) { Send-VdJson $Ctx 200 (Get-VdCheckDetail $set $dev) }
+                    elseif ($req.QueryString['all']) { Send-VdJson $Ctx 200 @{ ok = $true; details = @(Get-VdCheckDetails $set) } }
+                    else { Send-VdJson $Ctx 200 (Get-VdCheckStatus $Cfg $set) }
+                    return
+                }
+                $b = Read-VdBody $Ctx
+                switch ([string]$b['action']) {
+                    'save' { $x = Save-VdCheckSet $b['set']; Write-VdLog "Check set '$($x.name)' saved by $($who.name)"; Send-VdJson $Ctx 200 @{ ok = $true; set = $x } }
+                    'delete' { Remove-VdCheckSet ([string]$b['id']); Write-VdLog "Check set $([string]$b['id']) deleted by $($who.name)"; Send-VdJson $Ctx 200 @{ ok = $true } }
+                    'stop' { Send-VdJson $Ctx 200 (Stop-VdCheckRun $Cfg) }
+                    'start' { Send-VdJson $Ctx 200 (Start-VdCheckRun $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['set']) ([string]$who.name)) }
+                    default { Send-VdJson $Ctx 200 @{ ok = $false; error = 'Unknown action.' } }
+                }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

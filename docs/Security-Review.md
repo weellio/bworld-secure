@@ -12,6 +12,7 @@
 - Bworld Secure only reads data. It cannot change SCCM, Intune, Defender or any device.
 - It opens no network port by default. Its page answers only on the server itself (`localhost`).
 - An optional live check connects from the server to devices that an administrator picks, and only reads. It is off by default. See **Optional live check** below.
+- Optional custom checks use the same connection for questions that an administrator writes. See **Optional custom checks** below.
 - An optional read-only API can answer other tools. It is off by default, and it answers other computers only after an administrator turns that on. See **Optional API** below.
 - It installs nothing and deploys nothing. "Get the fix" shows download links and install steps; a person decides what to run.
 - It sends no data out. Outbound traffic is downloads of public vulnerability feeds and reads from our own Microsoft tenant.
@@ -75,6 +76,23 @@ The live check asks devices directly, to verify the inventory. It is off by defa
 | Limits | 500 devices in one check and 30 at once by default. One check at a time. A device that does not finish within 4 minutes is dropped. |
 | Who can start it | Only the page on the server itself. The API and MCP address cannot start it. |
 | Result | `data\livescan.json` holds the last result: device names, builds and program versions. It is covered by the folder lock. |
+
+## Optional custom checks
+
+Custom checks let an administrator ask devices a question of their own. They use the same switch as the live check, so they are off by default.
+
+| Control | Detail |
+|---|---|
+| What a check can read | One registry value or key under `HKEY_LOCAL_MACHINE` or `HKEY_USERS`. The version, size and date of one file. One service. Named properties of one WMI class. Events of one classic event log. The last lines of one text file. |
+| What it changes | Nothing. The code calls `EnumValues` and the `Get...Value` methods of `StdRegProv`, runs `SELECT` queries, and opens a file for reading only. It starts no process and no service, and writes no file to a device. A unit check guards this. |
+| Input checks | The server accepts six check types. A path must be a full local path with no wildcard and no `..`. A WMI class, property and namespace must be plain names. Text that goes into a query is escaped. The job is checked again in the process that asks the devices. |
+| Which devices | Any valid computer name by default. Clear **Allow computers that are not in the results** to limit it to devices that the sources reported. |
+| Network | The same as the live check: ICMP echo, TCP 135 and the dynamic RPC ports. A text log file check also uses SMB (TCP 445) to the administrator share. |
+| Identity | The account that runs Bworld Secure. That account signs in to every computer name that an administrator enters. Enter only names of your own network. |
+| Who can use it | Administrators of Bworld Secure, on the page on the server itself. Viewers, the API and MCP cannot start it or read its results. |
+| Limits | 500 devices in one run and 30 at once by default. One run at a time. 12 checks in a set. 200 events, 200 log lines or 50 WMI rows for each check. A device that does not finish within 5 minutes is dropped. |
+| Result | `data\livechecks` holds the check sets and the last run of each set. The answers can hold log lines and registry values of devices. The folder lock covers it. |
+| Record | Each run writes a `checks-*.log` in `data\logs`: who started it, the check set, each check and the counts. |
 
 **The SCCM script.** When SCCM differs from a device, the Live check tab offers `Ask-SCCM-Client.vbs` as a download. Bworld Secure does not run it. An administrator runs it with a computer name. It calls `SMS_Client.TriggerSchedule` on that computer for four client actions: Discovery Data Collection, Hardware Inventory, Software Updates Scan and Software Updates Deployment Evaluation. It installs nothing, restarts nothing, and changes nothing on the SCCM server. It is the one script from Bworld Secure that does more than read, so review it before use.
 

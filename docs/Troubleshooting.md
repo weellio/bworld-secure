@@ -142,6 +142,23 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 | "This list has more devices than one check takes" | Filter the list further, or raise the limit in **Settings > Live check**. |
 | The check stops early | Open the newest `live-*.log` in `data\logs`. |
 
+## Custom checks
+
+| What you see | What to do |
+|---|---|
+| The tab shows only steps | Tick **Switch on the live check** in **Settings > Live check**, and save. |
+| "Offline", "Not in DNS", "No access", "WMI blocked" | The same as for the live check, above. |
+| "Could not read" in one column | Select the row. The full answer gives the reason for that check. |
+| "Invalid class" or "Invalid namespace" | The WMI class or namespace is not on that device. Check the spelling. |
+| "Invalid query" | The WMI filter is wrong. Use the form `DeviceID='C:'`. |
+| "Access refused to the share" on a log file | The account is not an administrator of the device, or the administrator shares are off. |
+| "The file could not be opened over the share" | A firewall blocks port 445 from the server to the device. |
+| An event log check takes minutes | The log is large. Use fewer days, or add a source or an event ID. |
+| An event log check finds nothing in a log under Applications and Services | Those logs cannot be read this way. Use System, Application or Security. |
+| "A file check needs a full path" | Use a path such as `C:\Windows\notepad.exe`. Wildcards and `%windir%` do not work. |
+| "None of these devices is in the results" | Tick **Allow computers that are not in the results** in **Settings > Live check**. |
+| The run stops early | Open the newest `checks-*.log` in `data\logs`. |
+
 ## API and MCP
 
 | What you see | What to do |

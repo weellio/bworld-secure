@@ -2,6 +2,19 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.35.0
+
+- **Custom checks (new).** A new tab, for administrators. Ask a list of devices your own questions, directly from the server. It needs **Settings > Live check > Switch on the live check**.
+- A check reads one thing: a registry value or key, a file or folder, a service, a WMI class, the event log, or the last lines of a text log file.
+- A check can have a rule, such as "must be equal to Running" or "must be at least 10.0.19045". The table then shows **Pass** or **Fail** for each device.
+- Save your checks as a **check set** and run the set again later. Two example sets come with it: **Patch health** and **SCCM client**. Change them or delete them.
+- **Only test which devices answer** asks no question. It shows which devices are on, which are off, and which refuse the server. Then select **Use the devices that answered** and run a set on those.
+- Type or paste the computer names, or select **Custom checks** on the Devices list or on a vulnerability.
+- The last run of each set is kept. Select a row for the full answer: every event, every log line, every WMI row. Two CSV exports: one row for each device, or one row for each line.
+- A check runs nothing on a device and changes nothing. A text log file is read over the administrator share of the device, so that check also needs port 445.
+- New setting **Allow computers that are not in the results**, on by default. Switch it off to ask only devices that SCCM, Intune or Defender reported.
+- Not tested yet against devices on a real network. The checks were run against the computer that Bworld Secure runs on.
+
 ## 1.34.0
 
 - **End of support (new).** Fix first has a card **End of support**. It lists the Windows versions and the software on your devices that get no security updates any more, and those that lose them in the next 6, 12 or 24 months. Each row has the date, the time left and the devices.

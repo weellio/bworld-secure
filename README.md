@@ -140,6 +140,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Help | How to use the page, step by step. Who can open it and what each role sees. Then how to set up Intune and Defender: choose what to read, copy the request for the security team, the certificate steps, where each Settings value comes from, and what to do when a test fails. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
+| Custom checks | Your own questions to a list of devices: a registry value, a file, a service, WMI, the event log or a log file. With Pass and Fail. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the scheduled run. Select a card title to open or close the card. |
@@ -581,6 +582,67 @@ Tell your security team before a large check. One server that asks hundreds of d
 
 With demo data the devices do not exist, so the answers are made up. The page says so.
 
+## Custom checks
+
+Ask a list of devices your own questions. The server asks each device directly and shows the answers in one table.
+
+1. Open **Settings > Live check**, tick **Switch on the live check** and select **Save**.
+2. Open the **Custom checks** tab.
+3. Under **1. Devices**, type or paste the computer names. Or open **Devices**, filter the list and select **Custom checks**.
+4. Under **2. What to ask**, select **Run** beside a check set.
+5. Select a row for the full answer.
+
+### What a check reads
+
+| Type | It reads | Example |
+|---|---|---|
+| Registry | One value, or whether a key is there. `HKEY_LOCAL_MACHINE` or `HKEY_USERS`. | `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, value `UBR` |
+| File or folder | Whether it is there, its version, its size and its date | `C:\Windows\CCM\CcmExec.exe` |
+| Service | The state, the start type and the account | `wuauserv` |
+| WMI | The properties you name, from one class, with a filter | `Win32_LogicalDisk`, `FreeSpace`, `DeviceID='C:'` |
+| Event log | The newest events of one log, by source, event ID, level and days | `System`, ID 41, the last 7 days |
+| Text log file | The last lines of a file, or only the lines with a text | `C:\Windows\CCM\Logs\WUAHandler.log` |
+
+### Pass and Fail
+
+A check can have a rule. Without a rule it only shows the answer.
+
+| Rule | Compared with |
+|---|---|
+| Must exist, Must not exist | The key, the value, the file, the service, or a WMI row |
+| Must be equal to, Must not be equal to, Must contain | Registry: the value. File: the version. Service: the state. WMI: the first property of the first row. |
+| Must be at least, Must be at most | The same. Versions and numbers compare as numbers. |
+| Any rule on an event log or a log file | The number of events, or the number of lines found. "Must be equal to 0" means none. |
+
+### Check sets
+
+A check set is a list of up to 12 checks with a name. Select **New check set**, or **Edit**, **Copy** or **Delete** beside a set.
+
+Two example sets come with Bworld Secure: **Patch health** and **SCCM client**. They are examples. Change them to fit your network.
+
+### Find the devices that are on first
+
+1. Add all the names.
+2. Select **Only test which devices answer**. It asks no question.
+3. Select **Use the devices that answered**.
+4. Run a check set on those.
+
+### Questions
+
+| Question | Answer |
+|---|---|
+| Does it change a device? | No. It runs nothing on a device, starts no service and writes no file. |
+| How does it connect? | A ping, or port 135. Then WMI (DCOM), as the account that runs Bworld Secure. A text log file is read over the administrator share (`C$`), port 445. |
+| What access does it need? | That account needs administrator rights on the devices. |
+| Which computers can I ask? | Any computer name. To allow only devices from the results, clear **Allow computers that are not in the results** in **Settings > Live check**. |
+| Who can use it? | Administrators of Bworld Secure. A viewer does not see the tab. |
+| What is kept? | The last run of each check set, in `data\livechecks`. A new run of a set replaces the old one. |
+| How much does one check return? | Up to 200 events or 200 log lines, and up to 50 WMI rows. A log file is read from its last 256 KB. |
+| Which event logs? | The classic logs, such as System, Application and Security. |
+| Can a path have a wildcard or `%windir%`? | No. Use a full path, such as `C:\Windows\notepad.exe`. |
+
+With demo data the devices do not exist, so the answers are made up. The page says so.
+
 ## AI help: plan and runbook
 
 ![A plan for approval and the start of a runbook, written by a local model for one Fix first action](docs/img/ai-runbook.png)
@@ -803,7 +865,7 @@ Leave the fields empty for the standard look.
 ## Security
 
 - **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
-- **Live check:** off by default. When you use it, the server connects to the devices you picked, over WMI, and only reads.
+- **Live check and Custom checks:** off by default. When you use them, the server connects to the devices you picked, over WMI, and only reads. A text log file check also reads over the administrator share.
 - **AI help:** off by default. When you use it, the server sends what the run found (product, versions, device counts) and public CVE facts to the AI address you set. No device name, user name or serial number is sent.
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Sign-in:** the page asks Windows who opens it. Only the account that runs Bworld Secure gets in, plus the Windows groups you name. See [Who can open the page](#who-can-open-the-page).
@@ -827,7 +889,7 @@ The top right of the page shows your Windows account and your role.
 | Viewer | The members of the **Viewers group** | Read, filter and export the lists and the report |
 | Nobody | Every other account | Nothing. The page says who to ask |
 
-A viewer has no Settings, no **Run now**, no accepted risks, no Live check, no API tab and no AI help. A viewer cannot use a saved AI key.
+A viewer has no Settings, no **Run now**, no accepted risks, no Live check, no Custom checks, no API tab and no AI help. A viewer cannot use a saved AI key.
 
 Set it up in **Settings > This page**:
 
@@ -849,6 +911,7 @@ What each role sees:
 | Plan, Runbook and slides (AI help) | Yes | No |
 | Accept a risk | Yes | No |
 | Check live, and the Live check tab | Yes | No |
+| Custom checks | Yes | No |
 | API tab | Yes | No |
 | Settings, Run now, Update | Yes | No |
 
@@ -948,6 +1011,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `Serve.ps1` | The local web server (localhost only) |
 | `Collect.ps1` | One collection run: feeds, sources, matching, results |
 | `LiveScan.ps1` | One live check: asks the devices and compares the answers |
+| `LiveChecks.ps1` | One run of custom checks: asks the devices your own questions |
 | `Api.ps1` | The API and MCP address, when you switch it on. Read-only, on its own port. |
 | `lib\` | Feeds, SCCM, Intune, Defender, matching, alerts, support, read-only copy and demo code |
 | `web\` | The page |
@@ -966,6 +1030,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\events.json` | The alerts, kept for 90 days by default |
 | `data\alerts.jsonl` | Alerts for a SIEM agent, when that setting is on |
 | `data\livescan.json` | The result of the last live check |
+| `data\livechecks` | Your check sets, and the last run of each set |
 | `data\ai-notes.json` | The plans and runbooks that the AI model wrote, when AI help is on |
 | `data\api-keys.json` | The hashes of the API keys, and the secret for masked names. No key is stored. |
 | `data\api-requests.log` | Every API and MCP request: when, which key, from which address, and what was asked |
@@ -996,7 +1061,9 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - Months behind counts back as far as Bworld Secure has data: 3 months on the first run, and one more with every month it runs.
 - End of support covers the products in its list. Software that is not in the list has no row, also when its vendor has ended support.
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
-- The read-only copy has no Alerts tab, no Code tab, no API tab and no Live check tab.
+- The read-only copy has no Alerts tab, no Code tab, no API tab, no Live check tab and no Custom checks tab.
+- Custom checks are not tested yet against devices on a real network. They were run against the computer that Bworld Secure runs on.
+- Custom checks read the classic event logs only, not the logs under Applications and Services.
 - The live check reaches only Windows devices that the server can reach. Laptops off the network and devices managed only by Intune will often give no answer.
 - The live check compares what the inventory lists for a device. It does not search a device for software that the inventory never saw.
 - A missing update (KB) that a newer update replaced still shows as missing in the live check. The Windows build line is the reliable one.
