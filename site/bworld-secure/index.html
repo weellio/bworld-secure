@@ -78,6 +78,7 @@
         <li><b>Why does this device not take the update?</b><span>A waiting restart, a full disk or an update scan that fails, with the error code and what it means.</span></li>
         <li><b>Why does SCCM show an old update as failed?</b><span>A newer update replaced it. The devices that have the newer one get their own line.</span></li>
         <li><b>What does this registry key say on 300 servers?</b><span>Custom checks ask a list of devices your own question: a registry value, a file version, a service, WMI, the event log or a log file. Each answer gets Pass or Fail.</span></li>
+        <li><b>Which devices have broken WMI?</b><span>The WMI health test names them, with the error and what to try. A scan no longer waits on them.</span></li>
         <li><b>What loses support next?</b><span>The Windows versions and the server software on your devices, with the date and the device count.</span></li>
         <li><b>Which team falls behind?</b><span>The months of updates each device misses, by department, site or update ring.</span></li>
         <li><b>What if I cannot fix it yet?</b><span>Accept the risk with a reason and an end date. Move the date later when you need to. Every change is kept, with the person.</span></li>
@@ -160,6 +161,11 @@
       <div class="shots two">
         <figure class="shot"><img src="/bworld-secure/img/custom-checks.png" alt="The Custom checks tab: a box with ten computer names, two saved check sets, counts of devices that answered and that failed a check, and a table with one column for each check and Pass or Fail beside each answer. One row is open and shows the full answer of each check." width="1440" height="1587" loading="lazy"><figcaption>One column for each check, with Pass or Fail. Open a row for the full answer. Demo data.</figcaption></figure>
         <figure class="shot"><img src="/bworld-secure/img/custom-checks-editor.png" alt="The editor of a check set named SCCM client with four checks: a service that must be Running, the version of a file, and the last 40 lines of two log files" width="1400" height="914" loading="lazy"><figcaption>A check set: a service, a file version and two log files</figcaption></figure>
+      </div>
+      <h3 style="margin-top:40px">One broken device should not stall the other 299</h3>
+      <p class="sub">A server with broken WMI can hold a scan thread for minutes. The WMI health test does four small reads on each device and times them. A device that does not answer in 30 seconds is given up and skipped in later runs. You get a fix list: the failed step, the error code and what to try.</p>
+      <div class="shots one">
+        <figure class="shot"><img src="/bworld-secure/img/wmi-health.png" alt="A WMI health test of twelve devices. Each row has four timed steps with Pass or Fail, and the answer Healthy, WMI problem or WMI hangs. One row is open: the device connected in 0.3 seconds, then gave no answer in 30 seconds, and a box says what to try." width="1440" height="1407" loading="lazy"><figcaption>Five healthy, four with a WMI error, two that hang. Demo data.</figcaption></figure>
       </div>
     </div>
   </section>

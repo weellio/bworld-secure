@@ -140,7 +140,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 | Help | How to use the page, step by step. Who can open it and what each role sees. Then how to set up Intune and Defender: choose what to read, copy the request for the security team, the certificate steps, where each Settings value comes from, and what to do when a test fails. |
 | Groups | Devices by workstations and servers, department, manager, office, site, OU or operating system. Click a row for its devices, or copy its computer names. |
 | Live check | Asks devices directly: fixed, still vulnerable, or restart needed. Compares the answers with the inventory: same, inventory is old, missed, or no answer. |
-| Custom checks | Your own questions to a list of devices: a registry value, a file, a service, WMI, the event log or a log file. With Pass and Fail. |
+| Custom checks | Your own questions to a list of devices: a registry value, a file, a service, WMI, the event log or a log file. With Pass and Fail. Also a WMI health test, which finds the devices where WMI is broken or hangs. |
 | Coverage | Devices missing from Defender, devices only in Defender, unsupported Windows versions and devices not seen lately. |
 | Report | A management report: where we are, targets, and a ranked top-10 action plan. |
 | Settings | Every setting, Test buttons, Run now and the scheduled run. Select a card title to open or close the card. |
@@ -631,16 +631,48 @@ Two example sets come with Bworld Secure: **Patch health** and **SCCM client**. 
 3. Select **Use the devices that answered**.
 4. Run a check set on those.
 
+### Find the devices where WMI is broken
+
+One device with broken WMI can hold up a run. Test WMI first.
+
+![A WMI health test: four timed steps for each device, with Healthy, WMI problem or WMI hangs. One row is open and says what to try. Demo data.](docs/img/wmi-health.png)
+
+1. Add the names.
+2. Select **Test WMI on these devices**.
+3. Read the **Answer** column: **Healthy**, **WMI problem** or **WMI hangs**.
+4. Select **Use the healthy devices**, and run a check set on those.
+5. Select **Export the fix list** for a CSV of the other devices, with what to try on each.
+
+The test does four small reads and times each one.
+
+| Step | It reads |
+|---|---|
+| Connect to WMI | A ping, port 135, then a connection to `root\cimv2` |
+| Read the Windows name | `Win32_OperatingSystem` |
+| Read one registry value | The Windows build, through `StdRegProv` |
+| Read one service | `Win32_Service`, the service `Winmgmt` |
+
+| Answer | Meaning |
+|---|---|
+| Healthy | All four steps answered. |
+| WMI problem | A step gave an error. The row has the name of the error, its code and what to try. |
+| WMI hangs | A step did not answer within the time limit. The test gave the device up and went on. |
+
+The time limit is 30 seconds for one device. Change it in **Settings > Live check > WMI health test: longest wait for one device**.
+
+**Devices that hung are left out next time.** Bworld Secure keeps a list of them in `data\livechecks\hung.json`. A later health test or check set shows them as **Not asked**. Tick **Ask devices that hung before** to try them again. A device that answers as healthy leaves the list. **Copy their names** and **Clear this list** are beside the tick box.
+
 ### Questions
 
 | Question | Answer |
 |---|---|
 | Does it change a device? | No. It runs nothing on a device, starts no service and writes no file. |
+| What if a device hangs? | The run gives it up and asks the next one. The limit is 30 seconds in the WMI health test, and 5 minutes for a check set. The device shows as **WMI hangs**. |
 | How does it connect? | A ping, or port 135. Then WMI (DCOM), as the account that runs Bworld Secure. A text log file is read over the administrator share (`C$`), port 445. |
 | What access does it need? | That account needs administrator rights on the devices. |
 | Which computers can I ask? | Any computer name. To allow only devices from the results, clear **Allow computers that are not in the results** in **Settings > Live check**. |
 | Who can use it? | Administrators of Bworld Secure. A viewer does not see the tab. |
-| What is kept? | The last run of each check set, in `data\livechecks`. A new run of a set replaces the old one. |
+| What is kept? | The last run of each check set, and the list of devices that hung, in `data\livechecks`. A new run of a set replaces the old one. |
 | How much does one check return? | Up to 200 events or 200 log lines, and up to 50 WMI rows. A log file is read from its last 256 KB. |
 | Which event logs? | The classic logs, such as System, Application and Security. |
 | Can a path have a wildcard or `%windir%`? | No. Use a full path, such as `C:\Windows\notepad.exe`. |
@@ -1067,6 +1099,7 @@ GitHub runs all four on every change. The browser tests never save settings and 
 - Alerts compare one run with the run before. Something that appears and goes between two runs is not seen.
 - The read-only copy has no Alerts tab, no Code tab, no API tab, no Live check tab and no Custom checks tab.
 - Custom checks are not tested yet against devices on a real network. They were run against the computer that Bworld Secure runs on.
+- The WMI health test is not tested yet against a device where WMI really hangs. The time limit was tested with a made-up device that never answers.
 - Custom checks read the classic event logs only, not the logs under Applications and Services.
 - The live check reaches only Windows devices that the server can reach. Laptops off the network and devices managed only by Intune will often give no answer.
 - The live check compares what the inventory lists for a device. It does not search a device for software that the inventory never saw.

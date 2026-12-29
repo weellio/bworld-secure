@@ -10,6 +10,7 @@
 . (Join-Path $PSScriptRoot 'lib\Tracking.ps1')
 . (Join-Path $PSScriptRoot 'lib\Query.ps1')
 . (Join-Path $PSScriptRoot 'lib\LiveScan.ps1')
+. (Join-Path $PSScriptRoot 'lib\LiveChecks.ps1')
 
 $ErrorActionPreference = 'Stop'
 Start-VdLog 'live' | Out-Null
@@ -18,7 +19,7 @@ $results = New-Object System.Collections.ArrayList
 $state = @{ state = 'running'; pid = $PID; started = $started; finished = ''; total = 0; done = 0; title = ''; by = ''; demo = $false; error = ''; results = @() }
 function Save-State { $state.results = $results.ToArray(); $state.done = $results.Count; Write-VdJsonFile $script:VdLivePath $state }
 
-$pool = $null
+$given = 0
 try {
     $job = Read-VdJsonFile $script:VdLiveJobPath
     if (-not $job) { throw 'The list of devices for the live check is missing.' }
@@ -41,9 +42,7 @@ try {
             if (([DateTime]::UtcNow - $lastSave).TotalMilliseconds -gt 700) { Save-State; $lastSave = [DateTime]::UtcNow }
         }
     } else {
-        $pool = [RunspaceFactory]::CreateRunspacePool(1, $threads)
-        $pool.Open()
-        $work = New-Object System.Collections.ArrayList
+        $jobs = New-Object System.Collections.ArrayList
         foreach ($n in $names) {
             $i = [int]$m.nameIdx[$n]
             $dv = $m.devs[$i]
@@ -52,37 +51,16 @@ try {
                 [void]$results.Add((Compare-VdLiveDevice $m $i @{ n = $n; status = 'skip'; why = 'Only Windows devices can be checked live.'; ip = ''; ms = 0; os = ''; boot = ''; kbs = @(); apps = @() }))
                 continue
             }
-            $ps = [PowerShell]::Create()
-            $ps.RunspacePool = $pool
-            [void]$ps.AddScript($script:VdLiveProbe.ToString()).AddArgument($n).AddArgument([string[]]@(Get-VdLiveWanted $m $i)).AddArgument(20)
-            [void]$work.Add(@{ ps = $ps; handle = $ps.BeginInvoke(); n = $n; i = $i; at = [DateTime]::UtcNow; started = $null })
+            [void]$jobs.Add(@{ n = $n; i = $i; args = @($n, [string[]]@(Get-VdLiveWanted $m $i), 20) })
         }
-        while ($work.Count) {
-            if (Test-Path $script:VdLiveStopPath) { $stopped = $true; break }
-            $now = [DateTime]::UtcNow
-            foreach ($w in @($work)) {
-                $facts = $null
-                if ($w.handle.IsCompleted) {
-                    try { $facts = @($w.ps.EndInvoke($w.handle))[0] } catch { $facts = $null }
-                    if (-not $facts) { $facts = @{ n = $w.n; status = 'error'; why = 'The read failed.'; ip = ''; ms = 0; os = ''; boot = ''; kbs = @(); apps = @() } }
-                } elseif ($w.ps.InvocationStateInfo.State -eq 'Running') {
-                    # A device that hangs must not hold up the rest. The clock starts when its turn starts.
-                    if (-not $w.started) { $w.started = $now }
-                    elseif (($now - $w.started).TotalSeconds -gt 240) {
-                        try { [void]$w.ps.BeginStop($null, $null) } catch { }
-                        $facts = @{ n = $w.n; status = 'error'; why = 'The device did not finish answering within 4 minutes.'; ip = ''; ms = 240000; os = ''; boot = ''; kbs = @(); apps = @() }
-                    }
-                }
-                if ($facts) {
-                    [void]$results.Add((Compare-VdLiveDevice $m $w.i $facts))
-                    if ($w.handle.IsCompleted) { try { $w.ps.Dispose() } catch { } }
-                    $work.Remove($w)
-                }
-            }
-            if (($now - $lastSave).TotalMilliseconds -gt 1000) { Save-State; $lastSave = $now }
-            Start-Sleep -Milliseconds 150
+        # A device that hangs must not hold up the rest: after 4 minutes it is given up, and its place in the pool is filled again.
+        $res = Invoke-VdProbePool -Jobs $jobs -Script $script:VdLiveProbe.ToString() -Threads $threads -LimitSec 240 -StopPath $script:VdLiveStopPath -OnTick { Save-State } -OnDone {
+            param($j, $facts, $hang)
+            if ($hang) { $facts = @{ n = $j.n; status = 'error'; why = 'The device did not finish answering within 4 minutes.'; ip = ''; ms = 240000; os = ''; boot = ''; kbs = @(); apps = @() } }
+            elseif (-not $facts) { $facts = @{ n = $j.n; status = 'error'; why = 'The read failed.'; ip = ''; ms = 0; os = ''; boot = ''; kbs = @(); apps = @() } }
+            [void]$results.Add((Compare-VdLiveDevice $m ([int]$j.i) $facts))
         }
-        if ($stopped) { foreach ($w in $work) { try { [void]$w.ps.BeginStop($null, $null) } catch { } } }
+        $stopped = [bool]$res.stopped; $given = [int]$res.given
     }
     $state.state = if ($stopped) { 'stopped' } else { 'done' }
     $state.finished = Get-VdIsoNow
@@ -97,7 +75,7 @@ try {
     Write-VdLog "Live check failed: $($_.Exception.Message)" 'ERROR'
 } finally {
     foreach ($f in $script:VdLiveJobPath, $script:VdLiveStopPath) { try { if (Test-Path $f) { Remove-Item $f -Force } } catch { } }
-    # Do not wait for threads that still hang on a device.
-    if ($pool) { try { [void]$pool.BeginClose($null, $null) } catch { } }
 }
+# A thread that hangs inside Windows can also hold up a normal exit. Everything is saved, so end at once.
+if ($given) { [Diagnostics.Process]::GetCurrentProcess().Kill() }
 [Environment]::Exit(0)

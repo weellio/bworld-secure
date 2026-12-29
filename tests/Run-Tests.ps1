@@ -840,6 +840,54 @@ try {
         Assert-True  "checks: a log file gives its last lines with the text, or says why not ($($mr.h.val)$($mr.h.err))" (($mr.h.pass -eq 'pass' -and @($mr.h.rows).Count -eq 1 -and $mr.h.rows[0] -eq 'ERROR again') -or $mr.h.err -ne '')
     }
 
+    # ---- WMI health test, the hard limit for each device, and the devices that hung.
+    Assert-Equal 'health: access refused has a plain name' 'Access refused' (Get-VdWmiError (New-Object UnauthorizedAccessException 'x')).name
+    $rpc = Get-VdWmiError (New-Object Runtime.InteropServices.COMException('The RPC server is unavailable.', -2147023174))
+    Assert-True  'health: RPC unavailable has a name, a code and a thing to try' ($rpc.name -eq 'RPC unavailable' -and $rpc.code -eq '0x800706BA' -and $rpc.fix -like '*firewall*' -and $rpc.known)
+    Assert-Equal 'health: a damaged repository points to winmgmt' $true ((Get-VdWmiError (New-Object Runtime.InteropServices.COMException('x', -2147217392))).fix -like '*winmgmt /verifyrepository*')
+    $unk = Get-VdWmiError (New-Object Exception 'Something else')
+    Assert-True  'health: an unknown error keeps what Windows says' ($unk.name -eq 'WMI error' -and $unk.text -eq 'Something else' -and -not $unk.known)
+    Assert-Equal 'health: the test has four steps' 4 @(Get-VdHealthSteps).Count
+    $st4 = @(@{ id = 'connect'; ok = $true; ms = 300; val = 'Connected' }, @{ id = 'os'; ok = $true; ms = 100; val = 'Windows 11' }, @{ id = 'reg'; ok = $true; ms = 100; val = 'Build 26100' }, @{ id = 'svc'; ok = $true; ms = 100; val = 'Running' })
+    $h1 = ConvertTo-VdHealthRow @{ n = 'A'; status = 'ok'; ping = $true; rpc = $true; steps = $st4; ms = 600 } 30
+    Assert-True  'health: four good steps are healthy' ($h1.row.health -eq 'Healthy' -and $h1.row.fail -eq 0 -and $h1.row.c[0].val -eq 'Connected, 0.3 s' -and $h1.row.prob -eq '')
+    $h2 = ConvertTo-VdHealthRow @{ n = 'B'; status = 'ok'; ping = $true; rpc = $false; steps = @(@{ id = 'connect'; ok = $false; ms = 900; code = '0x800706BA'; name = 'RPC unavailable'; text = 'The RPC server is unavailable.'; fix = 'F' }); ms = 900 } 30
+    Assert-True  'health: a failed connect names the problem, and the other steps are not asked' ($h2.row.health -eq 'WMI problem' -and $h2.row.prob -eq 'RPC unavailable' -and $h2.row.pstep -eq 'Connect to WMI' -and $h2.row.c[1].val -eq 'Not asked' -and $h2.row.fail -eq 1)
+    Assert-True  'health: the full answer says whether ping and port 135 answered' ($h2.detail.checks[0].rows[0] -eq 'Ping: answered. Port 135: closed.' -and ($h2.detail.checks[0].rows -join ' ') -like '*0x800706BA*')
+    $h3 = ConvertTo-VdHealthRow @{ n = 'C'; status = 'ok'; ping = $true; rpc = $true; steps = @($st4[0]); hang = $true; hangStep = 'os'; ms = 30000 } 30
+    Assert-True  'health: a device that hangs is reported with the step it hung on' ($h3.row.health -eq 'WMI hangs' -and $h3.row.pstep -eq 'Read the Windows name' -and $h3.row.c[1].val -eq 'No answer in 30 s' -and $h3.row.c[1].pass -eq 'fail' -and $h3.row.c[0].pass -eq 'pass' -and $h3.row.fix -like '*winmgmt*')
+    $h4 = ConvertTo-VdHealthRow @{ n = 'D'; status = 'ok'; ping = $true; rpc = $true; steps = @(); hang = $true; hangStep = ''; ms = 30000 } 30
+    Assert-Equal 'health: a hang before the first answer counts as the connect step' 'Connect to WMI' $h4.row.pstep
+    Assert-True  'health: a device that is off has no steps' (@((ConvertTo-VdHealthRow @{ n = 'E'; status = 'offline'; why = 'off'; steps = @() } 30).row.c).Count -eq 0)
+    $dh = @(foreach ($i in 1..300) { (ConvertTo-VdHealthRow (New-VdHealthDemoFacts "WS-$i") 30).row })
+    Assert-True  'health: demo data has healthy devices, problems and hangs' (@($dh | Where-Object { $_.health -eq 'Healthy' }).Count -gt 150 -and @($dh | Where-Object { $_.health -eq 'WMI hangs' }).Count -gt 0 -and @($dh | Where-Object { $_.health -eq 'WMI problem' }).Count -gt 0)
+    Assert-True  'health: the limit for one device is 30 seconds in a new install' ((Get-VdDefaultConfig).Live.HealthSeconds -eq 30)
+    Assert-True  'health: the test does not start while the live check is switched off' ((Start-VdCheckRun $dc2 @('PC1') 'wmihealth' 't').error -like '*switched off*')
+    $hsrc = $script:VdHealthProbe.ToString()
+    Assert-True  'health: the test changes nothing on a device' (-not ($hsrc -match 'Set\w+Value|CreateKey|DeleteKey|DeleteValue|ChangeStartMode|StartService|StopService|Win32_Process|\.Delete\(|\.Put\(') -and @([regex]::Matches($hsrc, "InvokeMethod\('(\w+)'") | ForEach-Object { $_.Groups[1].Value } | Where-Object { $_ -ne 'GetStringValue' }).Count -eq 0)
+    $hme = & $script:VdHealthProbe $env:COMPUTERNAME 15
+    $hrow = (ConvertTo-VdHealthRow $hme 30).row
+    Assert-True  "health: WMI on this computer is healthy ($($hme.status) $($hrow.prob))" ($hme.status -eq 'ok' -and $hrow.health -eq 'Healthy' -and @($hme.steps).Count -eq 4)
+    # The thread pool. A fake device blocks where a stop request cannot reach it, as a device with damaged WMI does.
+    $fakeProbe = { param([string]$Name, [int]$Ms) if ($Sync) { $Sync["$Name|step"] = 'os' }; if ($Name -like 'hang*') { [Threading.Thread]::Sleep(25000) } else { [Threading.Thread]::Sleep($Ms) }; @{ n = $Name; fn = (Get-VdWmiError (New-Object UnauthorizedAccessException 'x')).name } }
+    $pj = @(@{ n = 'hang1'; args = @('hang1', 0) }, @{ n = 'hang2'; args = @('hang2', 0) }) + @(foreach ($i in 1..12) { @{ n = "pc$i"; args = @("pc$i", 200) } })
+    $pgot = New-Object System.Collections.ArrayList
+    $psw = [Diagnostics.Stopwatch]::StartNew()
+    $pres = Invoke-VdProbePool -Jobs $pj -Script $fakeProbe.ToString() -Threads 2 -LimitSec 2 -Functions @('Get-VdWmiError') -OnDone { param($j, $f, $h) [void]$pgot.Add(@{ n = $j.n; hang = [bool]$h; step = $(if ($h) { $h.step }); fn = $(if ($f) { $f.fn }) }) }
+    Assert-True  "pool: two stuck devices on two threads do not hold up the other twelve ($([int]$psw.Elapsed.TotalSeconds) s)" ($pgot.Count -eq 14 -and $pres.given -eq 2 -and $psw.Elapsed.TotalSeconds -lt 15)
+    Assert-True  'pool: a stuck device is reported with the step it was on' (@($pgot | Where-Object { $_.hang -and $_.step -eq 'os' }).Count -eq 2)
+    Assert-True  'pool: the threads know the error names' (@($pgot | Where-Object { $_.fn -eq 'Access refused' }).Count -eq 12)
+    # The devices that hung.
+    Assert-Equal 'hung: the list starts empty' 0 (Get-VdCheckHung).Count
+    Save-VdCheckHung @{ 'pc-a' = @{ n = 'PC-A'; at = '2026-12-20T10:00:00Z'; step = 'Read the Windows name' }; 'bad name' = @{ n = 'bad name'; at = ''; step = '' } }
+    $hl = Get-VdCheckHung
+    Assert-True  'hung: a saved device is read back, and a name that is no computer name is dropped' ($hl.Count -eq 1 -and $hl['pc-a'].step -eq 'Read the Windows name')
+    Assert-Equal 'hung: the page gets the list' 1 @((Get-VdCheckStatus $on2 '').hung).Count
+    Clear-VdCheckHung
+    Assert-Equal 'hung: the list can be cleared' 0 (Get-VdCheckHung).Count
+    Assert-True  'hung: the name of the health test cannot be taken by a check set' ((Save-VdCheckSet @{ id = 'wmihealth'; name = 'x'; checks = @(@{ t = 'svc'; name = 'a' }) }).id -ne 'wmihealth')
+    Remove-Item $script:VdCheckDir -Recurse -Force -ErrorAction SilentlyContinue
+
     # Removing a key.
     Remove-VdApiKey $k1.id
     Assert-True  'keys: a removed key stops working' ($null -eq (Test-VdApiKey $k1.key))

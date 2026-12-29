@@ -76,7 +76,7 @@
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
     live: { err: '', filter: 'all', q: '', open: {}, limit: 300 },
-    checks: { names: '', view: '', err: '', msg: '', filter: 'all', q: '', open: {}, det: {}, limit: 300, edit: null, editErr: '' },
+    checks: { names: '', view: '', err: '', msg: '', again: false, filter: 'all', q: '', open: {}, det: {}, limit: 300, edit: null, editErr: '' },
     api: { tool: 'claude', newKey: '', keyName: '', keyMask: true, keyAreas: ['vuln', 'alerts', 'code'], err: '', mask: '', maskRes: '' },
   };
 
@@ -3064,6 +3064,7 @@ ${body}
       { k: 'Enabled', label: 'Switch on the live check', type: 'bool', help: 'Adds a "Check live" button to device lists. Bworld Secure then asks those devices directly, from this computer, and compares the answers with the inventory. It shows each device as fixed, still vulnerable, or restart needed. It only reads. The account that runs Bworld Secure needs administrator rights on the devices. This also switches on the Custom checks tab.' },
       { k: 'MaxDevices', label: 'Most devices in one check', type: 'number', help: 'Default 500. A larger list is refused.' },
       { k: 'Threads', label: 'Devices asked at the same time', type: 'number', help: 'Default 30. A lower number is slower and puts less load on the network.' },
+      { k: 'HealthSeconds', label: 'WMI health test: longest wait for one device (seconds)', type: 'number', help: 'Default 30. A device that does not finish the test in this time is reported as "WMI hangs" and is left out of later runs. Raise it for slow links.' },
       { k: 'AnyName', label: 'Allow computers that are not in the results', type: 'bool', help: 'For the Custom checks tab. When this is on, you can type or paste any computer name. When it is off, only devices that SCCM, Intune or Defender reported are asked.' },
     ] , tests: [] },
     { sec: 'Api', title: 'API and MCP', fields: [
@@ -3687,7 +3688,7 @@ ${body}
     evt: [['log', 'Log', '', 'System'], ['src', 'Source', '', 'Optional'], ['ids', 'Event IDs', '', 'Optional, such as 20, 41'], ['level', 'Level', 'sel', [['', 'Any'], ['warn', 'Errors and warnings'], ['error', 'Errors']]], ['days', 'Last days', 'num'], ['max', 'Most events', 'num']],
     log: [['path', 'Full path on the device', 'wide', 'C:\\Windows\\CCM\\Logs\\WUAHandler.log'], ['lines', 'Last lines', 'num'], ['has', 'Only lines with this text', '', 'Optional']],
   };
-  const CHK_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows' };
+  const CHK_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows', stuck: 'WMI hangs', hung: 'Not asked' };
   const chkNames = (text) => Array.from(new Set(String(text || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)));
   const chkNew = (t) => ({ t, label: '', op: '', v: '', ...({ reg: { hive: 'HKLM', key: '', name: '' }, file: { path: '' }, svc: { name: '' }, wmi: { ns: 'root\\cimv2', cls: '', props: '', where: '' }, evt: { log: 'System', src: '', ids: '', level: '', days: 7, max: 50 }, log: { path: '', lines: 50, has: '' } }[t]) });
   const chkPill = (p) => (p === 'pass' ? '<span class="st st-good">Pass</span>' : p === 'fail' ? '<span class="st st-bad">Fail</span>' : '');
@@ -3721,6 +3722,9 @@ ${body}
     const answered = R.filter((r) => r.status === 'ok');
     const grp = (k) => R.filter((r) => chkGroup(r) === k).length;
     const hasRule = checks.some((c) => c.op);
+    const isHealth = !!(run && run.set && run.set.id === 'wmihealth');
+    const good = isHealth ? answered.filter((r) => !r.fail) : answered;
+    const hung = C.hung || [];
     const pct = run && run.total ? Math.round((100 * (run.done || 0)) / run.total) : 0;
     const stateLine = !run ? 'No run yet' : running ? `Running: ${fmt(run.done || 0)} of ${fmt(run.total || 0)} devices` : `${{ done: 'Finished', stopped: 'Stopped', failed: 'Failed' }[run.state] || run.state}: ${fmt(R.length)} of ${fmt(run.total || 0)} devices${run.finished ? `, ${esc(new Date(run.finished).toLocaleString())}` : ''}`;
 
@@ -3760,10 +3764,10 @@ ${body}
       else if (!d) inner = '<p class="muted">Loading the answer...</p>';
       else if (d.error) inner = `<p class="bad-text">${esc(d.error)}</p>`;
       else inner = checks.map((c) => { const x = (d.checks || []).find((y) => y.id === c.id) || {}; return `<div class="ck-ans"><b>${esc(c.label)}</b> ${chkPill(x.pass)} <span class="mono">${esc(x.val || '')}</span>${x.err ? ` <span class="bad-text">Could not read: ${esc(x.err)}</span>` : ''}${(x.rows || []).length ? `<pre class="ck-rows">${esc(x.rows.join('\n'))}</pre>` : ''}</div>`; }).join('');
-      return `<tr class="live-detail"><td colspan="${3 + checks.length}">${r.why ? `<p>${esc(r.why)}</p>` : ''}${inner}<p class="muted">${r.ip ? `Address ${esc(r.ip)}. ` : ''}${r.ms ? `Took ${(r.ms / 1000).toFixed(1)} s.` : ''}</p></td></tr>`;
+      return `<tr class="live-detail"><td colspan="${3 + checks.length}">${r.why ? `<p>${esc(r.why)}</p>` : ''}${r.prob ? `<div class="ck-fix"><b>${esc(r.prob)}</b>${r.pstep ? `, at the step "${esc(r.pstep)}"` : ''}${r.code ? ` <span class="mono">${esc(r.code)}</span>` : ''}<div><b>What to try:</b> ${esc(r.fix || '')}</div></div>` : ''}${inner}<p class="muted">${r.ip ? `Address ${esc(r.ip)}. ` : ''}${r.ms ? `Took ${(r.ms / 1000).toFixed(1)} s.` : ''}</p></td></tr>`;
     };
     const cell = (r, c) => { const x = (r.c || []).find((y) => y.id === c.id); if (!x) return '<td></td>'; return `<td>${x.err ? '<span class="muted">Could not read</span>' : `<span class="mono">${esc(x.val)}</span>`} ${chkPill(x.pass)}</td>`; };
-    const body = rows.slice(0, st.limit).map((r) => { const g = chkGroup(r); return `<tr class="live-row${g === 'fail' ? ' live-bad' : g === 'ok' && hasRule ? ' live-fixed' : ''}" data-ckdev="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b></td><td>${esc(CHK_STATUS[r.status] || r.status)}</td><td>${esc(r.os || '')}</td>${checks.map((c) => cell(r, c)).join('')}</tr>${st.open[r.n] ? detail(r) : ''}`; }).join('');
+    const body = rows.slice(0, st.limit).map((r) => { const g = chkGroup(r); return `<tr class="live-row${g === 'fail' ? ' live-bad' : g === 'ok' && hasRule ? ' live-fixed' : ''}" data-ckdev="${esc(r.n)}" tabindex="0"><td><b>${esc(r.n)}</b></td><td>${esc(r.health || CHK_STATUS[r.status] || r.status)}</td><td>${esc(r.os || '')}</td>${checks.map((c) => cell(r, c)).join('')}</tr>${st.open[r.n] ? detail(r) : ''}`; }).join('');
     const opt = (v, l) => `<option value="${v}" ${st.filter === v ? 'selected' : ''}>${l}</option>`;
     const tile = (k, cls, label, num, sub) => `<div class="tile link ${cls}${st.filter === k ? ' on' : ''}" data-ckf="${k}" tabindex="0" role="button" title="Show only these devices"><div class="label">${label}</div><div class="value">${fmt(num)}</div><div class="delta">${sub}</div></div>`;
     const runPick = (C.runs || []).length > 1 ? `<label class="muted">Saved run <select id="ckRun">${C.runs.map((x) => `<option value="${esc(x.set)}" ${x.set === C.shown ? 'selected' : ''}>${esc(x.name)}, ${esc(new Date(x.started).toLocaleString())}</option>`).join('')}</select></label>` : '';
@@ -3773,15 +3777,15 @@ ${body}
         ${tile('ok', '', 'Answered', answered.length, `of ${fmt(R.length)} asked`)}
         ${tile('noans', '', 'No answer', grp('noans'), 'Offline, or not in DNS')}
         ${tile('noread', grp('noread') ? 't-warn' : '', 'Could not read', grp('noread'), 'No access, WMI blocked, or an error')}
-        ${hasRule ? tile('fail', grp('fail') ? 't-bad' : '', 'Failed a check', grp('fail'), `${fmt(grp('ok'))} passed every check`) : ''}
+        ${hasRule ? tile('fail', grp('fail') ? 't-bad' : '', isHealth ? 'WMI problem' : 'Failed a check', grp('fail'), isHealth ? `${fmt(grp('ok'))} healthy, ${fmt(R.filter((r) => r.health === 'WMI hangs').length)} hang` : `${fmt(grp('ok'))} passed every check`) : ''}
       </div>
       <div class="card" id="ckResults" style="margin-top:16px">
         <div class="card-head"><h2>Results</h2><span class="sub">${esc(run.set ? run.set.name : '')}${run.by ? `, started by ${esc(run.by)}` : ''}${run.demo ? '. Demo data: the answers are made up.' : ''}</span><span class="spacer"></span>${runPick}</div>
         <div class="actions" style="margin-bottom:10px">
-          <label class="muted">Show <select id="ckFilter">${opt('all', 'All')}${opt('ok', 'Answered')}${hasRule ? opt('fail', 'Failed a check') : ''}${opt('noans', 'No answer')}${opt('noread', 'Could not read')}</select></label>
+          <label class="muted">Show <select id="ckFilter">${opt('all', 'All')}${opt('ok', 'Answered')}${hasRule ? opt('fail', isHealth ? 'WMI problem' : 'Failed a check') : ''}${opt('noans', 'No answer')}${opt('noread', 'Could not read')}</select></label>
           <label class="muted">Search <input type="search" id="ckQ" value="${esc(st.q)}" placeholder="Name, Windows, answer"></label>
           <button class="ghost" id="ckCopy" type="button">Copy computer names</button><span class="muted copymsg" id="ckCopyMsg" aria-live="polite"></span>
-          <button class="ghost" id="ckCsv" type="button">Export CSV</button>${checks.length ? ' <button class="ghost" id="ckCsvAll" type="button" title="One row for each line of each answer: every event, every log line, every WMI row.">Export CSV with every line</button>' : ''}</div>
+          <button class="ghost" id="ckCsv" type="button">Export CSV</button>${isHealth && grp('fail') ? ' <button class="ghost" id="ckFix" type="button" title="One row for each device with a WMI problem: the problem, the step, the code and what to try.">Export the fix list</button>' : ''}${checks.length ? ' <button class="ghost" id="ckCsvAll" type="button" title="One row for each line of each answer: every event, every log line, every WMI row.">Export CSV with every line</button>' : ''}</div>
         ${body ? `<div class="table-wrap"><table class="data" id="ckTable"><thead><tr><th>Device</th><th>Answer</th><th>Windows</th>${checks.map((c) => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>` : `<div class="muted">${running ? 'Waiting for the first answers...' : 'No devices to show.'}</div>`}
         ${rows.length > st.limit ? '<div class="actions"><button class="ghost" id="ckMore" type="button">Show more</button></div>' : ''}
         ${checks.length ? '<p class="muted">Select a row for the full answer.</p>' : ''}
@@ -3797,13 +3801,14 @@ ${body}
       </div>
       <div class="card" id="ckDevCard" style="margin-top:16px">
         <div class="card-head"><h2>1. Devices</h2><span class="sub" id="ckCount">${fmt(names.length)} ${names.length === 1 ? 'name' : 'names'}</span><span class="spacer"></span>
-          ${answered.length && !running ? `<button class="ghost" id="ckUseOk" type="button" title="Replaces the list with the ${fmt(answered.length)} devices that answered in the run below.">Use the devices that answered</button>` : ''} <button class="ghost" id="ckClear" type="button">Clear</button></div>
+          ${good.length && !running ? `<button class="ghost" id="ckUseOk" type="button" title="Replaces the list with the ${fmt(good.length)} devices of the run below${isHealth ? ' where WMI is healthy' : ' that answered'}.">${isHealth ? 'Use the healthy devices' : 'Use the devices that answered'}</button>` : ''} <button class="ghost" id="ckClear" type="button">Clear</button></div>
         <div><textarea id="ckNames" rows="5" placeholder="One computer name on each line" aria-label="Computer names" spellcheck="false">${esc(st.names)}</textarea></div>
         <p class="muted">Type or paste the names. Or open <a href="#/devices">Devices</a>, filter the list, and select <b>Custom checks</b>. One run takes ${fmt(C.max || 0)} devices at most.${C.anyName ? '' : ' Only devices that are in the results are asked.'}</p>
       </div>
       <div class="card" id="ckSetCard" style="margin-top:16px">
         <div class="card-head"><h2>2. What to ask</h2><span class="sub">${fmt(sets.length)} ${sets.length === 1 ? 'check set' : 'check sets'}</span><span class="spacer"></span>${E ? '' : '<button class="ghost" id="ckNewSet" type="button">New check set</button>'}</div>
-        ${E ? editor : `<div class="actions" style="margin-bottom:10px"><button class="ghost" id="ckOnline" type="button" ${running || C.busy ? 'disabled' : ''} title="Asks no question. It only tests which devices are on and let this server in.">Only test which devices answer</button><span class="muted">Then select <b>Use the devices that answered</b>, and run a check set on those.</span></div>
+        ${E ? editor : `<div class="actions" style="margin-bottom:10px"><button class="ghost" id="ckOnline" type="button" ${running || C.busy ? 'disabled' : ''} title="Asks no question. It only tests which devices are on and let this server in.">Only test which devices answer</button> <button class="ghost" id="ckHealth" type="button" ${running || C.busy ? 'disabled' : ''} title="Four small reads on each device, each timed: connect, the Windows name, one registry value, one service. A device gets ${fmt(C.healthSeconds || 30)} seconds at most.">Test WMI on these devices</button><span class="muted">Then select <b>Use the devices that answered</b>, and run a check set on those.</span></div>
+        <div class="actions" id="ckHung" style="margin-bottom:10px"><label><input type="checkbox" id="ckAgain" ${st.again ? 'checked' : ''}> Ask devices that hung before</label>${hung.length ? `<span class="muted">WMI hung on ${fmt(hung.length)} ${hung.length === 1 ? 'device' : 'devices'} in an earlier run. ${hung.length === 1 ? 'It is' : 'They are'} left out, so ${hung.length === 1 ? 'it does' : 'they do'} not slow a run down.</span> <button class="ghost small" id="ckHungCopy" type="button">Copy their names</button> <button class="ghost small" id="ckHungClear" type="button">Clear this list</button><span class="muted copymsg" id="ckHungMsg" aria-live="polite"></span>` : '<span class="muted">No device hung in an earlier run.</span>'}</div>
         ${setRows ? `<div class="table-wrap"><table class="data" id="ckSets"><thead><tr><th>Check set</th><th>Checks</th><th></th></tr></thead><tbody>${setRows}</tbody></table></div>` : '<p class="muted">No check sets yet. Select <b>New check set</b>.</p>'}`}
       </div>
       ${results}`;
@@ -3812,18 +3817,22 @@ ${body}
     const again = () => renderChecks(view);
     on('#ckNames', 'input', (e) => { st.names = e.target.value; const n = chkNames(st.names).length; $('#ckCount', view).textContent = `${fmt(n)} ${n === 1 ? 'name' : 'names'}`; });
     on('#ckClear', 'click', () => { st.names = ''; again(); });
-    on('#ckUseOk', 'click', () => { st.names = answered.map((r) => r.n).join('\n'); again(); });
+    on('#ckUseOk', 'click', () => { st.names = good.map((r) => r.n).join('\n'); again(); });
     const start = async (setId, label) => {
       const list = chkNames(st.names);
       st.msg = '';
       if (!list.length) { st.err = 'Add at least one computer name under Devices first.'; again(); return; }
       if (!confirm(`Ask ${fmt(list.length)} ${list.length === 1 ? 'device' : 'devices'}?\n\n${label}\n\nBworld Secure asks each device directly from this server. It only reads.`)) return;
-      const r = await api('api/livechecks', { action: 'start', names: list, set: setId });
+      const r = await api('api/livechecks', { action: 'start', names: list, set: setId, again: !!st.again });
       st.err = r && r.ok ? '' : (r && r.error) || 'The run did not start.';
       if (r && r.ok) { st.view = ''; st.open = {}; st.det = {}; st.filter = 'all'; st.q = ''; st.limit = 300; if (r.skipped) st.msg = `${fmt(r.skipped)} ${r.skipped === 1 ? 'name was' : 'names were'} left out. A name must be a computer name${C.anyName ? '' : ' that is in the results'}.`; }
       again();
     };
     on('#ckOnline', 'click', () => start('online', 'This run asks no question. It only tests which devices answer.'));
+    on('#ckHealth', 'click', () => start('wmihealth', `WMI health test: four small reads on each device. A device gets ${C.healthSeconds || 30} seconds at most.`));
+    on('#ckAgain', 'change', (e) => { st.again = e.target.checked; });
+    on('#ckHungCopy', 'click', () => copyNames(hung.map((h) => h.n), $('#ckHungMsg', view)));
+    on('#ckHungClear', 'click', async () => { if (!confirm(`Clear the list of ${fmt(hung.length)} ${hung.length === 1 ? 'device' : 'devices'} that hung?\n\nThe next run asks them again.`)) return; await api('api/livechecks', { action: 'clearhung' }); again(); });
     $$('[data-ckrun]', view).forEach((b) => b.addEventListener('click', () => { const s = sets.find((x) => x.id === b.dataset.ckrun); if (s) start(s.id, `Check set: ${s.name} (${s.checks.length} ${s.checks.length === 1 ? 'check' : 'checks'})`); }));
     on('#ckStop', 'click', async () => { await api('api/livechecks', { action: 'stop' }); });
     // The editor.
@@ -3868,9 +3877,14 @@ ${body}
     const passText = (p) => ({ pass: 'Pass', fail: 'Fail', na: 'Could not read' }[p] || '');
     on('#ckCsv', 'click', () => {
       const head = ['Device', 'Answer', 'Reason', 'Address', 'Windows', 'Failed checks'];
+      if (isHealth) head.push('Problem', 'Code', 'What to try');
       for (const c of checks) { head.push(c.label); if (c.op) head.push(`${c.label}: result`); }
-      const out = rows.map((r) => { const line = [r.n, CHK_STATUS[r.status] || r.status, r.why || '', r.ip || '', r.os || '', r.status === 'ok' && hasRule ? r.fail || 0 : '']; for (const c of checks) { const x = (r.c || []).find((y) => y.id === c.id) || {}; line.push(x.err ? 'Could not read' : String(x.val == null ? '' : x.val)); if (c.op) line.push(passText(x.pass)); } return line; });
+      const out = rows.map((r) => { const line = [r.n, r.health || CHK_STATUS[r.status] || r.status, r.why || '', r.ip || '', r.os || '', r.status === 'ok' && hasRule ? r.fail || 0 : '']; if (isHealth) line.push(r.prob || '', r.code || '', r.fix || ''); for (const c of checks) { const x = (r.c || []).find((y) => y.id === c.id) || {}; line.push(x.err ? 'Could not read' : String(x.val == null ? '' : x.val)); if (c.op) line.push(passText(x.pass)); } return line; });
       csvDownload(`custom-checks-${today}.csv`, head, out);
+    });
+    on('#ckFix', 'click', () => {
+      const out = R.filter((r) => r.status === 'ok' && r.fail).sort((a, b) => (a.prob || '').localeCompare(b.prob || '') || a.n.localeCompare(b.n)).map((r) => [r.n, r.health || '', r.prob || '', r.pstep || '', r.code || '', r.fix || '', r.ip || '']);
+      csvDownload(`wmi-fix-list-${today}.csv`, ['Device', 'State', 'Problem', 'Failed step', 'Code', 'What to try', 'Address'], out);
     });
     on('#ckCsvAll', 'click', async () => {
       let all = null; try { all = await fetch(`api/livechecks?set=${encodeURIComponent(C.shown)}&all=1`, { cache: 'no-store' }).then((r) => r.json()); } catch (e) { all = null; }
@@ -4391,6 +4405,7 @@ ${body}
     ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
     ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
     ['Ask devices my own question', '<a href="#/checks">Custom checks</a>. Add the computer names, then run a check set. A check reads a registry value, a file, a service, WMI, the event log or a log file.'],
+    ['Find devices where WMI is broken', '<a href="#/checks">Custom checks</a>. Add the names and select <b>Test WMI on these devices</b>. Then select <b>Export the fix list</b>.'],
     ['See which devices are online', '<a href="#/checks">Custom checks</a>. Add the names and select <b>Only test which devices answer</b>.'],
     ['See if a fix is reaching the devices', '<a href="#/plan">Fix first</a>. Open the fix and select <b>Follow this fix</b>. Its device count is kept at every run.'],
     ['Know what is due next', '<a href="#/plan">Fix first</a> &gt; Due soon'],

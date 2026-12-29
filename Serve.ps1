@@ -90,7 +90,7 @@ $script:Choices = @{
 }
 $script:Ranges = @{ 'Web.Port' = @(1024, 65535); 'General.StaleDays' = @(1, 3650); 'General.MsrcMonths' = @(1, 12); 'General.NvdRecentDays' = @(0, 120); 'General.HistoryDays' = @(7, 3650); 'Report.TargetPatchPct' = @(1, 100); 'Report.TargetKevPct' = @(0, 100); 'Report.TargetDays' = @(1, 365)
     'Report.SlaCritical' = @(1, 365); 'Report.SlaHigh' = @(1, 365); 'Report.SlaMedium' = @(1, 365); 'Report.SlaLow' = @(1, 730); 'Email.Port' = @(1, 65535)
-    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365); 'Api.Port' = @(1024, 65535); 'Api.RatePerMinute' = @(10, 6000); 'Live.MaxDevices' = @(1, 5000); 'Live.Threads' = @(1, 64) }
+    'Siem.Port' = @(1, 65535); 'Alerts.SpikeDevices' = @(0, 1000000); 'Alerts.EpssPct' = @(0, 100); 'Alerts.KeepDays' = @(7, 730); 'Code.KeepDays' = @(7, 365); 'Api.Port' = @(1024, 65535); 'Api.RatePerMinute' = @(10, 6000); 'Live.MaxDevices' = @(1, 5000); 'Live.Threads' = @(1, 64); 'Live.HealthSeconds' = @(10, 300) }
 
 function Get-VdPublicConfig($Cfg) {
     $out = @{}; $set = @{}
@@ -543,7 +543,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                     'save' { $x = Save-VdCheckSet $b['set']; Write-VdLog "Check set '$($x.name)' saved by $($who.name)"; Send-VdJson $Ctx 200 @{ ok = $true; set = $x } }
                     'delete' { Remove-VdCheckSet ([string]$b['id']); Write-VdLog "Check set $([string]$b['id']) deleted by $($who.name)"; Send-VdJson $Ctx 200 @{ ok = $true } }
                     'stop' { Send-VdJson $Ctx 200 (Stop-VdCheckRun $Cfg) }
-                    'start' { Send-VdJson $Ctx 200 (Start-VdCheckRun $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['set']) ([string]$who.name)) }
+                    'start' { Send-VdJson $Ctx 200 (Start-VdCheckRun $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['set']) ([string]$who.name) ([bool]$b['again'])) }
+                    'clearhung' { Clear-VdCheckHung; Write-VdLog "The list of devices that hung was cleared by $($who.name)"; Send-VdJson $Ctx 200 @{ ok = $true } }
                     default { Send-VdJson $Ctx 200 @{ ok = $false; error = 'Unknown action.' } }
                 }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }

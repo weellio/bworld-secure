@@ -145,6 +145,27 @@ It reads only. The counts on the other tabs do not change.
 
 It reads only. The counts on the other tabs do not change.
 
+### The time limit for one device
+
+A WMI call to a device with broken WMI can wait for minutes. The WMI timeout does not always stop it. So the live check and the custom checks have a second, hard limit.
+
+1. Each device runs in its own thread, from a pool. The thread writes its start time and its current step to a shared table.
+2. The main loop reads that table. A device that is over the limit is given up: its row is written with the step it was on, and the thread is told to stop.
+3. A thread that hangs inside WMI may not stop. The pool then gets one more place, so the other devices keep their speed.
+4. When the run is done and a device was given up, the process ends itself. That frees any thread that still hangs.
+
+| Run | Limit for one device |
+|---|---|
+| WMI health test | 30 seconds. Change it in **Settings > Live check**. |
+| Check set | 5 minutes |
+| Live check | 4 minutes |
+
+### The WMI health test
+
+**Test WMI on these devices** runs the same `LiveChecks.ps1` with a fixed list of four steps: connect, read `Win32_OperatingSystem`, read one registry value through `StdRegProv`, read the service `Winmgmt`. Each step is timed. An error code gets a plain name and a line with what to try.
+
+A device that is given up goes into `data\livechecks\hung.json`. Later health tests and check sets leave those devices out, unless **Ask devices that hung before** is ticked. A healthy answer takes a device off the list.
+
 ## The API and MCP address
 
 `Api.ps1` is a second, separate listener. `Serve.ps1` starts it when **Settings > API and MCP** is switched on, and stops it when the page stops.

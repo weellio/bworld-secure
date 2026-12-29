@@ -152,7 +152,7 @@ function Save-VdCheckSet($Set) {
     $seen = @{}
     $checks = @(foreach ($c in $raw) { $x = ConvertTo-VdCheck $c; if ($seen.ContainsKey($x.id)) { $x.id = New-VdCheckId }; $seen[$x.id] = 1; $x })
     $id = [string]$Set['id']
-    if (-not (Test-VdCheckSetId $id) -or $id -eq 'online') { $id = New-VdCheckId }
+    if (-not (Test-VdCheckSetId $id) -or $id -in 'online', 'wmihealth') { $id = New-VdCheckId }
     $new = @{ id = $id; name = $name; checks = $checks }
     $sets = @(Get-VdCheckSets); $done = $false
     $out = @(foreach ($s in $sets) { if ($s.id -eq $id) { $done = $true; $new } else { $s } })
@@ -242,6 +242,7 @@ $script:VdCheckProbe = {
         $reg = $null
         $out = New-Object System.Collections.ArrayList
         foreach ($c in $Checks) {
+            if ($Sync) { $Sync["$Name|step"] = [string]$c.label }
             $x = @{ id = [string]$c.id; ok = $true; found = $false; cmp = ''; val = ''; rows = @(); err = '' }
             $rows = New-Object System.Collections.ArrayList
             try {
@@ -391,7 +392,8 @@ $script:VdCheckProbe = {
                 }
             } catch {
                 $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
-                $x.ok = $false; $x.err = & $cut $e.Message 300
+                $we = Get-VdWmiError $e
+                $x.ok = $false; $x.err = & $cut $(if ($we.known) { "$($we.name) ($($we.code)). $($we.text)" } else { $e.Message }) 300
             }
             $x.rows = $rows.ToArray()
             [void]$out.Add($x)
@@ -482,6 +484,263 @@ function New-VdCheckDemoFacts([string]$Name, $Checks) {
     return $f
 }
 
+# ---------------------------------------------------------------- WMI errors in plain words
+# What to tell the technician. The tool runs none of this.
+$script:VdWmiFix = @{
+    fw      = 'Check that the device is on. Then allow the rule group "Windows Management Instrumentation (WMI)" in its firewall, for this server.'
+    access  = 'Add the account that runs Bworld Secure to the local Administrators group of the device.'
+    svc     = 'On the device, set the service "Windows Management Instrumentation" to Automatic and start it.'
+    restart = 'On the device, restart the service "Windows Management Instrumentation". Then test again.'
+    repo    = 'On the device, run: winmgmt /verifyrepository . If it says the repository is not consistent, run: winmgmt /salvagerepository . Then restart the device and test again.'
+    hang    = 'On the device, restart the service "Windows Management Instrumentation". If it hangs again, run: winmgmt /verifyrepository . If it says the repository is not consistent, run: winmgmt /salvagerepository .'
+    later   = 'Test again later.'
+}
+
+# The code of an error, a short name for it, and what to try. Used inside the threads that ask the devices too.
+function Get-VdWmiError($Exception) {
+    $e = $Exception; while ($e -and $e.InnerException) { $e = $e.InnerException }
+    $code = 0
+    try { if ($e.GetType().FullName -eq 'System.Management.ManagementException') { $code = [int]$e.ErrorCode } else { $code = [int]$e.HResult } } catch { $code = 0 }
+    $hex = '0x{0:X8}' -f $code
+    $known = @{
+        '0x800706BA' = @('RPC unavailable', 'fw'); '0x800706BE' = @('The connection broke', 'restart'); '0x800706BF' = @('The connection broke', 'restart')
+        '0x800706D9' = @('WMI does not listen', 'svc'); '0x80070005' = @('Access refused', 'access'); '0x80041003' = @('Access refused', 'access')
+        '0x80041010' = @('Class missing', 'repo'); '0x8004100E' = @('Namespace missing', 'repo'); '0x80041013' = @('Provider failed to load', 'repo')
+        '0x80041011' = @('Provider missing', 'repo'); '0x80041014' = @('WMI did not start', 'repo'); '0x80041001' = @('WMI failed', 'restart')
+        '0x80041002' = @('Not found in WMI', 'repo'); '0x8004100A' = @('WMI critical error', 'repo'); '0x80041006' = @('WMI is out of memory', 'restart')
+        '0x80041032' = @('The call was cancelled', 'restart'); '0x00040004' = @('Timed out', 'hang'); '0x800705B4' = @('Timed out', 'hang')
+        '0x80080005' = @('The WMI service did not start', 'svc'); '0x80070422' = @('The WMI service is disabled', 'svc'); '0x8007045B' = @('The device is shutting down', 'later')
+        '0x800706BB' = @('The device is too busy', 'later'); '0x80041033' = @('WMI is shutting down', 'later'); '0x80010108' = @('The connection was closed', 'restart')
+    }
+    $fix = @{
+        fw      = 'Check that the device is on. Then allow the rule group "Windows Management Instrumentation (WMI)" in its firewall, for this server.'
+        access  = 'Add the account that runs Bworld Secure to the local Administrators group of the device.'
+        svc     = 'On the device, set the service "Windows Management Instrumentation" to Automatic and start it.'
+        restart = 'On the device, restart the service "Windows Management Instrumentation". Then test again.'
+        repo    = 'On the device, run: winmgmt /verifyrepository . If it says the repository is not consistent, run: winmgmt /salvagerepository . Then restart the device and test again.'
+        hang    = 'On the device, restart the service "Windows Management Instrumentation". If it hangs again, run: winmgmt /verifyrepository . If it says the repository is not consistent, run: winmgmt /salvagerepository .'
+        later   = 'Test again later.'
+    }
+    $msg = ''; if ($e) { $msg = ([string]$e.Message -replace '\s+', ' ').Trim() }
+    if ($msg.Length -gt 300) { $msg = $msg.Substring(0, 300) }
+    $k = $known[$hex]
+    if ($k) { return @{ code = $hex; name = $k[0]; text = $msg; fix = $fix[$k[1]]; known = $true } }
+    return @{ code = $(if ($code) { $hex } else { '' }); name = 'WMI error'; text = $msg; fix = $fix['restart']; known = $false }
+}
+
+# ---------------------------------------------------------------- the WMI health test
+# Four small reads, each timed. A device can pass the first and hang on the second: that is the sign of damaged WMI.
+function Get-VdHealthSteps {
+    return @(
+        @{ id = 'connect'; t = 'health'; label = 'Connect to WMI'; op = 'exists'; v = '' },
+        @{ id = 'os'; t = 'health'; label = 'Read the Windows name'; op = 'exists'; v = '' },
+        @{ id = 'reg'; t = 'health'; label = 'Read one registry value'; op = 'exists'; v = '' },
+        @{ id = 'svc'; t = 'health'; label = 'Read one service'; op = 'exists'; v = '' }
+    )
+}
+
+# Runs in its own thread. $Sync comes from the thread pool: the probe writes there which step it is on,
+# so a device that hangs can still be reported with the step it hung on.
+$script:VdHealthProbe = {
+    param([string]$Name, [int]$TimeoutSec)
+    $r = @{ n = $Name; status = 'ok'; why = ''; ip = ''; os = ''; ms = 0; ping = $false; rpc = $false; steps = @() }
+    $steps = New-Object System.Collections.ArrayList
+    if ($Sync) { $Sync["$Name|steps"] = $steps }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $run = {
+        param($Id, $Body)
+        if ($Sync) { $Sync["$Name|step"] = $Id }
+        $t = [Diagnostics.Stopwatch]::StartNew()
+        $s = @{ id = $Id; ok = $true; ms = 0; val = ''; code = ''; name = ''; text = ''; fix = '' }
+        try { $s.val = [string](& $Body) }
+        catch { $x = Get-VdWmiError $_.Exception; $s.ok = $false; $s.code = $x.code; $s.name = $x.name; $s.text = $x.text; $s.fix = $x.fix }
+        $s.ms = [int]$t.ElapsedMilliseconds
+        [void]$steps.Add($s)
+        return $s
+    }
+    try {
+        Add-Type -AssemblyName System.Management
+        # Online: a ping, and the port that WMI starts on. Both are tested, so a closed port shows.
+        try {
+            $ping = New-Object Net.NetworkInformation.Ping
+            try { $pr = $ping.Send($Name, 1000) } finally { $ping.Dispose() }
+            if ($pr.Status -eq [Net.NetworkInformation.IPStatus]::Success) { $r.ip = $pr.Address.ToString(); $r.ping = $true }
+        } catch {
+            $e = $_.Exception; $notFound = $false
+            while ($e) { if ($e -is [Net.Sockets.SocketException] -and $e.SocketErrorCode -in 'HostNotFound', 'NoData', 'TryAgain') { $notFound = $true }; $e = $e.InnerException }
+            if ($notFound) { $r.status = 'notfound'; $r.why = 'The name was not found in DNS.'; return $r }
+        }
+        $tcp = New-Object Net.Sockets.TcpClient
+        try {
+            $ar = $tcp.BeginConnect($Name, 135, $null, $null)
+            if ($ar.AsyncWaitHandle.WaitOne(1500)) { try { $tcp.EndConnect($ar); $r.rpc = $tcp.Connected } catch { $r.rpc = $false } }
+        } catch { $r.rpc = $false } finally { $tcp.Close() }
+        if (-not $r.ping -and -not $r.rpc) { $r.status = 'offline'; $r.why = 'No answer to ping or on port 135. The device is off or not on this network.'; return $r }
+
+        $co = New-Object System.Management.ConnectionOptions
+        $co.Impersonation = [System.Management.ImpersonationLevel]::Impersonate
+        $co.Authentication = [System.Management.AuthenticationLevel]::PacketPrivacy
+        $co.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        $eo = New-Object System.Management.EnumerationOptions
+        $eo.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        $imo = New-Object System.Management.InvokeMethodOptions
+        $imo.Timeout = [TimeSpan]::FromSeconds($TimeoutSec)
+        $scope = New-Object System.Management.ManagementScope("\\$Name\root\cimv2", $co)
+        $c = & $run 'connect' { $scope.Connect(); 'Connected' }
+        if ($c.ok) {
+            $o1 = & $run 'os' {
+                $v = ''
+                $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery('SELECT Caption FROM Win32_OperatingSystem')), $eo)
+                foreach ($o in $q.Get()) { $v = ([string]$o['Caption']).Trim() }
+                $q.Dispose()
+                if (-not $v) { throw 'The query gave no row.' }
+                $v
+            }
+            if ($o1.ok) { $r.os = $o1.val }
+            [void](& $run 'reg' {
+                    $regScope = New-Object System.Management.ManagementScope("\\$Name\root\default", $co)
+                    $regScope.Connect()
+                    $reg = New-Object System.Management.ManagementClass($regScope, (New-Object System.Management.ManagementPath('StdRegProv')), $null)
+                    $in = $reg.GetMethodParameters('GetStringValue'); $in['hDefKey'] = [uint32]2147483650; $in['sSubKeyName'] = 'SOFTWARE\Microsoft\Windows NT\CurrentVersion'; $in['sValueName'] = 'CurrentBuild'
+                    $o = $reg.InvokeMethod('GetStringValue', $in, $imo)
+                    if ([long]$o['ReturnValue'] -ne 0) { throw "The registry read returned error $([long]$o['ReturnValue'])." }
+                    "Build $([string]$o['sValue'])"
+                })
+            [void](& $run 'svc' {
+                    $v = ''
+                    $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery("SELECT State FROM Win32_Service WHERE Name='Winmgmt'")), $eo)
+                    foreach ($o in $q.Get()) { $v = [string]$o['State'] }
+                    $q.Dispose()
+                    if (-not $v) { throw 'The query gave no row.' }
+                    $v
+                })
+        }
+    } catch {
+        $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+        $r.status = 'error'; $r.why = "The test failed: $($e.Message)"
+    } finally { $r.ms = [int]$sw.ElapsedMilliseconds; $r.steps = $steps.ToArray() }
+    return $r
+}
+
+# One device of a health test: the short line for the table and the long answer.
+# $Facts.hang is set by the thread pool when the device did not finish within the limit.
+function ConvertTo-VdHealthRow($Facts, [int]$LimitSec) {
+    $row = @{ n = [string]$Facts.n; status = [string]$Facts.status; why = [string]$Facts.why; ip = [string]$Facts.ip; ms = [int]$Facts.ms; os = [string]$Facts.os; c = @(); fail = 0; health = ''; prob = ''; pstep = ''; code = ''; fix = '' }
+    $detail = @{ n = [string]$Facts.n; checks = @() }
+    if ($Facts.status -ne 'ok') { return @{ row = $row; detail = $detail } }
+    $by = @{}; foreach ($s in $Facts.steps) { if ($s) { $by[[string]$s.id] = $s } }
+    $hang = [bool]$Facts.hang
+    $hangStep = [string]$Facts.hangStep
+    if ($hang -and (-not $hangStep -or $by.ContainsKey($hangStep))) { $hangStep = @(Get-VdHealthSteps | Where-Object { -not $by.ContainsKey($_.id) })[0].id }
+    $short = New-Object System.Collections.ArrayList; $long = New-Object System.Collections.ArrayList
+    $net = "Ping: $(if ($Facts.ping) { 'answered' } else { 'no answer' }). Port 135: $(if ($Facts.rpc) { 'open' } else { 'closed' })."
+    foreach ($d in Get-VdHealthSteps) {
+        $s = $by[$d.id]
+        $val = 'Not asked'; $pass = ''; $rows = @()
+        if ($s -and $s.ok) { $val = "$($s.val), $(([double]$s.ms / 1000).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)) s"; $pass = 'pass' }
+        elseif ($s) {
+            $val = [string]$s.name; $pass = 'fail'
+            $rows = @("Took $(([double]$s.ms / 1000).ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)) s.") + @(if ($s.code) { "Code: $($s.code)" }) + @(if ($s.text) { "Windows says: $($s.text)" })
+            if (-not $row.prob) { $row.prob = [string]$s.name; $row.pstep = [string]$d.label; $row.code = [string]$s.code; $row.fix = [string]$s.fix }
+        } elseif ($hang -and $d.id -eq $hangStep) {
+            $val = "No answer in $LimitSec s"; $pass = 'fail'
+            $rows = @("The device did not finish this step within $LimitSec seconds. The test stopped waiting.")
+            if (-not $row.prob) { $row.prob = 'WMI hangs'; $row.pstep = [string]$d.label; $row.fix = $script:VdWmiFix['hang'] }
+        }
+        if ($d.id -eq 'connect') { $rows = @($net) + $rows }
+        if ($pass -eq 'fail') { $row.fail++ }
+        [void]$short.Add(@{ id = $d.id; val = $val; pass = $pass; err = $false })
+        [void]$long.Add(@{ id = $d.id; val = $val; pass = $pass; err = ''; rows = @($rows) })
+    }
+    $row.c = $short.ToArray(); $detail.checks = $long.ToArray()
+    $row.health = if ($hang) { 'WMI hangs' } elseif ($row.fail) { 'WMI problem' } else { 'Healthy' }
+    return @{ row = $row; detail = $detail }
+}
+
+function New-VdHealthDemoFacts([string]$Name) {
+    $h = 0; foreach ($ch in $Name.ToCharArray()) { $h = ($h * 31 + [int]$ch) % 9973 }
+    $pct = $h % 100
+    $f = @{ n = $Name; status = 'ok'; why = ''; ip = "10.$($h % 200).$($h % 250).$(($h % 253) + 1)"; os = 'Windows (demo)'; ms = 600 + ($h % 1500); ping = $true; rpc = $true; steps = @() }
+    if ($pct -lt 8) { $f.status = 'offline'; $f.why = 'No answer to ping or on port 135. The device is off or not on this network.'; $f.ms = 2500; return $f }
+    if ($pct -lt 10) { $f.status = 'notfound'; $f.why = 'The name was not found in DNS.'; $f.ms = 40; return $f }
+    $ok = { param($id, $val, $ms) @{ id = $id; ok = $true; ms = $ms; val = $val; code = ''; name = ''; text = ''; fix = '' } }
+    $bad = { param($id, $hex, $name, $fix, $text) @{ id = $id; ok = $false; ms = 900; val = ''; code = $hex; name = $name; text = $text; fix = $script:VdWmiFix[$fix] } }
+    if ($pct -lt 13) { $f.steps = @((& $bad 'connect' '0x80070005' 'Access refused' 'access' 'Access is denied.')); return $f }
+    if ($pct -lt 16) { $f.ping = $true; $f.rpc = $false; $f.steps = @((& $bad 'connect' '0x800706BA' 'RPC unavailable' 'fw' 'The RPC server is unavailable.')); return $f }
+    $all = @((& $ok 'connect' 'Connected' (200 + $h % 400)), (& $ok 'os' 'Windows (demo)' (80 + $h % 200)), (& $ok 'reg' 'Build 19045' (60 + $h % 150)), (& $ok 'svc' 'Running' (70 + $h % 150)))
+    if ($pct -lt 20) { $f.steps = @($all[0]); $f.hang = $true; $f.hangStep = 'os'; return $f }
+    if ($pct -lt 23) { $f.steps = @($all[0], $all[1], (& $bad 'reg' '0x80041013' 'Provider failed to load' 'repo' 'Provider load failure'), $all[3]); return $f }
+    if ($pct -lt 25) { $f.steps = @($all[0], (& $bad 'os' '0x80041010' 'Class missing' 'repo' 'Invalid class'), $all[2], (& $bad 'svc' '0x80041010' 'Class missing' 'repo' 'Invalid class')); return $f }
+    $f.steps = $all
+    return $f
+}
+
+# ---------------------------------------------------------------- devices that hung
+# A device where WMI hung is left out of the next runs, so it cannot slow them down. You can ask it again.
+$script:VdCheckHungPath = Join-Path $script:VdCheckDir 'hung.json'
+function Get-VdCheckHung {
+    $out = @{}
+    $f = Read-VdJsonFile $script:VdCheckHungPath
+    if ($f -and $f['devices']) { foreach ($d in $f['devices']) { if ($d -and (Test-VdLiveName ([string]$d['n']))) { $out[([string]$d['n']).ToLowerInvariant()] = @{ n = [string]$d['n']; at = [string]$d['at']; step = (Get-VdCheckText $d['step'] 80) } } } }
+    return $out
+}
+function Save-VdCheckHung($Map) { Initialize-VdCheckDir; Write-VdJsonFile $script:VdCheckHungPath @{ devices = @($Map.Values | Sort-Object { $_.n }) } }
+function Clear-VdCheckHung { if (Test-Path $script:VdCheckHungPath) { Remove-Item $script:VdCheckHungPath -Force } }
+
+# ---------------------------------------------------------------- the thread pool, with a hard limit for each device
+# Each job is @{ n = name; args = @(...) }. $Script is the text of a probe.
+# A device that does not finish within $LimitSec is given up: $OnDone gets no answer and the step it was on.
+# Its thread may stay stuck inside Windows. The pool then gets one more place, so the stuck thread does not slow the rest.
+function Invoke-VdProbePool {
+    param($Jobs, [string]$Script, [int]$Threads, [int]$LimitSec, [scriptblock]$OnDone, [scriptblock]$OnTick, [string]$StopPath, [string[]]$Functions)
+    $sync = [hashtable]::Synchronized(@{})
+    $iss = [System.Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
+    foreach ($fn in $Functions) { $iss.Commands.Add((New-Object System.Management.Automation.Runspaces.SessionStateFunctionEntry($fn, (Get-Item "function:$fn").Definition))) }
+    $pool = [RunspaceFactory]::CreateRunspacePool($iss)
+    [void]$pool.SetMinRunspaces(1); [void]$pool.SetMaxRunspaces([Math]::Max(1, $Threads))
+    $pool.Open()
+    # The wrapper notes when the turn of a device really starts. A device that waits in the queue is not on the clock.
+    $wrap = 'param($__s, $__n, $__a) $__s["$__n|start"] = [DateTime]::UtcNow; $Sync = $__s; & {' + "`n" + $Script + "`n" + '} @__a'
+    $work = New-Object System.Collections.ArrayList
+    foreach ($j in $Jobs) {
+        $ps = [PowerShell]::Create()
+        $ps.RunspacePool = $pool
+        [void]$ps.AddScript($wrap).AddArgument($sync).AddArgument([string]$j.n).AddArgument([object[]]@($j.args))
+        [void]$work.Add(@{ ps = $ps; handle = $ps.BeginInvoke(); job = $j })
+    }
+    $stopped = $false; $given = 0; $last = [DateTime]::UtcNow
+    while ($work.Count) {
+        if ($StopPath -and (Test-Path $StopPath)) { $stopped = $true; break }
+        $now = [DateTime]::UtcNow
+        foreach ($w in @($work)) {
+            $n = [string]$w.job.n
+            if ($w.handle.IsCompleted) {
+                $facts = $null
+                try { $facts = @($w.ps.EndInvoke($w.handle))[0] } catch { $facts = $null }
+                try { $w.ps.Dispose() } catch { }
+                $work.Remove($w)
+                & $OnDone $w.job $facts $null
+            } else {
+                $start = $sync["$n|start"]
+                if ($start -and ($now - [DateTime]$start).TotalSeconds -gt $LimitSec) {
+                    try { [void]$w.ps.BeginStop($null, $null) } catch { }
+                    try { [void]$pool.SetMaxRunspaces($pool.GetMaxRunspaces() + 1) } catch { }
+                    $given++
+                    $steps = @(); try { if ($sync["$n|steps"]) { $steps = @($sync["$n|steps"].ToArray()) } } catch { $steps = @() }
+                    $work.Remove($w)
+                    & $OnDone $w.job $null @{ step = [string]$sync["$n|step"]; steps = $steps; sec = $LimitSec }
+                }
+            }
+        }
+        if ($OnTick -and ($now - $last).TotalMilliseconds -gt 1000) { & $OnTick; $last = $now }
+        Start-Sleep -Milliseconds 120
+    }
+    if ($stopped) { foreach ($w in $work) { try { [void]$w.ps.BeginStop($null, $null) } catch { } } }
+    # Do not wait for threads that still hang on a device.
+    try { [void]$pool.BeginClose($null, $null) } catch { }
+    return @{ stopped = $stopped; given = $given }
+}
+
 # ---------------------------------------------------------------- start, stop and status, for the page
 function Get-VdCheckRunDir([string]$SetId) { return (Join-Path $script:VdCheckDir "run-$SetId") }
 
@@ -513,7 +772,8 @@ function Get-VdCheckStatus($Cfg, [string]$SetId) {
     $run = $null; if ($SetId) { $run = Get-VdCheckRun $SetId }
     $busy = $false; if ($cur) { $c = Get-VdCheckRun $cur; $busy = [bool]($c -and $c['state'] -eq 'running') }
     return @{ ok = $true; enabled = [bool]$Cfg.Live.Enabled; max = [int]$Cfg.Live.MaxDevices; anyName = [bool]$Cfg.Live.AnyName; sets = @(Get-VdCheckSets)
-        runs = @($runs.ToArray() | Sort-Object { $_.started } -Descending); current = $cur; busy = $busy; shown = $SetId; run = $run }
+        runs = @($runs.ToArray() | Sort-Object { $_.started } -Descending); current = $cur; busy = $busy; shown = $SetId; run = $run
+        hung = @((Get-VdCheckHung).Values | Sort-Object { $_.n }); healthSeconds = [int]$Cfg.Live.HealthSeconds }
 }
 
 function Get-VdCheckDetailPath([string]$SetId, [string]$Name) { return (Join-Path (Get-VdCheckRunDir $SetId) "d-$($Name.ToLowerInvariant()).json") }
@@ -532,13 +792,15 @@ function Get-VdCheckDetails([string]$SetId) {
     return @(foreach ($f in @(Get-ChildItem -Path $dir -File -Filter 'd-*.json' -ErrorAction SilentlyContinue)) { $d = Read-VdJsonFile $f.FullName; if ($d) { $d } })
 }
 
-# SetId 'online' asks no question: it only tests which devices answer.
-function Start-VdCheckRun($Cfg, $Names, [string]$SetId, [string]$By) {
+# SetId 'online' asks no question: it only tests which devices answer. SetId 'wmihealth' is the WMI health test.
+# $Again asks the devices that hung in an earlier run too.
+function Start-VdCheckRun($Cfg, $Names, [string]$SetId, [string]$By, [bool]$Again = $false) {
     if (-not $Cfg.Live.Enabled) { return @{ ok = $false; error = 'The live check is switched off. Switch it on in Settings > Live check.' } }
     $st = Get-VdCheckStatus $Cfg ''
     if ($st.busy) { return @{ ok = $false; error = 'Custom checks are running already. Wait for them, or select Stop.' } }
     $set = $null
     if ($SetId -eq 'online') { $set = @{ id = 'online'; name = 'Which devices answer'; checks = @() } }
+    elseif ($SetId -eq 'wmihealth') { $set = @{ id = 'wmihealth'; name = 'WMI health test'; checks = @(Get-VdHealthSteps) } }
     else { $set = @(Get-VdCheckSets | Where-Object { $_.id -eq $SetId })[0] }
     if (-not $set) { return @{ ok = $false; error = 'This check set does not exist any more. Reload the page.' } }
     $m = $null; try { $m = Get-VdQueryModel } catch { $m = $null }
@@ -568,7 +830,7 @@ function Start-VdCheckRun($Cfg, $Names, [string]$SetId, [string]$By) {
     try { if (Test-Path $script:VdCheckStopPath) { Remove-Item $script:VdCheckStopPath -Force } } catch { }
     $demo = [bool]($m -and $m.demo)
     $By = Get-VdCheckText $By 120
-    Write-VdJsonFile $script:VdCheckJobPath @{ names = $want.ToArray(); set = $set; by = $By; threads = [int]$Cfg.Live.Threads }
+    Write-VdJsonFile $script:VdCheckJobPath @{ names = $want.ToArray(); set = $set; by = $By; threads = [int]$Cfg.Live.Threads; again = $Again; limit = [int]$Cfg.Live.HealthSeconds }
     # The first status names this process, so the run counts as running until the new process writes its own status.
     Write-VdJsonFile (Join-Path $dir 'run.json') @{ state = 'running'; pid = $PID; started = (Get-VdIsoNow); finished = ''; total = $want.Count; done = 0; set = $set; by = $By; demo = $demo; error = ''; rows = @() }
     Write-VdJsonFile $script:VdCheckNowPath @{ set = $set.id }

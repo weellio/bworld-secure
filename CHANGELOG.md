@@ -2,6 +2,19 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.36.0
+
+- **WMI health test (new).** On the **Custom checks** tab, select **Test WMI on these devices**. It finds the devices where WMI is broken or hangs, before they slow down a real run.
+- The test does four small reads on each device, and times each one: connect to WMI, read the Windows name, read one registry value, read one service. The table shows which step failed.
+- A device gets one of three answers: **Healthy**, **WMI problem** or **WMI hangs**. Select **Use the healthy devices**, and run a check set on those.
+- **A hung device no longer holds up a run.** Each device has a hard time limit. When a device does not answer in time, the run gives it up and asks the next one. In the health test the limit is 30 seconds. Change it in **Settings > Live check > WMI health test: longest wait for one device**.
+- The same hard limit now guards check sets (5 minutes for one device) and the Live check (4 minutes for one device).
+- **Devices that hung are left out next time.** Bworld Secure keeps a list of them. A later health test or check set does not ask them, and shows them as **Not asked**. Tick **Ask devices that hung before** to try them again. A device that answers as healthy leaves the list. **Clear this list** empties it.
+- **WMI errors have a plain name.** For example `0x800706BA` shows as "RPC unavailable", and `0x80041013` as "Provider failed to load". Each one comes with what to try.
+- **Export the fix list** gives a CSV of the devices with a WMI problem: the failed step, the error code and what to try. Hand it to the person who repairs them.
+- The hung devices of a Live check are not added to the list. Only the health test and check sets do that.
+- Not tested yet against a device where WMI really hangs. The hard limit was tested with a made-up device that never answers. All real runs were against the computer that Bworld Secure runs on.
+
 ## 1.35.1
 
 - Custom checks: the box for the computer names now uses the full width of the card.

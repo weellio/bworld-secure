@@ -148,6 +148,12 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 |---|---|
 | The tab shows only steps | Tick **Switch on the live check** in **Settings > Live check**, and save. |
 | "Offline", "Not in DNS", "No access", "WMI blocked" | The same as for the live check, above. |
+| "WMI hangs" | The device did not answer a step within the time limit. On the device, restart the service "Windows Management Instrumentation". If it hangs again, run `winmgmt /verifyrepository` on the device. |
+| "Not asked" | WMI hung on this device in an earlier run, so the run left it out. Tick **Ask devices that hung before** and run again, or select **Clear this list**. |
+| "WMI problem" | Select the row. It names the step, the error and what to try. **Export the fix list** gives the same for every device. |
+| "RPC unavailable" on a device that answers a ping | A firewall blocks port 135 or the dynamic RPC ports. Allow "Windows Management Instrumentation" inbound from the server. |
+| "Class missing", "Provider failed to load" or "Namespace missing" | The WMI repository of the device is damaged. On the device, run `winmgmt /verifyrepository`. If it is not consistent, run `winmgmt /salvagerepository`. |
+| Healthy devices show as "WMI hangs" | The network is slow. Raise **WMI health test: longest wait for one device** in **Settings > Live check**. |
 | "Could not read" in one column | Select the row. The full answer gives the reason for that check. |
 | "Invalid class" or "Invalid namespace" | The WMI class or namespace is not on that device. Check the spelling. |
 | "Invalid query" | The WMI filter is wrong. Use the form `DeviceID='C:'`. |
