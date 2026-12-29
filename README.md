@@ -586,6 +586,8 @@ With demo data the devices do not exist, so the answers are made up. The page sa
 
 Ask a list of devices your own questions. The server asks each device directly and shows the answers in one table.
 
+![The Custom checks tab: computer names, two check sets, and a table with Pass or Fail for each check. One row is open. Demo data.](docs/img/custom-checks.png)
+
 1. Open **Settings > Live check**, tick **Switch on the live check** and select **Save**.
 2. Open the **Custom checks** tab.
 3. Under **1. Devices**, type or paste the computer names. Or open **Devices**, filter the list and select **Custom checks**.
@@ -619,6 +621,8 @@ A check can have a rule. Without a rule it only shows the answer.
 A check set is a list of up to 12 checks with a name. Select **New check set**, or **Edit**, **Copy** or **Delete** beside a set.
 
 Two example sets come with Bworld Secure: **Patch health** and **SCCM client**. They are examples. Change them to fit your network.
+
+![The editor of the check set SCCM client: a service, a file version and two log files](docs/img/custom-checks-editor.png)
 
 ### Find the devices that are on first
 

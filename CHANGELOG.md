@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.35.1
+
+- Custom checks: the box for the computer names now uses the full width of the card.
+- The README and the website have pictures of the Custom checks tab.
+
 ## 1.35.0
 
 - **Custom checks (new).** A new tab, for administrators. Ask a list of devices your own questions, directly from the server. It needs **Settings > Live check > Switch on the live check**.

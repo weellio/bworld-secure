@@ -3798,7 +3798,7 @@ ${body}
       <div class="card" id="ckDevCard" style="margin-top:16px">
         <div class="card-head"><h2>1. Devices</h2><span class="sub" id="ckCount">${fmt(names.length)} ${names.length === 1 ? 'name' : 'names'}</span><span class="spacer"></span>
           ${answered.length && !running ? `<button class="ghost" id="ckUseOk" type="button" title="Replaces the list with the ${fmt(answered.length)} devices that answered in the run below.">Use the devices that answered</button>` : ''} <button class="ghost" id="ckClear" type="button">Clear</button></div>
-        <div class="form"><textarea id="ckNames" rows="5" placeholder="One computer name on each line" aria-label="Computer names" spellcheck="false">${esc(st.names)}</textarea></div>
+        <div><textarea id="ckNames" rows="5" placeholder="One computer name on each line" aria-label="Computer names" spellcheck="false">${esc(st.names)}</textarea></div>
         <p class="muted">Type or paste the names. Or open <a href="#/devices">Devices</a>, filter the list, and select <b>Custom checks</b>. One run takes ${fmt(C.max || 0)} devices at most.${C.anyName ? '' : ' Only devices that are in the results are asked.'}</p>
       </div>
       <div class="card" id="ckSetCard" style="margin-top:16px">
