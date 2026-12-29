@@ -232,6 +232,11 @@ button.small { padding: 3px 10px; font-size: 12px; }
 .acc .form { margin-top: 8px; grid-template-columns: 70px 1fr; }
 .acc input[type="date"] { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 5px 8px; color: var(--ink); justify-self: start; }
 td.late { font-weight: 600; }
+.prog { height: 8px; min-width: 120px; background: var(--border); border-radius: 4px; overflow: hidden; }
+.prog > div { height: 100%; background: var(--good); border-radius: 4px 0 0 4px; }
+.badge.done { border-color: var(--good); }
+.deploy .sup { margin-top: 4px; }
+#followCard .spark { width: 140px; height: 28px; }
 
 /* ---------- tooltip */
 .tip { position: fixed; z-index: 60; background: var(--ink); color: var(--surface); padding: 6px 9px; border-radius: 5px; font-size: 12px; pointer-events: none; max-width: 320px; }

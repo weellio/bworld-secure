@@ -62,6 +62,10 @@ More things you will want:
 | Hide a CVE I cannot fix yet | [Due dates and accepted risks](#due-dates-and-accepted-risks) |
 | Prove why a device is on a list | [Why a device is listed](#why-a-device-is-listed) |
 | Give an auditor the evidence | [Evidence](#evidence) |
+| See if a fix is reaching the devices | [Follow a fix](#follow-a-fix) |
+| Know what is due next | [Due soon](#due-soon) |
+| See what the new Microsoft release means for my devices | [New from Microsoft](#new-from-microsoft) |
+| Find a failed update that a newer one replaced | [Deployment status](#deployment-status) |
 | Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
 | Get a mail each morning | [Email summary](#email-summary) |
 | See devices by department or site | [Groups](#groups) |
@@ -208,12 +212,50 @@ Below the list, **Devices that cannot get a fix now** counts the devices that a 
 |---|---|
 | Windows version out of support | No security update exists. Upgrade Windows. |
 | Update install failed | SCCM reports a failed install. |
+| An old update still shows as required | A newer update that replaces it is installed. The device has the fix. See [Deployment status](#deployment-status). |
 | Waiting for a restart | The update is installed but not active. |
 | No contact for 14 days or more | The device is off, or off the network. |
 | Only in Intune, in no update ring | Needs **Read update rings**. |
 | Update ring error or conflict | Needs **Read update rings**. |
 
 The tab uses data from the last run. It needs no new permission.
+
+### Follow a fix
+
+A deployment takes days. Follow a fix to see if it reaches the devices.
+
+1. Open a fix on Fix first.
+2. Select **Follow this fix**.
+3. Look at the card **Fixes you follow** after the next runs.
+
+| Column | What it tells you |
+|---|---|
+| Devices at the start | The count of the last run before you followed the fix |
+| Devices now | The count of the last run. **Done** when no device needs the fix. |
+| Progress | The share of the devices that is fixed, and in how many days |
+| Each run | A line with one point per run |
+
+- **Show devices** lists the devices that still need the fix.
+- The counts are for every device in view of the run, without accepted risks. The device filters at the top do not change them.
+- A fix that comes back, for example on a device that was restored, is open again.
+- **Stop following** removes the fix and its counts. Viewers see the card. Only an administrator follows a fix or stops.
+
+### Due soon
+
+The card **Due soon** lists the fixes whose vulnerabilities reach their due date in the next 7, 14 or 30 days. The soonest is at the top. It shows the first due date, the days left, the vulnerabilities due and the devices.
+
+- A fix that is already past due is not here. Use the filter **Past due only** on the Vulnerabilities tab for those.
+- **List the vulnerabilities** opens the Vulnerabilities tab with only these.
+- The due dates come from your fix-time targets, or from the CISA due date if that is sooner. See [Due dates and accepted risks](#due-dates-and-accepted-risks).
+
+### New from Microsoft
+
+The card **New from Microsoft** shows what one monthly Microsoft release means for your devices. Use it on release day, before you deploy.
+
+- The line at the top counts the vulnerabilities of that release that are on your devices, how many are known exploited or critical, and the devices that need an update.
+- The table has one row per fix, with its devices and the KB.
+- **Release** picks an earlier month. **Export CSV** gives the table for a change request.
+- The card counts only what is on your devices. It follows the device filters at the top.
 
 ## Patched or not
 
@@ -228,6 +270,14 @@ For Windows and Microsoft updates, each fix box also shows the SCCM deployment s
 - Which deployments include it, and to which collections. "No deployment includes this update" is a fact about SCCM only. The devices may get the update another way.
 - How many devices still need it: failed, waiting for a restart, installing or waiting, or no install state yet.
 - **Copy failed** and **Copy restart needed** copy those computer names, one per line.
+
+**A replaced update that still shows as failed.** Microsoft sometimes replaces an update with a newer one. You deploy the newer one. SCCM can then keep the old update as required, and its deployment as failed, on devices that already have the newer one. Those devices have the fix.
+
+- The fix box says **Replaced**, names the update that replaces it, and counts the devices that have the newer update.
+- **Copy newer update installed** copies their names.
+- On Fix first, the line **An old update still shows as required** lists these devices. They are not counted under **Update install failed**.
+- What to do: take the old update out of its deployment in SCCM. Bworld Secure does not change the deployment.
+- Bworld Secure looks one step up: the updates that directly replace this one. The device still stays on the list of the old KB until SCCM stops reporting the old update as required.
 
 In a device panel, the fix box also says when the install failed on that device or it waits for a restart. This is read from SCCM views. Bworld Secure does not create or change deployments.
 
@@ -253,6 +303,7 @@ Bworld Secure reads the rings. It does not create or change them. The install st
 Each vulnerability gets an **Open since** date: the first run that found it on a device. Its **Due** date is open since plus your fix-time target for its severity. A CISA due date that is sooner wins. Set the targets in **Settings > Management report**. The defaults are Critical 15 days, High 30, Medium 60 and Low 90.
 
 - The tile **Past your fix-time target** and the filter **Past due only** list what is late.
+- **Fix first > Due soon** lists what is due in the next days. See [Due soon](#due-soon).
 - The report shows the count past due and the average time to fix over the last 90 days.
 - On the first run, open since is the CVE's publish date, because there is no earlier run to go by.
 
@@ -306,7 +357,7 @@ Bworld Secure can send an email after each run. Fill in **Settings > Email summa
 
 **Email me when a run fails** is on by default. You then also get a short email when a run fails, or when it finishes but SCCM, Intune or Defender was not read. It cannot tell you that the scheduled run never started, so check the "Data from" date on the page now and then.
 
-The email lists new known exploited CVEs, new CVEs, fixed CVEs and items past due, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
+The email lists new known exploited CVEs, new CVEs, fixed CVEs, items past due and items due in the next 7 days, with the change since the last run. Pick **Only when something is new or fixed** to skip quiet days. The first run sends nothing, because there is nothing to compare yet. A failed email is written to the run log and does not stop the run.
 
 ## Alerts
 
@@ -837,6 +888,7 @@ People open `Bworld Secure.html` in that folder. They get every tab except Setti
 | `data\age.json` | When each CVE was first found and fixed, for due dates and time to fix |
 | `data\accepted.json` | Accepted risks |
 | `data\accepted-log.json` | Every change to the accepted risks: who, when and the old end date |
+| `data\fixes.json` | The device count of each fix at the last run, and the fixes you follow with their count at each run |
 | `codescan\` | The code scanner that goes into the kit |
 | `data\codepack\` | Library advisories, made from the OSV downloads in `data\cache\osv\` |
 | `data\code.json` | Code scan results for the Code tab |

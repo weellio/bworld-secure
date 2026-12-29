@@ -295,6 +295,7 @@ try {
     $age = Update-VdAge $fleetCves $pub $useDemo $cveInfo
     $sla = @{ Critical = [int]$cfg.Report.SlaCritical; High = [int]$cfg.Report.SlaHigh; Medium = [int]$cfg.Report.SlaMedium; Low = [int]$cfg.Report.SlaLow; Unknown = [int]$cfg.Report.SlaLow }
     $todayS = (Get-Date).ToString('yyyy-MM-dd'); $overdue = 0; $dueSet = @{}
+    $soonS = (Get-Date).AddDays(7).ToString('yyyy-MM-dd'); $dueSoon = 0
     $accCve = @{}; foreach ($a in @(Get-VdAccepted)) { if ($a['kind'] -eq 'cve' -and [string]$a['until'] -ge $todayS) { $accCve[([string]$a['key']).ToUpperInvariant()] = 1 } }
     foreach ($cve in $fleetCves.Keys) {
         $fs = [string]$age.open[$cve]
@@ -303,7 +304,17 @@ try {
         $due = ([datetime]::ParseExact($fs, 'yyyy-MM-dd', $null)).AddDays($sla[[string]$v.sev]).ToString('yyyy-MM-dd')
         if ($v.kev -and $v.kev.d -and [string]$v.kev.d -lt $due) { $due = [string]$v.kev.d }
         if ($due -lt $todayS -and -not $accCve.ContainsKey($cve.ToUpperInvariant())) { $overdue++; $dueSet[$cve] = 1 }
+        elseif ($due -le $soonS -and -not $accCve.ContainsKey($cve.ToUpperInvariant())) { $dueSoon++ }
     }
+    # Devices per Fix first action, kept from run to run for the fixes you follow.
+    $follow = @()
+    try {
+        $accDev = @{}; foreach ($a in @(Get-VdAccepted)) { if ($a['kind'] -eq 'device' -and [string]$a['until'] -ge $todayS) { $accDev[([string]$a['key']).ToLowerInvariant()] = 1 } }
+        $devNames = @(foreach ($o in $dout) { [string]$o.n })
+        $fixCounts = Get-VdFixCounts $res.groups $gDevs $devNames $kev.Map $accCve $accDev
+        $follow = @(Update-VdFixCounts $fixCounts $useDemo)
+        Write-VdLog "Fix first: $($fixCounts.Count) actions counted, $($follow.Count) followed"
+    } catch { Write-VdLog "Fix counts not kept: $($_.Exception.Message)" 'WARN' }
     $checks = Get-VdDataChecks $sources $res $cfg
     foreach ($c in $checks) { Write-VdLog "Check: $c" 'WARN' }
 
@@ -342,7 +353,7 @@ try {
         age = @{ start = $age.start; mttr = $age.mttr; closed90 = $age.closed90; fixed = @($age.fixed) }
         unmatched = @($res.unmatched); appNames = [int]$res.appNames; join = $res.join
         rings = @($sources | Where-Object { $_.rings } | ForEach-Object { $_.rings })
-        sla = $sla; checks = $checks; accepted = @(Get-VdAccepted); watch = $watchPatterns
+        sla = $sla; checks = $checks; accepted = @(Get-VdAccepted); watch = $watchPatterns; follow = $follow
     }
     $out = @{ meta = $meta; vulns = $vout; groups = $gout; devices = $dout }
     Step 'Writing the results file'
@@ -427,7 +438,7 @@ try {
             if ($dg.first) { Write-VdLog 'Email: first run with email on. The summary starts with the next run.' }
             elseif ($cfg.Email.SendWhen -eq 'Changes' -and -not $dg.newKev.Count -and -not $dg.newCve.Count) { Write-VdLog 'Email: no new vulnerabilities, so no email (Settings: only when something is new).' }
             else {
-                $mail = New-VdDigestMail $dg $sum $age $overdue $cfg $useDemo
+                $mail = New-VdDigestMail $dg $sum $age $overdue $cfg $useDemo $dueSoon
                 Write-VdLog ('Email: ' + (Send-VdMail $cfg $mail.subject $mail.html))
             }
         } catch { Write-VdLog "Email not sent: $($_.Exception.Message)" 'WARN' }

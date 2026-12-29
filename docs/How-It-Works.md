@@ -84,6 +84,7 @@ Everything stays in the program folder on the server.
 | `data\age.json` | When each CVE was first found and fixed | No |
 | `data\accepted.json` | Accepted risks | Device names, if you accept a risk for a device |
 | `data\accepted-log.json` | Every change to the accepted risks | Device names, and the Windows account of the person who made each change |
+| `data\fixes.json` | The device count of each fix, and the fixes you follow | The Windows account of the person who followed each fix |
 | `data\cache\` | Last good copy of each public feed | No |
 | `data\logs\` | Run logs, last 30 kept | Counts and errors |
 | `data\update\` | Backup copies from the last 3 updates | No |

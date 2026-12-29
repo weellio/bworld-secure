@@ -795,6 +795,80 @@ def page_checks(p):
     check('Fix first can order by most devices', all(by_dev[i][0] >= by_dev[i + 1][0] for i in range(len(by_dev) - 1)))
     pg.select_option('#planSort', 'kev')
 
+    # Fixes you follow, due soon, the Microsoft release and replaced updates.
+    # Nothing is saved: this test answers for the server.
+    fol_posts = []
+    fol_items = []
+    def fol_route(r):
+        if r.request.method == 'POST':
+            b = json.loads(r.request.post_data)
+            fol_posts.append(b)
+            if b.get('action') == 'remove':
+                fol_items.clear()
+            else:
+                fol_items.append({'key': b['key'], 'label': b['label'], 'by': 'CONTOSO\\alex', 'since': '2026-01-05', 'start': 40, 'startKev': 12, 'demo': bool(b.get('demo')),
+                                  'pts': [{'d': '2026-01-05', 'n': 40, 'k': 12}, {'d': '2026-01-12', 'n': 22, 'k': 5}, {'d': '2026-01-19', 'n': 10, 'k': 1}]})
+        r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'items': fol_items}))
+    pg.route('**/api/follow*', fol_route)
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)
+    check('with no fix followed, the card is not there', pg.query_selector('#followCard') is None)
+    first_label = pg.inner_text('#planCard tr[data-plan] summary')
+    pg.click('#planCard tr[data-plan] summary')
+    pg.click('#planCard tr[data-plan] [data-follow]')
+    pg.wait_for_selector('#followCard tr[data-followrow]', timeout=8000)
+    check('Follow this fix sends the fix and its name', len(fol_posts) == 1 and fol_posts[0].get('action') == 'add' and fol_posts[0].get('label') == first_label and '|' in fol_posts[0].get('key', ''))
+    ftxt = pg.inner_text('#followCard tr[data-followrow]')
+    check('a followed fix shows the start, the count now and the share that is fixed', first_label in ftxt and '40' in ftxt and '10' in ftxt and '30 fixed (75%) in 14 days' in ftxt and 'CONTOSO\\alex' in ftxt)
+    check('a followed fix has a line with one point per run', pg.query_selector('#followCard svg.spark') is not None)
+    pg.click('#planCard tr[data-plan] summary')
+    check('the fix says that you follow it', 'You follow this fix.' in pg.inner_text('#planCard tr[data-plan] .plan-body') and pg.query_selector('#planCard tr[data-plan="0"] [data-follow]') is None)
+    pg.evaluate("() => { window.confirm = () => true; }")
+    pg.click('#followCard [data-unfollow]')
+    pg.wait_for_function("() => !document.querySelector('#followCard')", timeout=8000)
+    check('Stop following removes the fix', fol_posts[-1].get('action') == 'remove' and fol_posts[-1].get('key') == fol_posts[0].get('key'))
+    pg.unroute('**/api/follow*')
+
+    check('Fix first has a Due soon card with a choice of days', pg.query_selector('#soonCard') is not None and pg.evaluate("() => Array.from(document.querySelectorAll('#soonDays option')).map(o => o.value).join()") == '7,14,30')
+    soon_ok = pg.evaluate("""() => {
+      const t = new Date().toISOString().slice(0, 10);
+      const rows = Array.from(document.querySelectorAll('#soonCard tbody tr')).map(r => r.children[1].textContent.trim());
+      return rows.every((d, i) => d >= t && (i === 0 || rows[i - 1] <= d)); }""")
+    check('Due soon lists no past date, soonest first', soon_ok)
+    if pg.query_selector('#soonList'):
+        pg.click('#soonList')
+        pg.wait_for_selector('#vSoon', timeout=8000)
+        due_i = pg.evaluate("() => Array.from(document.querySelectorAll('#vulnList thead th')).findIndex(t => t.textContent.trim() === 'Due')")
+        late = pg.evaluate("() => Array.from(document.querySelectorAll('#vulnList tr[data-cve]')).filter(r => r.textContent.includes('past due')).length")
+        check('List the vulnerabilities shows only those that are due soon', pg.evaluate("() => document.querySelectorAll('#vulnList tr[data-cve]').length") >= 1 and late == 0)
+        pg.click('#vSoon')
+        pg.wait_for_function("() => !document.querySelector('#vSoon')", timeout=8000)
+        pg.evaluate("() => { location.hash = '#/plan'; }")
+        pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)
+    if pg.query_selector('#msCard'):
+        months = pg.evaluate("() => Array.from(document.querySelectorAll('#msMonth option')).map(o => o.value)")
+        check('New from Microsoft offers the releases, newest first', len(months) >= 1 and months == sorted(months, reverse=True))
+        if pg.query_selector('#msExport'):
+            with pg.expect_download() as dl:
+                pg.click('#msExport')
+            ms_lines = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()
+            check('the Microsoft release exports one line per fix', ms_lines[0] == 'Fix,Devices,Vulnerabilities,Known exploited,Critical,Updates' and len(ms_lines) - 1 >= pg.evaluate("() => document.querySelectorAll('#msCard tbody tr').length"))
+    # A failed install of an update that a newer, installed update replaces.
+    sup_n = pg.evaluate("""() => {
+      const D = window.VULNDASH; const names = D.devices.slice(0, 60).map(d => d.n);
+      D.meta.deploy = D.meta.deploy || {};
+      D.meta.deploy['5999999'] = { d: [['Old deployment', 'All']], n: names.length, b: { failed: names.length }, fail: names, rst: [], sup: ['5999998'], sn: names.length, supd: names };
+      location.hash = '#/devices'; return names.length; }""")
+    pg.wait_for_timeout(300)
+    pg.evaluate("() => { location.hash = '#/plan'; }")
+    pg.wait_for_selector('#blockCard', timeout=15000)
+    btxt = pg.inner_text('#blockCard')
+    check('a replaced update that still shows as required has its own line', 'An old update still shows as required' in btxt and 'A newer update that replaces it is installed' in btxt)
+    pg.evaluate("() => { delete window.VULNDASH.meta.deploy['5999999']; location.hash = '#/devices'; }")
+    pg.wait_for_timeout(300)
+    pg.evaluate("() => { location.hash = '#/plan'; }")
+    pg.wait_for_selector('#planCard tr[data-plan]', timeout=15000)
+
     print('\nPossible matches')
     # Worked out from the results file, apart from the page code: CVEs with a possible match on a device that is in view,
     # where that device has no confirmed match for the same CVE.
@@ -950,6 +1024,8 @@ def page_checks(p):
     pg.evaluate("() => { location.hash = '#/plan'; }")
     pg.wait_for_selector('.plan-item', timeout=15000)
     check('Fix first has no AI help for a viewer', pg.query_selector('.ai-fix') is None)
+    pg.click('.plan-item summary')
+    check('a viewer sees what is due soon, and cannot follow a fix', pg.query_selector('#soonCard') is not None and pg.query_selector('[data-follow]') is None and pg.query_selector('[data-unfollow]') is None)
     pg.evaluate("() => { location.hash = '#/help'; }")
     pg.wait_for_selector('#helpUse', timeout=15000)
     check('a viewer gets a help page for viewers', 'You are a viewer' in pg.inner_text('#helpMe') and pg.evaluate("() => document.querySelectorAll('#helpUseSteps tbody tr').length") == 5)

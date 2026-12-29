@@ -2,6 +2,17 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.32.0
+
+- **Follow a fix (new).** On Fix first, open a fix and select **Follow this fix**. Bworld Secure keeps its device count at every run. The new card **Fixes you follow** shows the count at the start, the count now, the share that is fixed and a line with one point per run. A fix on no device is marked Done.
+- **Due soon (new).** Fix first lists the fixes whose vulnerabilities reach their due date in the next 7, 14 or 30 days, soonest first. **List the vulnerabilities** opens them on the Vulnerabilities tab.
+- **The email summary has a line for what is due in the next 7 days.**
+- **New from Microsoft (new).** Fix first shows what a monthly Microsoft release means for your devices: the vulnerabilities that are on them, how many are known exploited or critical, and the devices per fix. Pick the release month. **Export CSV** gives the table for a change request.
+- **Replaced updates in SCCM (new).** When a newer update replaces an older one, SCCM can keep the old one as required and its deployment as failed, on devices that have the newer one. The fix box now names the update that replaces it and counts those devices. Fix first has the line **An old update still shows as required**. These devices are no longer counted under **Update install failed**.
+- For the replaced updates, Bworld Secure reads one more SCCM view: `v_CIRelation`. Without that permission the run still finishes, and the log says that the replaced updates were not read. The new grant is in [docs/Permission-Request.md](docs/Permission-Request.md).
+- Viewers see the followed fixes, Due soon and New from Microsoft. Only an administrator follows a fix or stops following it.
+- New data file: `data\fixes.json`.
+
 ## 1.31.0
 
 - **Why this device is listed (new).** Open a device. Each fix now shows the record behind it: the name and version as the inventory gives them, the publisher, which inventory reported it, and what the name was matched to.

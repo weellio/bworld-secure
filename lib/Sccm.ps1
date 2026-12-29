@@ -424,7 +424,7 @@ function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
 }
 
 # Deployment status for each KB on the page (read-only): the SCCM deployments that contain it, and the
-# enforcement state on devices that still need it. Returns kb -> @{ d; n; b; fail; rst }.
+# enforcement state on devices that still need it. Returns kb -> @{ d; n; b; fail; rst; sup; sn; supd }.
 #   d    = deployments: @(name, collection)
 #   n    = devices that still need the update
 #   b    = counts by bucket: failed, restart, progress, none
@@ -435,7 +435,7 @@ function Get-VdSccmDeployStatus($Cfg, [string[]]$Kbs, $NameById) {
     $out = @{}
     $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
     if (-not $list.Count) { return $out }
-    foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList) } }
+    foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList) } }
     $cis = Get-VdSccmUpdateCis $Cfg $list
     if (-not $cis.Count) { return $out }
     $kbOfCi = @{}
@@ -490,6 +490,52 @@ WHERE atc.CI_ID IN ($in)
             if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($name) }
         }
     }
+    # Superseded updates (read-only). A newer update replaces the old one. Where the newer one is installed,
+    # SCCM can still list the old one as required, and its deployment as failed. The device is patched.
+    #   sup  = KB numbers of the updates that replace this one (newest first, up to 3)
+    #   sn   = devices that still need this update in SCCM and have a newer one installed
+    #   supd = their names (first 1000)
+    try {
+        $newer = @{}; $supSeen = @{}
+        foreach ($in in $chunks) {
+            $q3 = @"
+SELECT DISTINCT r.ToCIID, nu.ArticleID, nu.DatePosted
+FROM v_CIRelation r
+JOIN v_UpdateInfo nu ON nu.CI_ID = r.FromCIID
+WHERE r.RelationType = 6 AND ISNULL(nu.IsExpired, 0) = 0 AND r.ToCIID IN ($in)
+"@
+            foreach ($r in (Invoke-VdSql $Cfg $q3)) {
+                $kb = [string]$kbOfCi[[string]$r[0]]; $nk = [string]$r[1]
+                if (-not $kb -or $nk -notmatch '^\d{6,8}$' -or $nk -eq $kb) { continue }
+                if (-not $newer.ContainsKey($kb)) { $newer[$kb] = @{} }
+                $dp = [string]$r[2]; if ($r[2] -is [datetime]) { $dp = $r[2].ToString('yyyy-MM-dd') }
+                if (-not $newer[$kb].ContainsKey($nk) -or $dp -gt $newer[$kb][$nk]) { $newer[$kb][$nk] = $dp }
+            }
+            $q4 = @"
+SELECT DISTINCT old.CI_ID, old.ResourceID
+FROM v_UpdateComplianceStatus old
+JOIN v_CIRelation r ON r.ToCIID = old.CI_ID AND r.RelationType = 6
+JOIN v_UpdateComplianceStatus nw ON nw.CI_ID = r.FromCIID AND nw.ResourceID = old.ResourceID AND nw.Status = 3
+WHERE old.Status = 2 AND old.CI_ID IN ($in)
+"@
+            foreach ($r in (Invoke-VdSql $Cfg $q4)) {
+                $kb = [string]$kbOfCi[[string]$r[0]]
+                $e = $out[$kb]; $dev = $NameById[[string]$r[1]]
+                if (-not $e -or -not $dev) { continue }
+                $k = "$kb|$($r[1])"
+                if ($supSeen.ContainsKey($k)) { continue }
+                $supSeen[$k] = 1
+                $e.sn++
+                if ($e.supd.Count -lt 1000) { [void]$e.supd.Add([string]$dev.name) }
+            }
+        }
+        foreach ($kb in $newer.Keys) {
+            $e = $out[$kb]; if (-not $e) { continue }
+            foreach ($nk in @($newer[$kb].Keys | Sort-Object { $newer[$kb][$_] } -Descending | Select-Object -First 3)) { [void]$e.sup.Add([string]$nk) }
+        }
+        $supKbs = @($out.Values | Where-Object { $_.sup.Count }).Count
+        Write-VdLog "SCCM: $supKbs of $($list.Count) KBs are replaced by a newer update. $($supSeen.Count) required-update records are on devices that have the newer update."
+    } catch { Write-VdLog "SCCM: superseded updates not read: $($_.Exception.Message)" 'WARN' }
     $inDeploy = @($out.Values | Where-Object { $_.d.Count }).Count
     Write-VdLog "SCCM: $rowCount required-update records. $inDeploy of $($list.Count) KBs are in a deployment."
     return $out

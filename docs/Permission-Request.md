@@ -18,7 +18,7 @@ Requested by: <your name>, <date>. Change request: <change number>.
 
 **Why:** Bworld Secure runs SELECT queries on SCCM views to read devices, installed software and missing updates. It never writes to the database.
 
-**Views read:** `v_R_System` (including `BuildExt`, the build with the patch level, and `AADDeviceID`, the Entra device ID), `v_GS_PC_BIOS`, `v_CH_ClientSummary`, `v_GS_OPERATING_SYSTEM`, `v_GS_COMPUTER_SYSTEM`, `v_GS_ADD_REMOVE_PROGRAMS`, `v_GS_ADD_REMOVE_PROGRAMS_64`, `v_GS_INSTALLED_SOFTWARE`, `v_UpdateComplianceStatus`, `v_UpdateInfo`, `v_FullCollectionMembership`, `v_Collection`, `v_RA_System_SystemOUName`, `v_UsersPrimaryMachines`, `v_R_User`, `v_UpdateContents`, `v_CIAssignment`, `v_CIAssignmentToCI`, `v_StateNames`, and the table `CI_ContentFiles`. `CI_ContentFiles` gives the download links of update files ("Get the fix"). Some SCCM versions keep those file names in another table or view. Bworld Secure reads the database's list of columns (`INFORMATION_SCHEMA.COLUMNS`) to find it. With the 20 grants below, it uses `CI_ContentFiles` only. The three `v_CI...` and `v_StateNames` views give the deployment status of each update.
+**Views read:** `v_R_System` (including `BuildExt`, the build with the patch level, and `AADDeviceID`, the Entra device ID), `v_GS_PC_BIOS`, `v_CH_ClientSummary`, `v_GS_OPERATING_SYSTEM`, `v_GS_COMPUTER_SYSTEM`, `v_GS_ADD_REMOVE_PROGRAMS`, `v_GS_ADD_REMOVE_PROGRAMS_64`, `v_GS_INSTALLED_SOFTWARE`, `v_UpdateComplianceStatus`, `v_UpdateInfo`, `v_FullCollectionMembership`, `v_Collection`, `v_RA_System_SystemOUName`, `v_UsersPrimaryMachines`, `v_R_User`, `v_UpdateContents`, `v_CIAssignment`, `v_CIAssignmentToCI`, `v_StateNames`, `v_CIRelation`, and the table `CI_ContentFiles`. `CI_ContentFiles` gives the download links of update files ("Get the fix"). Some SCCM versions keep those file names in another table or view. Bworld Secure reads the database's list of columns (`INFORMATION_SCHEMA.COLUMNS`) to find it. With the 21 grants below, it uses `CI_ContentFiles` only. The three `v_CI...` and `v_StateNames` views give the deployment status of each update. `v_CIRelation` says which update replaces another, so a failed install of a replaced update can be told apart from a device without the fix.
 
 **Network:** TCP 1433 (or the instance port) from <SCCM server> to <SQL server>. This is usually open already, because SCCM uses the same path.
 
@@ -68,6 +68,7 @@ GO
 -- GRANT SELECT ON dbo.v_CIAssignment TO [<DOMAIN\run account>];
 -- GRANT SELECT ON dbo.v_CIAssignmentToCI TO [<DOMAIN\run account>];
 -- GRANT SELECT ON dbo.v_StateNames TO [<DOMAIN\run account>];
+-- GRANT SELECT ON dbo.v_CIRelation TO [<DOMAIN\run account>];
 GO
 
 -- 3. Check

@@ -1191,6 +1191,78 @@ try {
     $script:VdData = $savedData4; $script:VdAcceptedPath = $savedAcc; $script:VdAcceptedLogPath = $savedAccLog
 }
 
+Write-Host 'Fixes you follow, due soon and replaced updates'
+$savedData5 = $script:VdData; $savedFixes = $script:VdFixesPath
+$script:VdData = Join-Path ([IO.Path]::GetTempPath()) ('bws-fix-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $script:VdData | Out-Null
+$script:VdFixesPath = Join-Path $script:VdData 'fixes.json'
+try {
+    Assert-Equal 'fix key: a Windows version'              'os|Windows 11'   (Get-VdFixKey @{ k = 'os'; prod = 'Windows 11'; l = 'Windows 11 Version 23H2'; st = 'behind1' })
+    Assert-Equal 'fix key: a Windows version out of support' 'osu|Windows 10' (Get-VdFixKey @{ k = 'os'; prod = 'Windows 10'; l = 'Windows 10 Version 1909'; st = 'unsupported' })
+    Assert-Equal 'fix key: an app, in lower case'          'p|google chrome' (Get-VdFixKey @{ k = 'app'; prod = 'Google Chrome'; l = 'Google Chrome' })
+    Assert-Equal 'fix key: a Defender finding on Windows joins the Windows fix' 'os|Windows 11' (Get-VdFixKey @{ k = 'dfd'; prod = 'Windows 11'; l = 'Windows 11' })
+    $fg = @(
+        @{ id = 0; k = 'app'; prod = 'Google Chrome'; l = 'Google Chrome'; c = @{ 'CVE-2099-1' = 1; 'CVE-2099-2' = 1 } },
+        @{ id = 1; k = 'app'; prod = 'Google Chrome'; l = 'Chrome'; c = @{ 'CVE-2099-3' = 1 } },
+        @{ id = 2; k = 'app'; prod = '7-Zip'; l = '7-Zip'; c = @{ 'CVE-2099-9' = 1 } },
+        @{ id = 3; k = 'app'; prod = 'Notepad++'; l = 'Notepad++'; c = @{} }
+    )
+    $fd = @{ 0 = @(0, 1, 2); 1 = @(2, 3); 2 = @(4); 3 = @(0) }
+    $fn = @('PC-A', 'PC-B', 'PC-C', 'PC-D', 'PC-E')
+    $fc = Get-VdFixCounts $fg $fd $fn @{ 'CVE-2099-3' = 1 } @{} @{}
+    Assert-Equal 'fix counts: a device in two groups of one product counts once' 4 $fc['p|google chrome'][0]
+    Assert-Equal 'fix counts: devices with a known exploited CVE' 2 $fc['p|google chrome'][1]
+    Assert-True  'fix counts: a group with no CVE is no fix' (-not $fc.ContainsKey('p|notepad++'))
+    $fc2 = Get-VdFixCounts $fg $fd $fn @{} @{ 'CVE-2099-9' = 1 } @{ 'pc-a' = 1 }
+    Assert-True  'fix counts: a fix with only accepted CVEs is left out' (-not $fc2.ContainsKey('p|7-zip'))
+    Assert-Equal 'fix counts: an accepted device is left out' 3 $fc2['p|google chrome'][0]
+
+    $threw = ''; try { [void](Add-VdFollowed 'p|google chrome' 'Update Google Chrome' 'CONTOSO\alex' $false) } catch { $threw = $_.Exception.Message }
+    Assert-True  'a fix cannot be followed before the first run' ($threw -match 'Run a collection first')
+    $fl = @(Update-VdFixCounts $fc $false)
+    Assert-Equal 'the first run with counts follows nothing' 0 $fl.Count
+    $it = Add-VdFollowed 'p|google chrome' 'Update Google Chrome' 'CONTOSO\alex' $false
+    Assert-Equal 'a followed fix starts at the count of the last run' 4 $it.start
+    Assert-Equal 'a followed fix records the person' 'CONTOSO\alex' $it.by
+    $threw = ''; try { [void](Add-VdFollowed 'p|google chrome' 'Update Google Chrome' 'CONTOSO\alex' $false) } catch { $threw = $_.Exception.Message }
+    Assert-True  'a fix is followed once' ($threw -match 'already')
+    $threw = ''; try { [void](Add-VdFollowed 'p|no such app' 'Update it' 'CONTOSO\alex' $false) } catch { $threw = $_.Exception.Message }
+    Assert-True  'a fix that is not in the results is refused' ($threw -match 'not in the results')
+    $threw = ''; try { [void](Add-VdFollowed '..\x' 'Update it' 'CONTOSO\alex' $false) } catch { $threw = $_.Exception.Message }
+    Assert-True  'a key that is not a fix is refused' ($threw -match 'Pick a fix')
+    Assert-Equal 'demo data has its own list' 0 @(Get-VdFollowed $true).Count
+    $fl = @(Update-VdFixCounts @{ 'p|google chrome' = @(1, 0) } $false)
+    $pts = @($fl[0]['pts'])
+    Assert-Equal 'a run on the same day replaces the point of that day' 1 $pts.Count
+    Assert-Equal 'the point holds the new count' 1 ([int]$pts[0]['n'])
+    $fl = @(Update-VdFixCounts @{ 'p|7-zip' = @(1, 0) } $false)
+    Assert-True  'a fix that is on no device is marked done' ([string]$fl[0]['done'] -eq (Get-Date).ToString('yyyy-MM-dd'))
+    $fl = @(Update-VdFixCounts @{ 'p|google chrome' = @(2, 0) } $false)
+    Assert-True  'a fix that comes back is open again' (-not $fl[0]['done'])
+    Remove-VdFollowed 'p|google chrome' $false 'CONTOSO\alex'
+    Assert-Equal 'a fix you stop following is gone' 0 @(Get-VdFollowed $false).Count
+    $threw = ''; try { Remove-VdFollowed 'p|google chrome' $false 'CONTOSO\alex' } catch { $threw = $_.Exception.Message }
+    Assert-True  'stopping twice says so' ($threw -match 'not found')
+    Assert-True  'a viewer may read the followed fixes, and may not follow one' ((Test-VdViewerRoute 'GET' '/api/follow') -and -not (Test-VdViewerRoute 'POST' '/api/follow'))
+
+    $dgT = @{ prevSum = $null; newKev = @(); newCve = @(); fixed = 0 }
+    $sumT = @{ kevDevices = 3; exposed = 9; current = 5; windows = 10 }
+    $cfgT = Get-VdDefaultConfig
+    $mailT = New-VdDigestMail $dgT $sumT @{ mttr = $null } 2 $cfgT $true 12
+    Assert-True  'the email has the count that is due in the next 7 days' ($mailT.html -match 'due in the next 7 days</td><td[^>]*>12<')
+    $mailT2 = New-VdDigestMail $dgT $sumT @{ mttr = $null } 2 $cfgT $true
+    Assert-True  'without that count the email leaves the line out' ($mailT2.html -notmatch 'due in the next 7 days')
+
+    . (Join-Path $PSScriptRoot '..\lib\Demo.ps1')
+    $dd = New-VdDemoDeployStatus @{ groups = @(@{ id = 0; kb = '5001001' }, @{ id = 1; kb = '5001002' }, @{ id = 2; kb = '5001003' }); devices = @(1..40 | ForEach-Object { @{ name = "PC-$_"; groups = @{ 0 = 1; 1 = 1; 2 = 1 } } }) } @('5001001', '5001002', '5001003')
+    $withSup = @($dd.Values | Where-Object { @($_.sup).Count })
+    Assert-True  'demo data has an update that a newer one replaces' ($withSup.Count -ge 1)
+    Assert-True  'the devices with the newer update are named' (@($withSup[0].supd).Count -eq [int]$withSup[0].sn)
+} finally {
+    Remove-Item $script:VdData -Recurse -Force -ErrorAction SilentlyContinue
+    $script:VdData = $savedData5; $script:VdFixesPath = $savedFixes
+}
+
 Write-Host ''
 $color = if ($script:fail) { 'Red' } else { 'Green' }
 Write-Host "$($script:pass) passed, $($script:fail) failed" -ForegroundColor $color

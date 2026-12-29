@@ -362,7 +362,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
     if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|events|apikeys|livescan|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|follow|events|apikeys|livescan|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     # 5. Who is asking. Administrators do everything. Viewers only read. Everyone else gets nothing.
     $who = Get-VdCaller $Ctx $Cfg
@@ -463,6 +463,18 @@ function Invoke-VdRoute($Ctx, $Cfg) {
                 elseif ($b['action'] -eq 'until') { [void](Set-VdAcceptedUntil ([string]$b['id']) ([string]$b['until']) ([string]$who.name)) }
                 else { [void](Add-VdAccepted ([string]$b['kind']) ([string]$b['key']) ([string]$b['reason']) ([string]$b['until']) ([string]$who.name)) }
                 Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdAccepted) }
+            } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/follow$' {
+            # The fixes you follow on Fix first. Reading is for everyone; an administrator starts and stops.
+            if ($method -eq 'GET') { Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdFollowed ([string]$req.QueryString['demo'] -eq '1')) }; return }
+            $b = Read-VdBody $Ctx
+            try {
+                $demo = [bool]$b['demo']
+                if ($b['action'] -eq 'remove') { Remove-VdFollowed ([string]$b['key']) $demo ([string]$who.name) }
+                else { [void](Add-VdFollowed ([string]$b['key']) ([string]$b['label']) ([string]$who.name) $demo) }
+                Send-VdJson $Ctx 200 @{ ok = $true; items = @(Get-VdFollowed $demo) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

@@ -57,17 +57,21 @@
   const accActive = () => ACC.filter((a) => String(a.until) >= today);
   const accFor = (kind, key) => accActive().find((a) => a.kind === kind && String(a.key).toLowerCase() === String(key).toLowerCase());
   const skipAcc = (v) => !state.f.accepted && v.acc;
+  // Fixes you follow on Fix first: the device count of one action, kept at each run.
+  let FOLLOW = [];
+  const listOf = (x) => (Array.isArray(x) ? x : x ? [x] : []);
+  function applyFollow(list) { FOLLOW = listOf(list).filter((f) => f && f.key).map((f) => Object.assign({}, f, { pts: listOf(f.pts) })); }
 
   const state = {
     f: { src: 'all', plat: 'all', stale: false, possible: false, accepted: false },
-    v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false, since: '' },
+    v: { q: '', prod: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false, exploited: false, found: 'all', due: false, since: '', soon: 0 },
     p: { q: '', sev: new Set(['Critical', 'High', 'Medium', 'Low', 'Unknown']), kev: false },
     dq: '', dgrp: null, dset: null, gk: 'type', gq: '', chg: 7,
     sort: { vulns: ['risk', -1], devices: ['risk', -1], products: ['devices', -1], cvedev: ['n', 1], coverage: ['n', 1], groups: ['kev', -1], possible: ['risk', -1] },
     limit: { vulns: 200, devices: 200, products: 200, cvedev: 200, coverage: 200, groups: 200, plan: 25, possible: 200 },
     cveFilters: {},
     coverageList: 'notDefender',
-    planSort: 'kev',
+    planSort: 'kev', soon: 14, msMonth: '',
     help: { intune: true, apps: true, users: false, rings: false, defender: false, cloud: 'Global', auth: 'Certificate', maker: 'self', loaded: false, have: null },
     code: { q: '', only: true, open: null, limit: 200, where: 'all', lib: '', libRes: null, libErr: '', libGen: '' },
     al: { sev: 'all', kind: 'all', days: 30, q: '', acked: false, limit: 100 },
@@ -121,6 +125,7 @@
     M = { vulns, vIdx, groups, devices, cveGroups, cvePoss, nD: devices.length, nV: vulns.length, hasOwn: devices.some((d) => d.own) };
     applyAges();
     applyAccepted(ACC.length ? ACC : D.meta.accepted);
+    if (!FOLLOW.length) applyFollow(D.meta.follow);
   }
 
   // ------------------------------------------------------------------ filters
@@ -193,6 +198,7 @@
     if (f.kev && !v.kev) return false;
     if (f.exploited && !v.x) return false;
     if (f.due && !v.od) return false;
+    if (f.soon && !(v.due && !v.od && v.due <= addDays(today, f.soon))) return false;
     if (f.since && !(v.fs && v.fs >= f.since && v.fs > ((D.meta.age || {}).start || ''))) return false;
     if (f.found === 'vd' && !AGG.vd[v.i]) return false;
     if (f.found === 'df' && !AGG.df[v.i]) return false;
@@ -671,6 +677,7 @@
           <label><input type="checkbox" id="vKev" ${f.kev ? 'checked' : ''}> Known exploited only</label>
           <label><input type="checkbox" id="vX" ${f.exploited ? 'checked' : ''}> Any exploitation</label>
           <label><input type="checkbox" id="vDue" ${f.due ? 'checked' : ''}> Past due only</label>
+          ${f.soon ? `<label><input type="checkbox" id="vSoon" checked> Due in the next ${f.soon} days</label>` : ''}
           ${f.since ? `<label><input type="checkbox" id="vSince" checked> New since ${esc(f.since)}</label>` : ''}
           <label>Found by <select id="vFound">${[['all', 'Anyone'], ['vd', 'Bworld Secure only'], ['df', 'Defender only'], ['both', 'Both']].map(([k, l]) => `<option value="${k}" ${f.found === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
@@ -687,8 +694,9 @@
     $$('[data-sev]', view).forEach((c) => c.addEventListener('change', () => { if (c.checked) f.sev.add(c.dataset.sev); else f.sev.delete(c.dataset.sev); rr(); }));
     $('#vKev', view).addEventListener('change', (e) => { f.kev = e.target.checked; rr(); });
     $('#vX', view).addEventListener('change', (e) => { f.exploited = e.target.checked; rr(); });
-    $('#vDue', view).addEventListener('change', (e) => { f.due = e.target.checked; rr(); });
+    $('#vDue', view).addEventListener('change', (e) => { f.due = e.target.checked; if (f.due) f.soon = 0; rr(); });
     if ($('#vSince', view)) $('#vSince', view).addEventListener('change', () => { f.since = ''; rr(); });
+    if ($('#vSoon', view)) $('#vSoon', view).addEventListener('change', () => { f.soon = 0; rr(); });
     $('#chgDays', view).addEventListener('change', (e) => { state.chg = +e.target.value; if (f.since) f.since = isoDaysAgo(state.chg); rr(); });
     $$('[data-chg]', view).forEach((t) => {
       const go = () => { if (t.dataset.chg === 'new') { f.since = isoDaysAgo(state.chg); f.due = false; } else { f.due = true; f.since = ''; } rr(); $('#vulnList', view).scrollIntoView(); };
@@ -1129,13 +1137,15 @@
     let me = '';
     if (devName) {
       const low = String(devName).toLowerCase(); const has = (l) => [].concat(l || []).some((n) => String(n).toLowerCase() === low);
-      me = has(e.fail) ? ' <b>On this device the install failed.</b>' : has(e.rst) ? ' <b>This device is waiting for a restart.</b>' : '';
+      me = has(e.supd) ? ' <b>This device has a newer update that replaces this one.</b>' : has(e.fail) ? ' <b>On this device the install failed.</b>' : has(e.rst) ? ' <b>This device is waiting for a restart.</b>' : '';
     }
     const cnt = (n, l) => (n ? `${fmt(n)} ${l}` : '');
     const parts = [cnt(b.failed, 'failed'), cnt(b.restart, 'waiting for a restart'), cnt(b.progress, 'installing or waiting'), cnt(b.none, 'no install state yet')].filter(Boolean);
     const btn = (list, n, l) => (n ? `<button class="ghost small" type="button" data-copykb="${esc(kb)}" data-list="${list}">${l} (${fmt(n)})</button>` : '');
-    const btns = btn('fail', [].concat(e.fail || []).length, 'Copy failed') + btn('rst', [].concat(e.rst || []).length, 'Copy restart needed');
-    return `<div class="deploy">${head}${me}${e.n ? `<div>${fmt(e.n)} devices in SCCM still need KB${esc(kb)}${parts.length ? `: ${parts.join(', ')}` : ''}.</div>` : ''}
+    const btns = btn('fail', [].concat(e.fail || []).length, 'Copy failed') + btn('rst', [].concat(e.rst || []).length, 'Copy restart needed') + btn('supd', [].concat(e.supd || []).length, 'Copy newer update installed');
+    const sup = [].concat(e.sup || []);
+    const supLine = sup.length ? `<div class="sup"><b>Replaced:</b> ${sup.map((k) => 'KB' + esc(k)).join(', ')} ${sup.length === 1 ? 'replaces' : 'replace'} this update.${e.sn ? ` ${fmt(e.sn)} ${e.sn === 1 ? 'device has' : 'devices have'} the newer update, and SCCM still lists this one as required.` : ''} Deploy the newer update, and take this one out of its deployment.</div>` : '';
+    return `<div class="deploy">${head}${me}${e.n ? `<div>${fmt(e.n)} devices in SCCM still need KB${esc(kb)}${parts.length ? `: ${parts.join(', ')}` : ''}.</div>` : ''}${supLine}
       ${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
   // A new end date for an accepted risk, without removing it first. The change goes in the log.
@@ -1164,6 +1174,7 @@
   async function loadServerState() {
     if (!SERVER) return;
     try { const a = await api('api/accepted'); if (a && a.ok) applyAccepted(a.items); } catch (e) { /* keep the list from the last run */ }
+    try { const fl = await api('api/follow' + (D.meta.demo ? '?demo=1' : '')); if (fl && fl.ok) applyFollow(fl.items); } catch (e) { /* keep the list from the last run */ }
     try {
       const c = await api('api/settings');
       const r = c && c.config && c.config.Report;
@@ -1180,7 +1191,7 @@
     const cp = e.target.closest('[data-copykb]');
     if (cp) {
       const ent = (D.meta.deploy || {})[cp.dataset.copykb] || {};
-      copyNames([].concat(cp.dataset.list === 'fail' ? ent.fail || [] : ent.rst || []), $('.copymsg', cp.parentElement));
+      copyNames([].concat(cp.dataset.list === 'fail' ? ent.fail || [] : cp.dataset.list === 'supd' ? ent.supd || [] : ent.rst || []), $('.copymsg', cp.parentElement));
       return;
     }
     const add = e.target.closest('[data-accadd]'), rm = e.target.closest('[data-accrm]'), ext = e.target.closest('[data-accuntil]');
@@ -1691,6 +1702,30 @@
   // and the devices that no deployment can reach right now. Everything here comes from data already read.
   let PLANSETS = [];
   function showDevices(label, ids) { state.dset = { label, ids: new Set(ids) }; state.dgrp = null; state.dq = ''; location.hash = '#/devices'; }
+  // Fix first actions for a part of the vulnerabilities, grouped as on Fix first.
+  function actionsWhere(pred) {
+    const mask = AGG.mask; const A = new Map();
+    M.groups.forEach((g) => {
+      const base = state.f.possible ? Array.from(g.ci).concat(Array.from(g.pi)) : Array.from(g.ci);
+      const cs = base.filter((c) => (state.f.accepted || !M.vulns[c].acc) && pred(M.vulns[c]));
+      if (!cs.length) return;
+      const devs = g.devs.filter((x) => mask[x]); if (!devs.length) return;
+      const key = actionKey(g);
+      let e = A.get(key);
+      if (!e) { e = { key, kind: key.split('|')[0], prod: g.prod, devs: new Set(), cves: new Set(), kbs: new Set() }; A.set(key, e); }
+      for (const x of devs) e.devs.add(x);
+      for (const c of cs) e.cves.add(c);
+      if (g.kb) e.kbs.add(String(g.kb));
+    });
+    return Array.from(A.values()).map((e) => {
+      let kev = 0, crit = 0, first = '9999'; for (const c of e.cves) { const v = M.vulns[c]; if (v.kev) kev++; if (v.sev === 'Critical') crit++; if (v.due && v.due < first) first = v.due; }
+      return Object.assign(e, { label: actionLabel(e), nDev: e.devs.size, nCve: e.cves.size, kev, crit, first });
+    });
+  }
+  const unionSize = (list, k) => { const s = new Set(); for (const a of list) for (const x of a[k]) s.add(x); return s.size; };
+  const daysUntil = (d) => Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / day);
+  const monthName = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
   function renderPlan(view) {
     if (!AGG) aggregate();
     const R = reportModel(Object.assign({}, RPT_DEFAULTS));
@@ -1701,6 +1736,7 @@
     const ds = DSTATS || deviceStats();
     const mask = AGG.mask;
     COPYLISTS = []; PLANSETS = [];
+    const canFollow = ADMIN && SERVER;
     const reg = (label, ids) => { PLANSETS.push({ label, ids }); COPYLISTS.push(ids.map((i) => M.devices[i].n)); return PLANSETS.length - 1; };
     const btns = (label, ids) => { if (!ids.length) return ''; const k = reg(label, ids); return `<button class="ghost small" type="button" data-planset="${k}">Show devices</button> <button class="ghost small" type="button" data-copylist="${k}">Copy names</button>${ADMIN ? ` <button class="ghost small" type="button" data-livelist="${k}" data-livetitle="${esc(label)}">Check live</button>` : ''}`; };
 
@@ -1734,7 +1770,7 @@
       const winOs = rep && rep.k === 'os' && /windows/i.test(rep.l);
       const body = `<div class="plan-body">
         ${a.fixes.size ? `<div>${Array.from(a.fixes).slice(0, 3).map(esc).join('<br>')}</div>` : ''}
-        <div class="actions">${btns(a.label, ids)}<span class="muted copymsg" aria-live="polite"></span></div>
+        <div class="actions">${btns(a.label, ids)}${canFollow ? (FOLLOW.some((f) => f.key === a.key) ? ' <span class="muted">You follow this fix.</span>' : ` <button class="ghost small" type="button" data-follow="${i}">Follow this fix</button>`) : ''}<span class="muted copymsg" aria-live="polite"></span></div>
         ${winOs ? whereHtml(ids.map((x) => M.devices[x])) : ''}
         ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb ? deployHtml(rep.kb, null) : ''}
         ${rep ? fixGuide(rep, cves.length ? cves[0].id : '') : ''}
@@ -1747,9 +1783,12 @@
 
     // Devices that a deployment does not reach.
     const byName = new Map(); for (const d of M.devices) if (mask[d.i]) byName.set(d.nl, d.i);
-    const fail = new Set(), rst = new Set();
+    const fail = new Set(), rst = new Set(), supd = new Set();
     for (const e of Object.values(D.meta.deploy || {})) {
-      for (const n of [].concat(e.fail || [])) { const x = byName.get(String(n).toLowerCase()); if (x != null) fail.add(x); }
+      // A failed install of an update that a newer, installed update replaces is not a device without the fix.
+      const newer = new Set([].concat(e.supd || []).map((n) => String(n).toLowerCase()));
+      for (const n of newer) { const x = byName.get(n); if (x != null) supd.add(x); }
+      for (const n of [].concat(e.fail || [])) { if (newer.has(String(n).toLowerCase())) continue; const x = byName.get(String(n).toLowerCase()); if (x != null) fail.add(x); }
       for (const n of [].concat(e.rst || [])) { const x = byName.get(String(n).toLowerCase()); if (x != null) rst.add(x); }
     }
     for (const x of fail) rst.delete(x);
@@ -1759,6 +1798,7 @@
       ['Windows version out of support', pick((d) => d.pl === 'Windows' && d.status === 'unsupported'), 'No security update exists for these. Upgrade Windows to a supported version.'],
       ['Update install failed', Array.from(fail), 'SCCM reports a failed install. Check the device, then let it retry.'],
       ['Waiting for a restart', Array.from(rst), 'The update is installed but not active. Restart the device.'],
+      ['An old update still shows as required', Array.from(supd), 'A newer update that replaces it is installed, so the device has the fix. Take the old update out of its deployment in SCCM. Until then SCCM shows the device as not compliant.'],
       ['No contact for 14 days or more', pick((d) => d.age != null && d.age >= 14), 'A device that is off, or off the network, gets no update. Find it or retire it.'],
       hasRings ? ['Only in Intune, in no update ring', pick((d) => inIntune(d) && !d.src.includes('sccm') && !d.rg), 'No Intune update ring reaches these. If nothing else patches them, add them to a group that has a ring.'] : null,
       hasRings ? ['Update ring error or conflict', pick((d) => d.rgs === 'error'), 'Intune reports that the ring did not apply. Check the ring assignment for the device.'] : null,
@@ -1766,17 +1806,88 @@
     const blockRows = blocks.map(([what, ids, todo]) => `<tr><td><b>${esc(what)}</b><div class="sub">${esc(todo)}</div></td><td class="num">${fmt(ids.length)}</td>
       <td class="num">${fmt(ids.filter((x) => ds[x] && ds[x].kev).length)}</td><td class="nowrap">${btns(what, ids)} <span class="muted copymsg" aria-live="polite"></span></td></tr>`).join('');
 
+    // Fixes you follow: the count at each run, from the day you started.
+    const fRows = FOLLOW.map((f) => {
+      const pts = f.pts, last = pts[pts.length - 1];
+      const start = +f.start || 0, now = last ? +last.n : start, gone = start - now;
+      const share = start ? Math.max(0, Math.min(100, Math.round((gone / start) * 100))) : 0;
+      const days = Math.max(0, daysUntil(last ? String(last.d) : today) - daysUntil(String(f.since)));
+      const a = R.actions.find((x) => x.key === f.key);
+      return `<tr data-followrow="${esc(f.key)}"><td><b>${esc(f.label)}</b><div class="sub">Followed since ${esc(f.since)}${f.by ? ` by ${esc(f.by)}` : ''}</div></td>
+        <td class="num">${fmt(start)}</td>
+        <td class="num">${now === 0 ? `<span class="badge done">Done${f.done ? ` on ${esc(f.done)}` : ''}</span>` : `<b>${fmt(now)}</b>`}</td>
+        <td><div class="prog" role="img" aria-label="${share}% of the devices are fixed"><div style="width:${share}%"></div></div>
+          <div class="sub">${gone > 0 ? `${fmt(gone)} fixed (${share}%) in ${fmt(days)} ${days === 1 ? 'day' : 'days'}` : gone < 0 ? `${fmt(-gone)} more than at the start` : 'No change yet'}</div></td>
+        <td>${sparkline(pts.map((p) => +p.n))}</td>
+        <td class="nowrap">${a ? btns(f.label, Array.from(a.devs)) : ''}${canFollow ? ` <button class="ghost small" type="button" data-unfollow="${esc(f.key)}">Stop following</button>` : ''} <span class="muted copymsg" aria-live="polite"></span></td></tr>`;
+    }).join('');
+    const followCard = fRows ? `<div class="card" id="followCard"><div class="card-head"><h2>Fixes you follow</h2><span class="sub">The devices that still need each fix, counted at every run. These counts do not use the device filters above.</span></div>
+      <div class="table-wrap"><table class="data plan"><thead><tr><th>Fix</th><th class="num">Devices at the start</th><th class="num">Devices now</th><th>Progress</th><th>Each run</th><th></th></tr></thead><tbody>${fRows}</tbody></table></div><span class="muted followmsg" aria-live="polite"></span></div>` : '';
+
+    // Due soon: the fixes whose vulnerabilities reach their due date in the next days.
+    const soonN = state.soon, soonEnd = addDays(today, soonN);
+    const soon = actionsWhere((v) => v.due && !v.od && v.due <= soonEnd).sort((x, y) => (x.first < y.first ? -1 : x.first > y.first ? 1 : y.nDev - x.nDev));
+    const soonCves = unionSize(soon, 'cves');
+    const soonRows = soon.slice(0, 15).map((a) => { const dl = daysUntil(a.first); return `<tr><td><b>${esc(a.label)}</b></td><td class="nowrap">${esc(a.first)}</td><td class="num">${dl <= 0 ? 'Today' : fmt(dl)}</td>
+      <td class="num">${fmt(a.nCve)}</td><td class="num">${fmt(a.kev)}</td><td class="num">${fmt(a.nDev)}</td><td class="nowrap">${btns(a.label, Array.from(a.devs))} <span class="muted copymsg" aria-live="polite"></span></td></tr>`; }).join('');
+    const soonCard = `<div class="card" id="soonCard"><div class="card-head"><h2>Due soon</h2><span class="sub">${soon.length
+      ? `${fmt(soonCves)} ${soonCves === 1 ? 'vulnerability reaches its' : 'vulnerabilities reach their'} due date in the next ${soonN} days. ${fmt(soon.length)} ${soon.length === 1 ? 'fix closes' : 'fixes close'} them.`
+      : `No vulnerability reaches its due date in the next ${soonN} days.`}</span><span class="spacer"></span>
+      ${soon.length ? '<button class="ghost" id="soonList" type="button">List the vulnerabilities</button> ' : ''}<label for="soonDays" class="sub">Show</label> <select id="soonDays">${[7, 14, 30].map((n) => `<option value="${n}" ${soonN === n ? 'selected' : ''}>The next ${n} days</option>`).join('')}</select></div>
+      ${soon.length ? `<div class="table-wrap"><table class="data plan"><thead><tr><th>Fix</th><th>First due date</th><th class="num">Days left</th><th class="num">Vulnerabilities due</th><th class="num">Known exploited</th><th class="num">Devices</th><th></th></tr></thead><tbody>${soonRows}</tbody></table></div>
+      ${soon.length > 15 ? `<div class="sub">And ${fmt(soon.length - 15)} more. Select <b>List the vulnerabilities</b> for all of them.</div>` : ''}` : ''}</div>`;
+
+    // New from Microsoft: the vulnerabilities of one monthly release that are on your devices.
+    const isMs = (v) => v.src.includes('msrc') && v.pub;
+    const msMonths = Array.from(new Set(M.vulns.filter(isMs).map((v) => String(v.pub).slice(0, 7)))).sort().reverse().slice(0, 6);
+    let msCard = '';
+    MSROWS = [];
+    if (msMonths.length) {
+      const mm = msMonths.includes(state.msMonth) ? state.msMonth : msMonths[0];
+      const inMonth = (v) => isMs(v) && String(v.pub).slice(0, 7) === mm;
+      const ms = actionsWhere(inMonth).sort((x, y) => (y.kev > 0) - (x.kev > 0) || y.nDev - x.nDev || y.nCve - x.nCve);
+      const dayCount = new Map(); const seen = new Set(); let msKev = 0, msCrit = 0;
+      for (const a of ms) for (const c of a.cves) { if (seen.has(c)) continue; seen.add(c); const v = M.vulns[c]; if (v.kev) msKev++; if (v.sev === 'Critical') msCrit++; const d = String(v.pub).slice(0, 10); dayCount.set(d, (dayCount.get(d) || 0) + 1); }
+      const relDay = Array.from(dayCount.entries()).sort((x, y) => y[1] - x[1])[0];
+      const msDevs = unionSize(ms, 'devs');
+      const kbText = (a) => Array.from(a.kbs).slice(0, 2).map((k) => 'KB' + k).join(', ') + (a.kbs.size > 2 ? `, and ${a.kbs.size - 2} more` : '');
+      MSROWS = ms.map((a) => [a.label, a.nDev, a.nCve, a.kev, a.crit, Array.from(a.kbs).map((k) => 'KB' + k).join(' ')]);
+      const msRows = ms.slice(0, 20).map((a) => `<tr><td><b>${esc(a.label)}</b>${a.kbs.size ? `<div class="sub">${esc(kbText(a))}</div>` : ''}</td><td class="num">${fmt(a.nDev)}</td><td class="num">${fmt(a.nCve)}</td>
+        <td class="num">${a.kev ? `<b>${fmt(a.kev)}</b>` : '0'}</td><td class="num">${fmt(a.crit)}</td><td class="nowrap">${btns(a.label, Array.from(a.devs))} <span class="muted copymsg" aria-live="polite"></span></td></tr>`).join('');
+      msCard = `<div class="card" id="msCard"><div class="card-head"><h2>New from Microsoft</h2><span class="sub">${ms.length
+        ? `${fmt(seen.size)} ${seen.size === 1 ? 'vulnerability' : 'vulnerabilities'} of ${esc(monthName(mm))} ${seen.size === 1 ? 'is' : 'are'} on your devices: ${fmt(msKev)} known exploited, ${fmt(msCrit)} critical. ${fmt(msDevs)} ${msDevs === 1 ? 'device needs' : 'devices need'} an update.${relDay ? ` Most were released on ${esc(relDay[0])}.` : ''}`
+        : `No vulnerability of ${esc(monthName(mm))} is on the devices in view.`}</span><span class="spacer"></span>
+        ${ms.length ? '<button class="ghost" id="msExport" type="button">Export CSV</button> ' : ''}<label for="msMonth" class="sub">Release</label> <select id="msMonth">${msMonths.map((m) => `<option value="${m}" ${m === mm ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></div>
+        ${ms.length ? `<div class="table-wrap"><table class="data plan"><thead><tr><th>Fix</th><th class="num">Devices</th><th class="num">Vulnerabilities</th><th class="num">Known exploited</th><th class="num">Critical</th><th></th></tr></thead><tbody>${msRows}</tbody></table></div>
+        ${ms.length > 20 ? `<div class="sub">And ${fmt(ms.length - 20)} more. Select <b>Export CSV</b> for all of them.</div>` : ''}` : ''}</div>`;
+    }
+
     const n5 = Math.min(5, actions.length); let c5 = 0; for (let i = 0; i < n5; i++) c5 += clearedAt[i];
-    view.innerHTML = `<div class="card" id="planCard"><div class="card-head"><h2>Fix first</h2><span class="sub">${R.withKev
+    view.innerHTML = `${followCard}<div class="card" id="planCard"><div class="card-head"><h2>Fix first</h2><span class="sub">${R.withKev
       ? `${fmt(R.withKev)} devices have a known exploited vulnerability. The first ${n5} ${n5 === 1 ? 'action clears' : 'actions clear'} ${fmt(c5)} of them.`
       : 'No device has a known exploited vulnerability.'} Uses the device filters above.</span><span class="spacer"></span>
       <label for="planSort" class="sub">Order</label> <select id="planSort">${[['kev', 'Known exploited first'], ['cves', 'Most vulnerabilities closed'], ['devices', 'Most devices']].map(([k, l]) => `<option value="${k}" ${ps === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="help">Work from the top. Select an action for its fix steps, its devices and every way to install it. <b>Left after this step</b> counts the devices that still have a known exploited vulnerability when you have done every step down to that row.</div>
       <div class="table-wrap"><table class="data plan"><thead><tr><th class="num">#</th><th>Action</th><th class="num">Devices</th><th class="num">Vulnerabilities</th><th class="num">With a known exploited CVE</th><th class="num">Known exploited CVEs</th><th class="num">Critical CVEs</th><th class="num">Left after this step</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="8" class="empty">Nothing to fix.</td></tr>'}</tbody></table></div>${moreHtml('plan', shown.length, actions.length)}</div>
+      ${soonCard}${msCard}
       ${blockRows ? `<div class="card" id="blockCard"><div class="card-head"><h2>Devices that cannot get a fix now</h2><span class="sub">A deployment does not reach these. Clear them, or the numbers above do not move.</span></div>
       <div class="table-wrap"><table class="data plan"><thead><tr><th>What stops the update</th><th class="num">Devices</th><th class="num">With a known exploited CVE</th><th></th></tr></thead><tbody>${blockRows}</tbody></table></div></div>` : ''}`;
     wireMore(view, () => renderPlan(view));
+    $('#soonDays').addEventListener('change', (e) => { state.soon = +e.target.value; renderPlan(view); $('#soonCard').scrollIntoView({ block: 'nearest' }); });
+    if ($('#soonList')) $('#soonList').addEventListener('click', () => { state.v.soon = state.soon; state.v.due = false; state.v.since = ''; location.hash = '#/vulns'; });
+    if ($('#msMonth')) $('#msMonth').addEventListener('change', (e) => { state.msMonth = e.target.value; renderPlan(view); $('#msCard').scrollIntoView({ block: 'nearest' }); });
+    if ($('#msExport')) $('#msExport').addEventListener('click', () => csvDownload('bworld-secure-microsoft-' + $('#msMonth').value + '.csv', ['Fix', 'Devices', 'Vulnerabilities', 'Known exploited', 'Critical', 'Updates'], MSROWS));
+    const followSend = async (b, body) => {
+      const msg = $('.followmsg', view) || $('.copymsg', b.parentElement);
+      b.disabled = true; if (msg) msg.textContent = 'Saving...';
+      const r = await api('api/follow', Object.assign({ demo: !!D.meta.demo }, body));
+      if (!r || !r.ok) { b.disabled = false; if (msg) msg.textContent = (r && r.error) || 'Not saved.'; return; }
+      applyFollow(r.items); renderPlan(view);
+      if ($('#followCard')) $('#followCard').scrollIntoView({ block: 'nearest' });
+    };
+    $$('[data-follow]', view).forEach((b) => b.addEventListener('click', () => { const a = shown[+b.dataset.follow]; if (a) followSend(b, { action: 'add', key: a.key, label: a.label }); }));
+    $$('[data-unfollow]', view).forEach((b) => b.addEventListener('click', () => { if (confirm('Stop following this fix? Its counts are removed.')) followSend(b, { action: 'remove', key: b.dataset.unfollow }); }));
     $('#planSort').addEventListener('change', (e) => { state.planSort = e.target.value; renderPlan(view); });
     $$('[data-planset]', view).forEach((b) => b.addEventListener('click', () => { const s = PLANSETS[+b.dataset.planset]; if (s) showDevices(s.label, s.ids); }));
     // The plan and the runbook of an action are asked for when the action is opened.
@@ -2035,6 +2146,7 @@
 body.rpt-doc{margin:28px;background:#fff}
 @media (max-width:720px){.rpt-kpis{grid-template-columns:1fr 1fr}.rpt-grid2{grid-template-columns:1fr}}`;
 
+  let MSROWS = [];
   function actionKey(g) {
     if (g.k === 'os') return (g.st === 'unsupported' ? 'osu|' : 'os|') + g.prod;
     if (g.k === 'dfd' && /^windows/i.test(g.prod)) return 'os|' + g.prod;
@@ -3912,6 +4024,10 @@ ${body}
     ['Keep an accepted risk longer', 'Open it, or <a href="#/settings">Settings</a> &gt; Accepted risks. Select <b>Change the end date</b>.'],
     ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
     ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
+    ['See if a fix is reaching the devices', '<a href="#/plan">Fix first</a>. Open the fix and select <b>Follow this fix</b>. Its device count is kept at every run.'],
+    ['Know what is due next', '<a href="#/plan">Fix first</a> &gt; Due soon'],
+    ['See what the new Microsoft release means for my devices', '<a href="#/plan">Fix first</a> &gt; New from Microsoft'],
+    ['Find a failed update that a newer one replaced', '<a href="#/plan">Fix first</a> &gt; Devices that cannot get a fix now. Look for <b>An old update still shows as required</b>.'],
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['Get a mail after each run', '<a href="#/settings">Settings</a> &gt; Email summary'],
@@ -3925,6 +4041,7 @@ ${body}
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],
     ['See every product with a vulnerability', '<a href="#/products">Products</a>'],
+    ['Know what is due next, or what Microsoft just released', '<a href="#/plan">Fix first</a> &gt; Due soon, and New from Microsoft'],
     ['Prove why a device is listed', 'Open the device. Under a fix, select <b>Why this device is listed</b>.'],
     ['Give an auditor the evidence', '<a href="#/report">Report</a> &gt; Evidence for one month. For one CVE, open it and select <b>Evidence (HTML)</b>.'],
     ['Change a setting, start a run or accept a risk', 'Ask an administrator of Bworld Secure.'],

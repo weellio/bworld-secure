@@ -299,8 +299,11 @@ function New-VdDemoDeployStatus($Res, [string[]]$Kbs) {
     }
     $out = @{}
     foreach ($kb in $names.Keys) {
-        $h = [Math]::Abs($kb.GetHashCode()) % 10
-        $e = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList) }
+        $h = [Math]::Abs($kb.GetHashCode()) % 10; $e0 = $out.Count
+        $e = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList) }
+        # Some updates are replaced by a newer one, as after an out-of-band release.
+        $isSup = ($e0 % 3 -eq 0) -and $kb -match '^\d+$'
+        if ($isSup) { [void]$e.sup.Add([string]([int]$kb + 1013)) }
         if ($h -lt 8) { [void]$e.d.Add(@('Patch Tuesday - Workstations', 'All Windows Workstations')) }
         if ($h -lt 4) { [void]$e.d.Add(@('Patch Tuesday - Servers', 'All Windows Servers')) }
         foreach ($n in $names[$kb]) {
@@ -310,6 +313,7 @@ function New-VdDemoDeployStatus($Res, [string[]]$Kbs) {
             $e.b[$bucket]++
             if ($bucket -eq 'failed' -and $e.fail.Count -lt 1000) { [void]$e.fail.Add($n) }
             if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($n) }
+            if ($isSup -and $r % 5 -eq 0) { $e.sn++; [void]$e.supd.Add($n) }
         }
         $out[$kb] = $e
     }

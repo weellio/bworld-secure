@@ -168,6 +168,116 @@ function Get-VdEvidenceFor([string]$Kind, [string]$Key) {
     return @{ ok = $true; log = @(Get-VdAcceptedLog | Where-Object { $_['kind'] -eq $Kind -and ([string]$_['key']).ToLowerInvariant() -eq $k }) }
 }
 
+# ---------------------------------------------------------------- fixes you follow
+# data\fixes.json = @{ last = @{ date; a = @{ key = @(devices, devices with a known exploited CVE) } }; lastDemo = the same for demo data
+#   follow = list of @{ key; label; by; since; start; startKev; demo; done; pts = list of @{ d; n; k } } }
+# A key names one Fix first action: 'os|Windows 11', 'osu|Windows 10' (unsupported version) or 'p|google chrome'.
+$script:VdFixesPath = Join-Path $script:VdData 'fixes.json'
+function Get-VdFixes {
+    $f = Read-VdJsonFile $script:VdFixesPath
+    if (-not $f) { $f = @{} }
+    return $f
+}
+function Get-VdFollowed([bool]$Demo) {
+    $f = Get-VdFixes
+    return @(@($f['follow']) | Where-Object { $_ -and $_['key'] -and ([bool]$_['demo'] -eq $Demo) })
+}
+function Get-VdFixKey($G) {
+    $prod = if ($G.prod) { [string]$G.prod } else { [string]$G.l }
+    if ($G.k -eq 'os') { if ($G.st -eq 'unsupported') { return "osu|$prod" } else { return "os|$prod" } }
+    if ($G.k -eq 'dfd' -and $prod -match '^windows') { return "os|$prod" }
+    return 'p|' + $prod.ToLowerInvariant()
+}
+# Devices per Fix first action, as the page counts them with no filter set: devices in view, without accepted risks.
+#   Groups = the software and system groups; GDevs = group id -> device indexes in view; Names = device index -> name
+# Returns key -> @(devices, devices with a known exploited CVE).
+function Get-VdFixCounts($Groups, [hashtable]$GDevs, $Names, [hashtable]$KevMap, [hashtable]$AccCve, [hashtable]$AccDev) {
+    $all = @{}; $kevd = @{}
+    foreach ($g in $Groups) {
+        $devs = $GDevs[$g.id]
+        if (-not $devs -or -not $devs.Count) { continue }
+        $any = $false; $hk = $false
+        foreach ($c in $g.c.Keys) {
+            if ($AccCve -and $AccCve.ContainsKey(([string]$c).ToUpperInvariant())) { continue }
+            $any = $true
+            if ($KevMap -and $KevMap.ContainsKey($c)) { $hk = $true; break }
+        }
+        if (-not $any) { continue }
+        $key = Get-VdFixKey $g
+        if (-not $all.ContainsKey($key)) { $all[$key] = @{}; $kevd[$key] = @{} }
+        foreach ($di in $devs) {
+            if ($AccDev -and $AccDev.Count -and $AccDev.ContainsKey(([string]$Names[$di]).ToLowerInvariant())) { continue }
+            $all[$key][$di] = 1
+            if ($hk) { $kevd[$key][$di] = 1 }
+        }
+    }
+    $out = @{}
+    foreach ($key in $all.Keys) { if ($all[$key].Count) { $out[$key] = @([int]$all[$key].Count, [int]$kevd[$key].Count) } }
+    return $out
+}
+# After a run: keeps the counts of this run, and adds one point to each fix you follow.
+function Update-VdFixCounts([hashtable]$Counts, [bool]$Demo) {
+    $f = Get-VdFixes
+    $today = (Get-Date).ToString('yyyy-MM-dd')
+    $f[$(if ($Demo) { 'lastDemo' } else { 'last' })] = @{ date = $today; a = $Counts }
+    $list = New-Object System.Collections.ArrayList
+    foreach ($x in @($f['follow'])) {
+        if (-not $x -or -not $x['key']) { continue }
+        if ([bool]$x['demo'] -eq $Demo) {
+            $c = $Counts[[string]$x['key']]
+            $n = if ($c) { [int]$c[0] } else { 0 }; $k = if ($c) { [int]$c[1] } else { 0 }
+            $pts = New-Object System.Collections.ArrayList
+            foreach ($p in @($x['pts'])) { if ($p -and [string]$p['d'] -ne $today) { [void]$pts.Add($p) } }
+            [void]$pts.Add(@{ d = $today; n = $n; k = $k })
+            while ($pts.Count -gt 400) { $pts.RemoveAt(0) }
+            $x['pts'] = $pts.ToArray()
+            if ($n -eq 0) { if (-not $x['done']) { $x['done'] = $today } } elseif ($x['done']) { $x.Remove('done') }
+        }
+        [void]$list.Add($x)
+    }
+    $f['follow'] = $list.ToArray()
+    Write-VdJsonFile $script:VdFixesPath $f
+    return @(Get-VdFollowed $Demo)
+}
+function Add-VdFollowed([string]$Key, [string]$Label, [string]$By, [bool]$Demo) {
+    $Key = $Key.Trim(); $Label = $Label.Trim()
+    if ($Key -notmatch '^(os|osu|p)\|.{1,200}$') { throw 'Pick a fix on Fix first.' }
+    if (-not $Label) { throw 'Pick a fix on Fix first.' }
+    if ($Label.Length -gt 200) { $Label = $Label.Substring(0, 200) }
+    $f = Get-VdFixes
+    $last = $f[$(if ($Demo) { 'lastDemo' } else { 'last' })]
+    if (-not $last -or -not $last['a']) { throw 'Run a collection first. The count of each fix is kept from the next run on.' }
+    $c = $last['a'][$Key]
+    if (-not $c) { throw 'That fix is not in the results of the last run.' }
+    $mine = @(Get-VdFollowed $Demo)
+    if (@($mine | Where-Object { $_['key'] -eq $Key }).Count) { throw 'You follow this fix already.' }
+    if ($mine.Count -ge 50) { throw 'You follow 50 fixes. Stop following one first.' }
+    if (-not $By) { $By = Get-VdRunAccount }
+    $item = @{ key = $Key; label = $Label; by = $By; since = (Get-Date).ToString('yyyy-MM-dd'); start = [int]$c[0]; startKev = [int]$c[1]; demo = $Demo
+        pts = @(@{ d = [string]$last['date']; n = [int]$c[0]; k = [int]$c[1] }) }
+    $list = New-Object System.Collections.ArrayList
+    foreach ($x in @($f['follow'])) { if ($x -and $x['key']) { [void]$list.Add($x) } }
+    [void]$list.Add($item)
+    $f['follow'] = $list.ToArray()
+    Write-VdJsonFile $script:VdFixesPath $f
+    Write-VdLog "Fix followed: $Key by $By"
+    return $item
+}
+function Remove-VdFollowed([string]$Key, [bool]$Demo, [string]$By) {
+    $f = Get-VdFixes
+    $list = New-Object System.Collections.ArrayList; $hit = $false
+    foreach ($x in @($f['follow'])) {
+        if (-not $x -or -not $x['key']) { continue }
+        if ($x['key'] -eq $Key -and [bool]$x['demo'] -eq $Demo) { $hit = $true; continue }
+        [void]$list.Add($x)
+    }
+    if (-not $hit) { throw 'That fix was not found.' }
+    if (-not $By) { $By = Get-VdRunAccount }
+    $f['follow'] = $list.ToArray()
+    Write-VdJsonFile $script:VdFixesPath $f
+    Write-VdLog "Fix no longer followed: $Key by $By"
+}
+
 # ---------------------------------------------------------------- data checks after a run
 # Numbers that usually mean a setup problem. Shown at the top of the page.
 function Get-VdDataChecks($Sources, $Res, $Cfg) {
@@ -272,7 +382,7 @@ function Send-VdProblemMail($Cfg, [string]$Title, [string[]]$Problems, [bool]$De
     } catch { Write-VdLog "Problem email not sent: $($_.Exception.Message)" 'WARN' }
 }
 
-function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo) {
+function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo, [int]$DueSoon = -1) {
     $h = { param($s) ConvertTo-VdHtmlText ([string]$s) }
     $n = { param($x) ([int]$x).ToString('N0', [Globalization.CultureInfo]::InvariantCulture) }
     $delta = {
@@ -292,9 +402,11 @@ function New-VdDigestMail($Dg, $Sum, $Age, [int]$Overdue, $Cfg, [bool]$Demo) {
         @('Devices with any vulnerability', (& $n $Sum.exposed) + (& $delta $Sum.exposed $(if ($p) { $p['exposed'] }) $true)),
         @('Windows devices up to date', "$pct%" + $(if ($null -ne $pctOld) { & $delta $pct $pctOld $false } else { '' })),
         @('Vulnerabilities past their due date', (& $n $Overdue)),
+        @('Vulnerabilities due in the next 7 days', $(if ($DueSoon -ge 0) { & $n $DueSoon } else { $null })),
         @('New since the last run', "$(& $n $Dg.newKev.Count) known exploited, $(& $n $Dg.newCve.Count) other"),
         @('Fixed since the last run', (& $n $Dg.fixed))
     )
+    $rows = @($rows | Where-Object { $null -ne $_[1] })
     if ($null -ne $Age.mttr) { $rows += , @('Average days to fix (last 90 days)', [string]$Age.mttr) }
     $list = {
         param($items, [string]$title)
