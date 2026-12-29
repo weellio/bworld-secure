@@ -511,6 +511,44 @@ def live_checks(pg):
         with pg.expect_download() as dl:
             pg.click('#liveCsv')
         check('the live check downloads as CSV', dl.value.suggested_filename.startswith('live-check-'))
+        # The skip list: a device where WMI hung in an earlier run is not asked, until the check asks it again.
+        lc = data / 'livechecks'
+        made_dir = not lc.exists()
+        lc.mkdir(exist_ok=True)
+        hf = lc / 'hung.json'
+        keep_h = hf.read_bytes() if hf.exists() else None
+        try:
+            two = [x['n'] for x in res['results'] if x['status'] == 'ok'][:2]
+            hf.write_text(json.dumps({'devices': [{'n': n, 'at': '2026-01-05T10:00:00Z', 'step': 'Read the Windows name'} for n in two]}), encoding='utf-8')
+            job = {'names': names, 'title': 'Browser test', 'by': 'test', 'threads': 30, 'demo': True}
+            (data / 'livescan-job.json').write_text(json.dumps(job), encoding='utf-8')
+            subprocess.run(PS + [str(ROOT / 'LiveScan.ps1')], cwd=str(ROOT), capture_output=True, timeout=180)
+            res2 = json.loads((data / 'livescan.json').read_text(encoding='utf-8-sig'))
+            left = [x for x in res2.get('results', []) if x['status'] == 'hung']
+            check('a live check does not ask the devices where WMI hung before', len(res2.get('results', [])) == 60 and sorted(x['n'] for x in left) == sorted(two) and all(x['res'] == 'noanswer' and 'Not asked' in x['why'] for x in left))
+            pg.reload(wait_until='domcontentloaded', timeout=8000)
+            pg.wait_for_selector('#liveHung', timeout=8000)
+            check('the Live check tab says which devices were not asked, and offers to ask them', '2 devices not asked' in pg.inner_text('#liveHung') and pg.locator('#liveHungAsk').count() == 1 and pg.locator('#liveHungCopy').count() == 1)
+            pg.fill('#liveQ', two[0])
+            pg.press('#liveQ', 'Enter')
+            pg.wait_for_function("() => document.querySelectorAll('#liveTable tbody tr.live-row').length === 1", timeout=8000)
+            check('a device that was left out shows as Not asked', 'Not asked' in pg.locator('#liveTable tbody tr.live-row').first.inner_text())
+            job['again'] = True
+            (data / 'livescan-job.json').write_text(json.dumps(job), encoding='utf-8')
+            subprocess.run(PS + [str(ROOT / 'LiveScan.ps1')], cwd=str(ROOT), capture_output=True, timeout=180)
+            res3 = json.loads((data / 'livescan.json').read_text(encoding='utf-8-sig'))
+            still = json.loads(hf.read_text(encoding='utf-8-sig')).get('devices', [])
+            check('asking them again gets an answer, and takes them off the list', not [x for x in res3.get('results', []) if x['status'] == 'hung'] and len(res3.get('results', [])) == 60 and not still)
+        finally:
+            try:
+                if keep_h is None:
+                    hf.unlink()
+                else:
+                    hf.write_bytes(keep_h)
+                if made_dir:
+                    lc.rmdir()
+            except Exception:
+                pass
     except Exception as ex:
         check('the Live check tab works (%s)' % str(ex).splitlines()[0][:160], False)
     finally:

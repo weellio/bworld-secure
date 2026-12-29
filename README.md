@@ -576,6 +576,7 @@ The tab also shows **how right each source was**, such as "SCCM: 94 of 100 devic
 | What access does it need? | That account needs administrator rights on the devices. The firewall must allow WMI from the server. |
 | How fast is it? | 30 devices at once. A device that is off costs about 2 seconds. A device that answers takes a few seconds. |
 | How many devices? | 500 in one check by default. Change it in **Settings > Live check**. |
+| What if a device hangs? | The check gives it up after 4 minutes and goes on. The device shows as **WMI hangs**. Later checks leave it out and show it as **Not asked**. Select **Ask them now** on the Live check tab to try those devices again. See [Find the devices where WMI is broken](#find-the-devices-where-wmi-is-broken). |
 | Does it change the counts? | No. The live result is shown beside the inventory. Counts and reports keep using the sources. |
 
 Tell your security team before a large check. One server that asks hundreds of devices over WMI can look like an attack to their tools.
@@ -660,7 +661,7 @@ The test does four small reads and times each one.
 
 The time limit is 30 seconds for one device. Change it in **Settings > Live check > WMI health test: longest wait for one device**.
 
-**Devices that hung are left out next time.** Bworld Secure keeps a list of them in `data\livechecks\hung.json`. A later health test or check set shows them as **Not asked**. Tick **Ask devices that hung before** to try them again. A device that answers as healthy leaves the list. **Copy their names** and **Clear this list** are beside the tick box.
+**Devices that hung are left out next time.** Bworld Secure keeps a list of them in `data\livechecks\hung.json`. A later health test, check set or Live check shows them as **Not asked**. Tick **Ask devices that hung before** to try them again. A device that answers as healthy leaves the list. **Copy their names** and **Clear this list** are beside the tick box.
 
 ### Questions
 

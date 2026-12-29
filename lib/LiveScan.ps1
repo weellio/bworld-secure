@@ -287,7 +287,7 @@ function Get-VdLiveStatus {
     return $st
 }
 
-function Start-VdLiveScan($Cfg, $Names, [string]$Title) {
+function Start-VdLiveScan($Cfg, $Names, [string]$Title, [bool]$Again = $false) {
     if (-not $Cfg.Live.Enabled) { return @{ ok = $false; error = 'The live check is switched off. Switch it on in Settings > Live check.' } }
     if ((Get-VdLiveStatus)['state'] -eq 'running') { return @{ ok = $false; error = 'A live check is running already. Wait for it, or stop it on the Live check tab.' } }
     $m = Get-VdQueryModel
@@ -303,7 +303,7 @@ function Start-VdLiveScan($Cfg, $Names, [string]$Title) {
     if ($want.Count -gt $max) { return @{ ok = $false; error = "This list has $($want.Count) devices. One live check takes $max at most. Filter the list further, or raise the limit in Settings > Live check." } }
     $Title = ([string]$Title -replace '[\x00-\x1f<>]', ' ').Trim(); if ($Title.Length -gt 120) { $Title = $Title.Substring(0, 120) }
     try { if (Test-Path $script:VdLiveStopPath) { Remove-Item $script:VdLiveStopPath -Force } } catch { }
-    Write-VdJsonFile $script:VdLiveJobPath @{ names = $want.ToArray(); title = $Title; by = [Security.Principal.WindowsIdentity]::GetCurrent().Name; threads = [int]$Cfg.Live.Threads; demo = [bool]$m.demo }
+    Write-VdJsonFile $script:VdLiveJobPath @{ names = $want.ToArray(); title = $Title; by = [Security.Principal.WindowsIdentity]::GetCurrent().Name; threads = [int]$Cfg.Live.Threads; demo = [bool]$m.demo; again = $Again }
     $file = Join-Path $script:VdRoot 'LiveScan.ps1'
     # The first status names this process, so the check counts as running until the new process writes its own status.
     Write-VdJsonFile $script:VdLivePath @{ state = 'running'; pid = $PID; started = (Get-VdIsoNow); total = $want.Count; done = 0; title = $Title; demo = [bool]$m.demo; results = @() }

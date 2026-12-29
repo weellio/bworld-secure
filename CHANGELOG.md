@@ -2,6 +2,13 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.36.1
+
+- **The Live check now uses the list of devices that hung.** A device where WMI hung in an earlier run is not asked. It shows as **Not asked**, and counts under **No answer**.
+- A device that gives no answer in 4 minutes during a Live check shows as **WMI hangs**, and goes on the list.
+- The Live check tab says how many devices were left out. Select **Ask them now** to check only those. A device that answers leaves the list.
+- It is one list for the Live check, the check sets and the WMI health test. Clear it on the **Custom checks** tab.
+
 ## 1.36.0
 
 - **WMI health test (new).** On the **Custom checks** tab, select **Test WMI on these devices**. It finds the devices where WMI is broken or hangs, before they slow down a real run.
@@ -12,7 +19,6 @@ Settings > Updates shows the notes for every version newer than the one you run.
 - **Devices that hung are left out next time.** Bworld Secure keeps a list of them. A later health test or check set does not ask them, and shows them as **Not asked**. Tick **Ask devices that hung before** to try them again. A device that answers as healthy leaves the list. **Clear this list** empties it.
 - **WMI errors have a plain name.** For example `0x800706BA` shows as "RPC unavailable", and `0x80041013` as "Provider failed to load". Each one comes with what to try.
 - **Export the fix list** gives a CSV of the devices with a WMI problem: the failed step, the error code and what to try. Hand it to the person who repairs them.
-- The hung devices of a Live check are not added to the list. Only the health test and check sets do that.
 - Not tested yet against a device where WMI really hangs. The hard limit was tested with a made-up device that never answers. All real runs were against the computer that Bworld Secure runs on.
 
 ## 1.35.1

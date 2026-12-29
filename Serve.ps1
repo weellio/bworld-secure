@@ -524,7 +524,7 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             $b = Read-VdBody $Ctx
             try {
                 if ([string]$b['action'] -eq 'stop') { Send-VdJson $Ctx 200 (Stop-VdLiveScan) }
-                else { Send-VdJson $Ctx 200 (Start-VdLiveScan $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['title'])) }
+                else { Send-VdJson $Ctx 200 (Start-VdLiveScan $Cfg @(foreach ($n in $b['names']) { [string]$n }) ([string]$b['title']) ([bool]$b['again'])) }
             } catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

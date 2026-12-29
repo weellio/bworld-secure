@@ -1263,11 +1263,11 @@
 
   // Live check: ask the devices of a list directly, to see whether the inventory is right.
   const liveBtn = (id) => (ADMIN ? `<button class="ghost" id="${id}" type="button" title="Asks each device in this list directly, from this server, and compares the answer with the inventory. It only reads.">Check live</button>` : '');
-  async function liveStart(names, title) {
+  async function liveStart(names, title, againHung) {
     const list = Array.from(new Set(names || []));
     if (!list.length) return;
     if (!confirm(`Check ${fmt(list.length)} ${list.length === 1 ? 'device' : 'devices'} live?\n\nBworld Secure asks each device directly from this server. It only reads: the Windows build, the installed updates and the installed programs.`)) return;
-    const r = await api('api/livescan', { action: 'start', names: list, title: title || '' });
+    const r = await api('api/livescan', { action: 'start', names: list, title: title || '', again: !!againHung });
     state.live.err = r && r.ok ? '' : (r && r.error) || 'The live check did not start.';
     state.live.open = {}; state.live.filter = 'all'; state.live.q = '';
     if (location.hash === '#/live') render(); else location.hash = '#/live';
@@ -3564,7 +3564,7 @@ ${body}
   const LIVE_SORT = ['bad', 'reboot', 'fixed', ''];
   const livePill = (s) => (LIVE_STATE[s] ? `<span class="st ${LIVE_STATE[s][1]}">${LIVE_STATE[s][0]}</span>` : '');
   const liveItemPill = (i) => (i.res === 'na' ? '<span class="muted">Could not compare</span>' : livePill(i.done ? 'fixed' : 'bad'));
-  const LIVE_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows' };
+  const LIVE_STATUS = { ok: 'Answered', offline: 'Offline', notfound: 'Not in DNS', noaccess: 'No access', nowmi: 'WMI blocked', error: 'Error', skip: 'Not Windows', stuck: 'WMI hangs', hung: 'Not asked' };
   const liveItemRes = (it) => (it.res === 'same' ? ['As the inventory says', ''] : it.res === 'newer' ? ['Newer than the inventory says', ''] : it.res === 'older' ? ['Older than the inventory says', ''] : ['Could not compare', '']);
   async function renderLive(view) {
     if (!SERVER) { view.innerHTML = '<div class="card welcome"><h1>The live check needs the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder.</p></div>'; return; }
@@ -3583,6 +3583,10 @@ ${body}
     const ns = (k) => R.filter((r) => r.state === k).length;
     // Devices where SCCM is one of the sources and the device says something else.
     const sccmOff = R.filter((r) => (r.res === 'old' || r.res === 'missed') && (r.src || []).includes('sccm')).map((r) => r.n);
+    // Devices that were left out because WMI hung on them before, and devices that hung in this check.
+    const notAsked = R.filter((r) => r.status === 'hung').map((r) => r.n);
+    const stuckNow = R.filter((r) => r.status === 'stuck').map((r) => r.n);
+    const dv = (k) => `${fmt(k)} ${k === 1 ? 'device' : 'devices'}`;
     const how = `<ol class="steps"><li>Open <b>Devices</b>, a vulnerability, or <b>Fix first</b>.</li><li>Filter the list to the devices you want to check.</li><li>Select <b>Check live</b>.</li></ol>`;
     const intro = `<p>Asks devices directly, from this server, and compares each answer with what SCCM, Intune or Defender say. Use it to see whether the inventory is right, and to prove that a patch is on a device.</p>
       <p>It only reads: the Windows build, the installed updates, the installed programs and whether a restart is waiting. It runs nothing on a device and changes nothing.</p>`;
@@ -3638,6 +3642,10 @@ ${body}
         ${tile('old', '', 'Inventory is old', n('old'), `${fmt(fixedDev)} with a fix that the inventory does not show`)}
         ${tile('missed', '', 'Missed', n('missed'), 'Older than the inventory says')}
       </div>
+      ${(notAsked.length || stuckNow.length) && !running ? `<div class="card warn-card" id="liveHung" style="margin-top:16px">
+        ${notAsked.length ? `<p><b>${dv(notAsked.length)} not asked.</b> WMI hung on ${notAsked.length === 1 ? 'it' : 'them'} in an earlier run, so this check left ${notAsked.length === 1 ? 'it' : 'them'} out.</p>` : ''}
+        ${stuckNow.length ? `<p><b>WMI hangs on ${dv(stuckNow.length)}.</b> ${stuckNow.length === 1 ? 'It' : 'Each one'} gave no answer in 4 minutes. Later checks leave ${stuckNow.length === 1 ? 'it' : 'them'} out.</p>` : ''}
+        <div class="actions"><button class="ghost" id="liveHungAsk" type="button" title="Starts a live check of only these devices. A device that answers is asked again in later checks.">Ask them now</button> <button class="ghost" id="liveHungCopy" type="button">Copy their names</button><span class="muted copymsg" id="liveHungMsg" aria-live="polite"></span> <a href="#/checks">Test WMI on the Custom checks tab</a></div></div>` : ''}
       ${srcRows ? `<div class="card" style="margin-top:16px"><div class="card-head"><h2>How right was each source</h2><span class="sub">Of the devices that answered and could be compared.</span></div>
         <table class="data" id="liveSrc"><thead><tr><th>Source</th><th class="num">Devices compared</th><th class="num">Same</th><th class="num">Inventory is old</th><th class="num">Missed</th><th class="num">Right</th></tr></thead><tbody>${srcRows}</tbody></table></div>` : ''}
       <div class="card" style="margin-top:16px">
@@ -3660,6 +3668,8 @@ ${body}
     on('#liveMore', 'click', () => { st.limit += 300; renderLive(view); });
     $$('[data-livef]', view).forEach((el) => { const t = () => { st.filter = st.filter === el.dataset.livef ? 'all' : el.dataset.livef; renderLive(view); }; el.addEventListener('click', t); el.addEventListener('keydown', (e) => { if (e.key === 'Enter') t(); }); });
     on('#liveSccmCopy', 'click', () => copyNames(sccmOff, $('#liveSccmMsg', view)));
+    on('#liveHungAsk', 'click', () => liveStart(notAsked.concat(stuckNow), 'Devices where WMI hung before', true));
+    on('#liveHungCopy', 'click', () => copyNames(notAsked.concat(stuckNow), $('#liveHungMsg', view)));
     on('#liveSccmVbs', 'click', () => saveFile('Ask-SCCM-Client.vbs', new Blob([window.BWS_SCCM_VBS.replace(/\r?\n/g, '\r\n')], { type: 'text/plain' })));
     on('#liveCopy', 'click', () => copyNames(rows.map((r) => r.n), $('#liveCopyMsg', view)));
     on('#liveCsv', 'click', () => {

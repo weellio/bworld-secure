@@ -139,6 +139,8 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 | "WMI blocked" | The device is online, but a firewall blocks WMI. Allow "Windows Management Instrumentation" inbound from the server. |
 | A program shows "Could not compare" | It is not in the installed programs list of the device. It may be removed, or installed for one user only. |
 | An update shows "Not in the installed updates list" | A newer update may have replaced it. Look at the Windows build line. |
+| "WMI hangs" | The device gave no answer in 4 minutes. Later checks leave it out. Test it with **Test WMI on these devices** on the **Custom checks** tab. |
+| "Not asked" | WMI hung on this device in an earlier run. Select **Ask them now** above the list to check those devices again. |
 | "This list has more devices than one check takes" | Filter the list further, or raise the limit in **Settings > Live check**. |
 | The check stops early | Open the newest `live-*.log` in `data\logs`. |
 

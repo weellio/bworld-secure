@@ -164,7 +164,7 @@ A WMI call to a device with broken WMI can wait for minutes. The WMI timeout doe
 
 **Test WMI on these devices** runs the same `LiveChecks.ps1` with a fixed list of four steps: connect, read `Win32_OperatingSystem`, read one registry value through `StdRegProv`, read the service `Winmgmt`. Each step is timed. An error code gets a plain name and a line with what to try.
 
-A device that is given up goes into `data\livechecks\hung.json`. Later health tests and check sets leave those devices out, unless **Ask devices that hung before** is ticked. A healthy answer takes a device off the list.
+A device that is given up goes into `data\livechecks\hung.json`. Later health tests, check sets and live checks leave those devices out. **Ask devices that hung before** on the Custom checks tab, or **Ask them now** on the Live check tab, asks them again. A device that answers leaves the list.
 
 ## The API and MCP address
 
