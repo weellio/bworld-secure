@@ -137,11 +137,28 @@
       <h2>Install it</h2>
       <ol class="steps">
         <li>Download <code>NetFence-Setup</code> from the <a href="https://github.com/weellio/netfence-releases/releases">download page</a>.</li>
-        <li>Double-click it. Press Next, then Finish.</li>
+        <li>Double-click it. Windows may warn about an unknown publisher: press More info, then Run anyway.</li>
+        <li>Press Next, then Finish. No admin password needed.</li>
         <li>Open NetFence from the Start menu. The page opens in your browser.</li>
-        <li>To learn on a made-up company first, open NetFence Demo.</li>
+        <li>Create the first account. It becomes the global admin. Use 12 characters or more.</li>
+        <li>Scan the QR code with an authenticator app on your phone. Enter the 6 digits.</li>
+        <li>The Start here page opens. Pick a walkthrough.</li>
       </ol>
-      <p class="note">On Linux, download the <code>linux-x64.tar.gz</code> file, unpack it and run <code>./netfence</code>. Windows may warn about an unknown publisher the first time: press More info, then Run anyway.</p>
+      <p class="note">On Linux, download the <code>linux-x64.tar.gz</code> file, unpack it and run <code>./netfence</code>.</p>
+      <div class="table">
+        <table>
+          <thead><tr><th>You want to</th><th>Do this</th></tr></thead>
+          <tbody>
+            <tr><th>Learn it first</th><td>Open NetFence Demo from the Start menu. It holds a made-up company with 16 sites and about 1,200 devices. It has its own data and sign-in.</td></tr>
+            <tr><th>Scan your network</th><td>Open NetFence. Open Scan, type your IP ranges, press Start scan. Add device logins under Admin, Credentials to learn more about each device.</td></tr>
+            <tr><th>Stop it</th><td>Close the black NetFence window.</td></tr>
+            <tr><th>Update it</th><td>Download the newest setup file from the download page and run it. Then open NetFence again. Your devices, accounts and settings are kept. Your version is under Settings, Version and updates.</td></tr>
+            <tr><th>Repair it</th><td>Run the same setup file again.</td></tr>
+            <tr><th>Remove it</th><td>Windows Settings, Apps, NetFence, Uninstall. Your data stays in your own user folder until you delete it.</td></tr>
+            <tr><th>Get help</th><td>Open Help in the menu. It explains every page and has a search box.</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -153,6 +170,7 @@
           <thead><tr><th>Part</th><th>State today</th></tr></thead>
           <tbody>
             <tr><th>Scan of a real network</th><td>A sweep of a real home network works.</td></tr>
+            <tr><th>Windows setup file</th><td>Version 0.13.2 was installed, updated over 0.13.1 and removed on a Windows 10 PC. Data and sign-in survived each step. The file is not signed yet, so Windows warns once.</td></tr>
             <tr><th>Linux routers with FRRouting</th><td>Run on a practice lab: scan, login, SNMP, commands, one applied change, snapshots, checks, the port view and the firewall rule review.</td></tr>
             <tr><th>Other brands</th><td>Cisco, Juniper, Arista, Fortinet, Palo Alto, MikroTik, VyOS, pfSense and OPNsense are built and tested on sample output. Not yet run on real gear of those brands.</td></tr>
             <tr><th>Traffic and device logs</th><td>The listeners run. Logs from a lab router were stored. No real NetFlow or sFlow sender has been received yet.</td></tr>
