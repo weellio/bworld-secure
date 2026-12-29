@@ -263,6 +263,8 @@ try {
         if ($d.owner) { $o.own = $d.owner }; if ($d.title) { $o.ttl = $d.title }; if ($d.office) { $o.ofc = $d.office }
         if ($d.mgr) { $o.mgr = $d.mgr }; if ($d.ou -and $d.ou -ne $d.dept) { $o.ou = $d.ou }
         if ($d.ring) { $o.rg = $d.ring }; if ($d.ringState) { $o.rgs = $d.ringState }
+        # Update health: a waiting restart, free disk space and the last update scan. Only written when known.
+        if ($d.ub -and $d.ub.Count) { $o.ub = $d.ub }
         # Only for a device in more than one inventory: which one reported each app. Same order as g.
         if ($d.gsrc -and $d.gsrc.Count -and $d.src.Count -gt 1) { $o.gs = [int[]]@(foreach ($gid in $gids) { [int]$d.gsrc[$gid] }) }
         [void]$dout.Add($o)

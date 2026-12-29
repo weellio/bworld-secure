@@ -236,6 +236,9 @@ td.late { font-weight: 600; }
 .prog > div { height: 100%; background: var(--good); border-radius: 4px 0 0 4px; }
 .badge.done { border-color: var(--good); }
 .deploy .sup { margin-top: 4px; }
+.blk { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid var(--good); border-radius: var(--radius); font-size: 13px; }
+.blk.on { border-left-color: var(--serious); }
+.blk ul { margin: 6px 0 4px; padding-left: 18px; }
 #followCard .spark { width: 140px; height: 28px; }
 
 /* ---------- tooltip */

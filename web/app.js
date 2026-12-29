@@ -109,7 +109,7 @@
         i, n: d.n || '(no name)', src: srcs, os: d.os || '', b: d.b || '', pl: d.pl || 'Other', srv: !!d.srv, u: d.u || '', ls: d.ls, age,
         stale: age != null && age * day > staleMs, sn: d.sn, m: d.m || '', cmp: d.cmp, mg: d.mg, site: d.site || '', dept: d.dept || '',
         own: d.own || '', ttl: d.ttl || '', ofc: d.ofc || '', mgr: d.mgr || '', ou: d.ou || '', rg: d.rg || '', rgs: d.rgs || '',
-        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], gs: d.gs || null, og,
+        coll: (d.coll || []).map((c) => colls[c]).filter(Boolean), g: d.g || [], gs: d.gs || null, ub: d.ub || null, og,
         status: og ? og.st || 'unknown' : 'none', osLabel: og ? og.l : (d.os || d.pl || 'Unknown'), dh: d.dh, dx: d.dx,
         nl: (d.n || '').toLowerCase(), ul: ((d.u || '') + ' ' + (d.own || '')).toLowerCase(),
       };
@@ -1124,6 +1124,42 @@
       <div>Last check-in: ${fmt(recent)} in the last 3 days, ${fmt(mid)} in 4 to 13 days${late.length ? `, <b>${fmt(late.length)} not for 14 days or more</b>` : ''}.</div>
       ${ringLine}${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
+  // What can stop an update on a device: a waiting restart, a full disk, an update scan that fails or does not run.
+  const LOW_DISK_GB = 10, SCAN_OLD_DAYS = 14;
+  const WU_ERR = {
+    '0x80070070': 'not enough disk space', '0x80070002': 'a file is missing, often a damaged update cache', '0x80070005': 'access denied',
+    '0x8007000E': 'out of memory', '0x80070643': 'the installer failed', '0x800705B4': 'timed out', '0x80070BC9': 'a restart is needed first',
+    '0x800F0922': 'cannot finish the install, often a full system partition', '0x800F081F': 'source files not found', '0x800F0831': 'an earlier update is missing',
+    '0x80073712': 'the Windows component store is damaged', '0x80240017': 'the update does not apply to this device', '0x80246007': 'the update was not downloaded',
+    '0x8024401C': 'the update server timed out', '0x8024402C': 'cannot reach the update server (proxy or DNS)', '0x80244022': 'the update server is busy',
+    '0x80072EE2': 'the connection timed out', '0x87D00667': 'no maintenance window is open', '0x87D00668': 'still needed after the install, often a restart',
+    '0x87D0070C': 'the install ran out of time',
+  };
+  const errText = (c) => { const k = '0x' + String(c || '').replace(/^0x/i, '').toUpperCase(); return WU_ERR[k] ? `${k} (${WU_ERR[k]})` : k; };
+  function blockersOf(d) {
+    const u = d.ub, out = [];
+    if (!u) return out;
+    if (+u.rb > 0) {
+      const w = []; if (u.rb & 4) w.push('Windows Update'); if (u.rb & 1) w.push('Configuration Manager'); if (u.rb & 2) w.push('a file rename'); if (u.rb & 8) w.push('a Windows feature');
+      out.push({ k: 'restart', t: `A restart is waiting${w.length ? `, asked by ${w.join(' and ')}` : ''}.`, todo: 'Restart the device.' });
+    }
+    if (u.fd != null && +u.fd < LOW_DISK_GB) out.push({ k: 'disk', t: `Low disk space: ${fmt(u.fd)} GB free on C:${u.sz ? ` of ${fmt(u.sz)} GB` : ''}.`, todo: 'Free up space. A monthly update can need several GB.' });
+    if (u.se) out.push({ k: 'scanerr', t: `The update scan fails: ${errText(u.se)}.`, todo: 'The device cannot ask for updates, so it gets none.' });
+    if (u.sc) {
+      const n = Math.round((Date.parse(String(D.meta.generated).slice(0, 10)) - Date.parse(u.sc)) / day);
+      if (n >= SCAN_OLD_DAYS) out.push({ k: 'scan', t: `No update scan for ${fmt(n)} days. The last one was on ${u.sc}.`, todo: 'Check the SCCM client and the Windows Update service.' });
+    }
+    return out;
+  }
+  function blockersHtml(d) {
+    const u = d.ub; if (!u) return '';
+    const bl = blockersOf(d);
+    const facts = [u.fd != null ? `C: has ${fmt(u.fd)} GB free${u.sz ? ` of ${fmt(u.sz)} GB` : ''}` : '', u.sc ? `last update scan on ${u.sc}` : ''].filter(Boolean).join(' · ');
+    return `<div class="blk${bl.length ? ' on' : ''}"><b>What can stop an update here</b>${bl.length
+      ? `<ul>${bl.map((b) => `<li>${esc(b.t)} <span class="muted">${esc(b.todo)}</span></li>`).join('')}</ul>`
+      : '<div>Nothing found in this run: no restart is waiting, the disk has room and the update scan works.</div>'}${facts ? `<div class="muted">${esc(facts)}</div>` : ''}</div>`;
+  }
+
   function deployHtml(kb, devName) {
     if (!kb || !D.meta) return '';
     if (!D.meta.deploy || !Object.keys(D.meta.deploy).length) return D.meta.deployError ? `<div class="deploy muted">SCCM deployment status was not read: ${esc(D.meta.deployError)}</div>` : '';
@@ -1137,15 +1173,18 @@
     let me = '';
     if (devName) {
       const low = String(devName).toLowerCase(); const has = (l) => [].concat(l || []).some((n) => String(n).toLowerCase() === low);
-      me = has(e.supd) ? ' <b>This device has a newer update that replaces this one.</b>' : has(e.fail) ? ' <b>On this device the install failed.</b>' : has(e.rst) ? ' <b>This device is waiting for a restart.</b>' : '';
+      const fe = [].concat(e.fe || []).filter((x) => Array.isArray(x)).find((x) => String(x[0]).toLowerCase() === low);
+      me = has(e.supd) ? ' <b>This device has a newer update that replaces this one.</b>' : has(e.fail) ? ` <b>On this device the install failed${fe ? `: ${esc(errText(fe[1]))}` : ''}.</b>` : has(e.rst) ? ' <b>This device is waiting for a restart.</b>' : '';
     }
     const cnt = (n, l) => (n ? `${fmt(n)} ${l}` : '');
     const parts = [cnt(b.failed, 'failed'), cnt(b.restart, 'waiting for a restart'), cnt(b.progress, 'installing or waiting'), cnt(b.none, 'no install state yet')].filter(Boolean);
     const btn = (list, n, l) => (n ? `<button class="ghost small" type="button" data-copykb="${esc(kb)}" data-list="${list}">${l} (${fmt(n)})</button>` : '');
     const btns = btn('fail', [].concat(e.fail || []).length, 'Copy failed') + btn('rst', [].concat(e.rst || []).length, 'Copy restart needed') + btn('supd', [].concat(e.supd || []).length, 'Copy newer update installed');
+    const codes = Object.entries(e.ec || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
+    const errLine = codes.length ? `<div class="sup"><b>Install errors:</b> ${codes.map(([c, n]) => `${esc(errText(c))} on ${fmt(n)} ${+n === 1 ? 'device' : 'devices'}`).join('; ')}.</div>` : '';
     const sup = [].concat(e.sup || []);
     const supLine = sup.length ? `<div class="sup"><b>Replaced:</b> ${sup.map((k) => 'KB' + esc(k)).join(', ')} ${sup.length === 1 ? 'replaces' : 'replace'} this update.${e.sn ? ` ${fmt(e.sn)} ${e.sn === 1 ? 'device has' : 'devices have'} the newer update, and SCCM still lists this one as required.` : ''} Deploy the newer update, and take this one out of its deployment.</div>` : '';
-    return `<div class="deploy">${head}${me}${e.n ? `<div>${fmt(e.n)} devices in SCCM still need KB${esc(kb)}${parts.length ? `: ${parts.join(', ')}` : ''}.</div>` : ''}${supLine}
+    return `<div class="deploy">${head}${me}${e.n ? `<div>${fmt(e.n)} devices in SCCM still need KB${esc(kb)}${parts.length ? `: ${parts.join(', ')}` : ''}.</div>` : ''}${errLine}${supLine}
       ${btns ? `<div class="actions">${btns}<span class="muted copymsg" aria-live="polite"></span></div>` : ''}</div>`;
   }
   // A new end date for an accepted risk, without removing it first. The change goes in the log.
@@ -1679,6 +1718,7 @@
         ${d.rg ? `<dt>Update ring</dt><dd>${esc(d.rg)}${d.rgs === 'error' ? ' <b>(the ring reports an error or conflict)</b>' : ''}</dd>` : (D.meta.rings || []).length && d.pl === 'Windows' && d.src.includes('intune') && !d.src.includes('sccm') ? '<dt>Update ring</dt><dd><b>In no update ring</b></dd>' : ''}
         ${d.cmp ? `<dt>Intune compliance</dt><dd>${esc(d.cmp)}</dd>` : ''}${d.dx ? `<dt>Defender exposure</dt><dd>${esc(d.dx)}</dd>` : ''}
       </dl>
+      ${blockersHtml(d)}
       ${accHtml('device', d.n)}
       <h3 class="section">What to fix (${fixes.length})</h3>
       ${fixes.map((x) => `<div class="fixbox">${x.whats.map((w) => `<div class="what">${esc(w)}</div>`).join('')}<div class="why">${esc(KIND_NAMES[x.g.k])}: ${esc(x.g.k === 'os' ? x.g.l : x.g.prod)} ${esc(x.g.k === 'os' ? '' : x.g.v || '')} · ${fmt(x.n)} ${x.n === 1 ? 'CVE' : 'CVEs'}${x.kev ? `, ${fmt(x.kev)} known exploited` : ''} · found by ${({ 1: 'Bworld Secure', 2: 'Defender', 3: 'Bworld Secure and Defender' })[x.f]}</div>${x.guides.map((g) => ((g.k === 'os' || g.k === 'kb') && g.kb ? deployHtml(g.kb, d.n) : '') + fixGuide(g, x.cve0)).join('')}<details class="evd"><summary>Why this device is listed</summary>${evTable(d, x.gs)}<div class="muted">The device was last seen ${esc(seenText(d))}. This is the run of ${esc(new Date(D.meta.generated).toLocaleString())}.</div></details></div>`).join('') || '<div class="muted">Nothing to fix.</div>'}
@@ -1791,13 +1831,26 @@
       for (const n of [].concat(e.fail || [])) { if (newer.has(String(n).toLowerCase())) continue; const x = byName.get(String(n).toLowerCase()); if (x != null) fail.add(x); }
       for (const n of [].concat(e.rst || [])) { const x = byName.get(String(n).toLowerCase()); if (x != null) rst.add(x); }
     }
+    // What the client itself reports. A device that needs no fix is left out of the disk and scan lines.
+    const lowDisk = [], scanErr = [], scanOld = [];
+    for (const d of M.devices) {
+      if (!mask[d.i] || !d.ub) continue;
+      for (const b of blockersOf(d)) {
+        if (b.k === 'restart') rst.add(d.i);
+        else if (!ds[d.i] || !ds[d.i].n) continue;
+        else if (b.k === 'disk') lowDisk.push(d.i); else if (b.k === 'scanerr') scanErr.push(d.i); else if (b.k === 'scan') scanOld.push(d.i);
+      }
+    }
     for (const x of fail) rst.delete(x);
     const pick = (fn) => M.devices.filter((d) => mask[d.i] && fn(d)).map((d) => d.i);
     const hasRings = (D.meta.rings || []).length > 0;
     const blocks = [
       ['Windows version out of support', pick((d) => d.pl === 'Windows' && d.status === 'unsupported'), 'No security update exists for these. Upgrade Windows to a supported version.'],
       ['Update install failed', Array.from(fail), 'SCCM reports a failed install. Check the device, then let it retry.'],
-      ['Waiting for a restart', Array.from(rst), 'The update is installed but not active. Restart the device.'],
+      ['Waiting for a restart', Array.from(rst), 'An update is installed but not active, or Windows waits for a restart before it installs more. Restart the device.'],
+      [`Low disk space (under ${LOW_DISK_GB} GB free)`, lowDisk, 'A monthly update can fail on a full disk. Free up space on C:.'],
+      ['The update scan fails', scanErr, 'The device cannot ask for updates, so it gets none. Open a device for the error.'],
+      [`No update scan for ${SCAN_OLD_DAYS} days or more`, scanOld, 'The device has not asked for updates. Check the SCCM client and the Windows Update service.'],
       ['An old update still shows as required', Array.from(supd), 'A newer update that replaces it is installed, so the device has the fix. Take the old update out of its deployment in SCCM. Until then SCCM shows the device as not compliant.'],
       ['No contact for 14 days or more', pick((d) => d.age != null && d.age >= 14), 'A device that is off, or off the network, gets no update. Find it or retire it.'],
       hasRings ? ['Only in Intune, in no update ring', pick((d) => inIntune(d) && !d.src.includes('sccm') && !d.rg), 'No Intune update ring reaches these. If nothing else patches them, add them to a group that has a ring.'] : null,
@@ -4027,6 +4080,7 @@ ${body}
     ['See if a fix is reaching the devices', '<a href="#/plan">Fix first</a>. Open the fix and select <b>Follow this fix</b>. Its device count is kept at every run.'],
     ['Know what is due next', '<a href="#/plan">Fix first</a> &gt; Due soon'],
     ['See what the new Microsoft release means for my devices', '<a href="#/plan">Fix first</a> &gt; New from Microsoft'],
+    ['Find out why a device does not take an update', 'Open the device and read <b>What can stop an update here</b>. For all devices: <a href="#/plan">Fix first</a> &gt; Devices that cannot get a fix now.'],
     ['Find a failed update that a newer one replaced', '<a href="#/plan">Fix first</a> &gt; Devices that cannot get a fix now. Look for <b>An old update still shows as required</b>.'],
     ['Know what changed since the last run', '<a href="#/alerts">Alerts</a>'],
     ['See the devices a tool missed', '<a href="#/coverage">Coverage</a>'],

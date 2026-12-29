@@ -1258,6 +1258,17 @@ try {
     $withSup = @($dd.Values | Where-Object { @($_.sup).Count })
     Assert-True  'demo data has an update that a newer one replaces' ($withSup.Count -ge 1)
     Assert-True  'the devices with the newer update are named' (@($withSup[0].supd).Count -eq [int]$withSup[0].sn)
+
+    Assert-Equal 'an install error is written as Windows shows it' '0x80070070' (ConvertTo-VdHex -2147024784)
+    Assert-Equal 'a small error code keeps eight digits' '0x00000005' (ConvertTo-VdHex 5)
+    $mh = Merge-VdDevices @(
+        @{ kind = 'intune'; devices = @(@{ id = 'intune:1'; name = 'PC-H1'; serial = 'SNHEALTH01'; platform = 'Windows'; ub = @{ fd = 50.0; sz = 237 } }) },
+        @{ kind = 'sccm'; devices = @(@{ id = 'sccm:1'; name = 'PC-H1'; serial = 'SNHEALTH01'; platform = 'Windows'; ub = @{ fd = 20.5; rb = 4; sc = '2026-01-02' } }) })
+    $mu = $mh.list[0].ub
+    Assert-Equal 'update health: one device from two inventories' 1 $mh.list.Count
+    Assert-True  'update health: what SCCM reports wins, and the rest is kept' ($mu.fd -eq 20.5 -and $mu.rb -eq 4 -and $mu.sc -eq '2026-01-02' -and $mu.sz -eq 237)
+    $withErr = @($dd.Values | Where-Object { $_.ec.Count })
+    Assert-True  'demo data has install errors, one per failed device' ($withErr.Count -ge 1 -and @($withErr[0].fe).Count -eq @($withErr[0].fail).Count)
 } finally {
     Remove-Item $script:VdData -Recurse -Force -ErrorAction SilentlyContinue
     $script:VdData = $savedData5; $script:VdFixesPath = $savedFixes

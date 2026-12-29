@@ -170,7 +170,7 @@ function Get-VdSerialKey([string]$S) {
     return $t
 }
 
-$script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'dept', 'aadId', 'dfHealth', 'dfExposure', 'owner', 'title', 'office', 'mgr', 'ou', 'ring', 'ringState')
+$script:VdCarry = @('serial', 'user', 'model', 'compliance', 'mgmt', 'site', 'dept', 'aadId', 'dfHealth', 'dfExposure', 'owner', 'title', 'office', 'mgr', 'ou', 'ring', 'ringState', 'ub')
 
 # Merges the same machine seen by several sources. Match order: Entra device ID, serial, then name.
 function Merge-VdDevices($Sources) {
@@ -198,6 +198,8 @@ function Merge-VdDevices($Sources) {
                 $hit.src[$skind] = 1
                 if ($d.build -and (-not $hit.build -or (Compare-VdVersion $d.build $hit.build) -gt 0)) { $hit.build = $d.build; $hit.osName = $d.osName }
                 if ($d.lastSeen -and (-not $hit.lastSeen -or [string]$d.lastSeen -gt [string]$hit.lastSeen)) { $hit.lastSeen = $d.lastSeen }
+                # Update health comes in parts from SCCM and Intune. Keep every part; what SCCM reports wins.
+                if ($d.ub -and $hit.ub) { $ub = @{}; foreach ($k in $hit.ub.Keys) { $ub[$k] = $hit.ub[$k] }; foreach ($k in $d.ub.Keys) { if ($skind -eq 'sccm' -or -not $ub.ContainsKey($k)) { $ub[$k] = $d.ub[$k] } }; $hit.ub = $ub }
                 foreach ($f in $script:VdCarry) { if (-not $hit[$f] -and $d[$f]) { $hit[$f] = $d[$f] } }
                 if ($d.coll) { if (-not $hit.coll) { $hit.coll = New-Object System.Collections.ArrayList }; foreach ($c in $d.coll) { if ($hit.coll -notcontains $c) { [void]$hit.coll.Add($c) } } }
                 if ($d.isServer) { $hit.isServer = $true }

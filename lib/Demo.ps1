@@ -182,6 +182,13 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
                 user = $(if ($isServer) { '' } else { 'CONTOSO\user{0:D4}' -f $i }); serial = ('DMO{0:D7}' -f ($i * 7919 % 10000000)); lastSeen = $seenIso; aadId = $saad
                 model = $(if ($isServer) { 'VMware Virtual Platform' } else { & $pick $models }); site = (& $pick $sites)
                 dept = $(if ($isServer) { & $pick @('Servers/Infrastructure', 'Servers/Applications') } else { $dept }); coll = $coll })
+        # Update health, from the device number so the other demo data does not move.
+        $hh = ($i * 7919) % 100; $sz = $(if ($isServer) { 120 } elseif ($i % 2) { 237 } else { 475 })
+        $hub = @{ fd = $(if ($hh -lt 6) { [Math]::Round(1.5 + $hh * 1.3, 1) } else { [Math]::Round($sz * (0.15 + ($hh % 50) / 100), 1) }); sz = $sz
+            sc = $now.AddDays(- $(if ($hh -ge 94) { 16 + $hh % 30 } else { $hh % 3 })).ToString('yyyy-MM-dd') }
+        if ($hh % 14 -eq 3) { $hub.rb = $(if ($hh % 2) { 4 } else { 5 }) }
+        if ($hh % 33 -eq 7) { $hub.se = '0x8024402C' }
+        $sccmDev[$sccmDev.Count - 1].ub = $hub
         if (-not $isServer) {
             $dv = $sccmDev[$sccmDev.Count - 1]
             $dv.ou = "Workstations/$dept"; $dv.owner = & $ownerOf $i; $dv.title = $titles[$dept]; $dv.mgr = $mgrs[$dept]; $dv.office = $dv.site
@@ -300,7 +307,7 @@ function New-VdDemoDeployStatus($Res, [string[]]$Kbs) {
     $out = @{}
     foreach ($kb in $names.Keys) {
         $h = [Math]::Abs($kb.GetHashCode()) % 10; $e0 = $out.Count
-        $e = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList) }
+        $e = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList); ec = @{}; fe = (New-Object System.Collections.ArrayList) }
         # Some updates are replaced by a newer one, as after an out-of-band release.
         $isSup = ($e0 % 3 -eq 0) -and $kb -match '^\d+$'
         if ($isSup) { [void]$e.sup.Add([string]([int]$kb + 1013)) }
@@ -311,7 +318,11 @@ function New-VdDemoDeployStatus($Res, [string[]]$Kbs) {
             $r = [Math]::Abs(($n + $kb).GetHashCode()) % 100
             $bucket = if (-not $e.d.Count) { 'none' } elseif ($r -lt 9) { 'failed' } elseif ($r -lt 17) { 'restart' } elseif ($r -lt 30) { 'progress' } else { 'none' }
             $e.b[$bucket]++
-            if ($bucket -eq 'failed' -and $e.fail.Count -lt 1000) { [void]$e.fail.Add($n) }
+            if ($bucket -eq 'failed' -and $e.fail.Count -lt 1000) {
+                [void]$e.fail.Add($n)
+                $hex = @('0x80070070', '0x800F0922', '0x80073712', '0x87D00668', '0x8024402C')[$r % 5]
+                $e.ec[$hex] = 1 + [int]$e.ec[$hex]; [void]$e.fe.Add(@($n, $hex))
+            }
             if ($bucket -eq 'restart' -and $e.rst.Count -lt 1000) { [void]$e.rst.Add($n) }
             if ($isSup -and $r % 5 -eq 0) { $e.sn++; [void]$e.supd.Add($n) }
         }

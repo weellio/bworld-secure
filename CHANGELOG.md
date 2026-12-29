@@ -2,6 +2,15 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.33.0
+
+- **Why a device does not take an update (new).** Open a device. The box **What can stop an update here** says if a restart is waiting, if C: is low on space, if the update scan fails, or if the device has not scanned for 14 days.
+- **Fix first counts these devices.** "Devices that cannot get a fix now" has three new lines: low disk space, the update scan fails, and no update scan for 14 days or more. **Waiting for a restart** now also counts the devices where Windows itself reports a waiting restart.
+- **Install errors have their code.** The fix box of a KB lists the most common install errors with what they mean, for example `0x80070070 (not enough disk space)`. A device panel shows the error of that device.
+- For this, Bworld Secure reads three more SCCM views: `v_UpdateScanStatus`, `v_CombinedDeviceResources` and `v_GS_LOGICAL_DISK`. Each one is read alone. If one cannot be read, that part is left out and the run log says so.
+- **Settings > SCCM > Test SCCM connection** now says if these views, and the view for replaced updates, can be read.
+- From Intune, Bworld Secure reads the free disk space of Windows devices. It needs no new permission.
+
 ## 1.32.0
 
 - **Follow a fix (new).** On Fix first, open a fix and select **Follow this fix**. Bworld Secure keeps its device count at every run. The new card **Fixes you follow** shows the count at the start, the count now, the share that is fixed and a line with one point per run. A fix on no device is marked Done.

@@ -66,6 +66,7 @@ More things you will want:
 | Know what is due next | [Due soon](#due-soon) |
 | See what the new Microsoft release means for my devices | [New from Microsoft](#new-from-microsoft) |
 | Find a failed update that a newer one replaced | [Deployment status](#deployment-status) |
+| Find out why a device does not take an update | [What stops an update](#what-stops-an-update) |
 | Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
 | Get a mail each morning | [Email summary](#email-summary) |
 | See devices by department or site | [Groups](#groups) |
@@ -213,7 +214,10 @@ Below the list, **Devices that cannot get a fix now** counts the devices that a 
 | Windows version out of support | No security update exists. Upgrade Windows. |
 | Update install failed | SCCM reports a failed install. |
 | An old update still shows as required | A newer update that replaces it is installed. The device has the fix. See [Deployment status](#deployment-status). |
-| Waiting for a restart | The update is installed but not active. |
+| Waiting for a restart | An update is installed but not active, or Windows itself reports a waiting restart. |
+| Low disk space (under 10 GB free) | C: is nearly full. A monthly update can fail. |
+| The update scan fails | The device cannot ask for updates, so it gets none. |
+| No update scan for 14 days or more | The device has not asked for updates. |
 | No contact for 14 days or more | The device is off, or off the network. |
 | Only in Intune, in no update ring | Needs **Read update rings**. |
 | Update ring error or conflict | Needs **Read update rings**. |
@@ -280,6 +284,27 @@ For Windows and Microsoft updates, each fix box also shows the SCCM deployment s
 - Bworld Secure looks one step up: the updates that directly replace this one. The device still stays on the list of the old KB until SCCM stops reporting the old update as required.
 
 In a device panel, the fix box also says when the install failed on that device or it waits for a restart. This is read from SCCM views. Bworld Secure does not create or change deployments.
+
+## What stops an update
+
+A device can be in a deployment and still not take the update. Bworld Secure reads what the SCCM client reports, and shows it in two places.
+
+- **In a device panel**, the box **What can stop an update here** lists what was found on that device.
+- **On Fix first**, "Devices that cannot get a fix now" counts the devices for each cause. The disk and scan lines count only devices that still need a fix.
+
+| What it finds | Where it comes from |
+|---|---|
+| A restart is waiting, and what asked for it | SCCM, `v_CombinedDeviceResources` |
+| Low disk space: under 10 GB free on C: | SCCM hardware inventory, `v_GS_LOGICAL_DISK`. For Intune devices, the free space Intune reports. |
+| The update scan fails, with the error | SCCM, `v_UpdateScanStatus` |
+| No update scan for 14 days or more | SCCM, `v_UpdateScanStatus` |
+| The error of a failed install | SCCM, `v_UpdateComplianceStatus` |
+
+- An error is shown with its code and what it means, for example `0x8024402C (cannot reach the update server (proxy or DNS))`. A code that Bworld Secure does not know is shown as the code alone.
+- The fix box of a KB lists the three most common install errors of that update.
+- Disk space is as old as the last hardware inventory of the device.
+- A device that is only in Intune has the disk space, and no restart or scan data.
+- **Settings > SCCM > Test SCCM connection** says if these views can be read. Without one of them, that part is left out. Nothing else changes.
 
 ## Intune update status
 

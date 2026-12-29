@@ -853,6 +853,51 @@ def page_checks(p):
                 pg.click('#msExport')
             ms_lines = Path(dl.value.path()).read_text(encoding='utf-8-sig').splitlines()
             check('the Microsoft release exports one line per fix', ms_lines[0] == 'Fix,Devices,Vulnerabilities,Known exploited,Critical,Updates' and len(ms_lines) - 1 >= pg.evaluate("() => document.querySelectorAll('#msCard tbody tr').length"))
+    # What the client reports: a full disk, an update scan that fails or does not run, a waiting restart.
+    # The results on disk may have none, so three devices get them while the page loads. Nothing is saved.
+    pg.add_init_script("""(() => {
+      let v;
+      Object.defineProperty(window, 'VULNDASH', { configurable: true, get() { return v; }, set(x) {
+        v = x;
+        try {
+          if (!sessionStorage.getItem('bwsHealth') || !x || !x.devices) return;
+          const fresh = (d) => d.ls && Date.now() - Date.parse(d.ls) < 10 * 86400000;
+          const pick = x.devices.filter((d) => d.pl === 'Windows' && fresh(d) && (d.g || []).some((g) => (x.groups[g].c || []).length)).slice(0, 3);
+          const day = String(x.meta.generated).slice(0, 10);
+          const set = [{ fd: 2.5, sz: 237, sc: '2000-01-01' }, { fd: 80, sz: 237, se: '0x8024402C', sc: day }, { rb: 4, fd: 90, sz: 237, sc: day }];
+          pick.forEach((d, i) => { d.ub = set[i]; });
+          sessionStorage.setItem('bwsHealthNames', JSON.stringify(pick.map((d) => d.n)));
+        } catch (e) { /* the page loads without the test data */ }
+      } });
+    })();""")
+    pg.evaluate("() => sessionStorage.setItem('bwsHealth', '1')")
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('#blockCard', timeout=20000)
+    hnames = json.loads(pg.evaluate("() => sessionStorage.getItem('bwsHealthNames') || '[]'"))
+    if len(hnames) == 3:
+        btxt = pg.inner_text('#blockCard')
+        check('Fix first lists a full disk, a failing update scan and a missing update scan', 'Low disk space (under 10 GB free)' in btxt and 'The update scan fails' in btxt and 'No update scan for 14 days or more' in btxt)
+        pg.evaluate("() => { location.hash = '#/devices'; }")
+        pg.wait_for_selector('#dQ', timeout=15000)
+        pg.fill('#dQ', hnames[0])
+        pg.wait_for_function("(n) => { const r = document.querySelector('#view tr[data-dev]'); return r && r.textContent.includes(n); }", arg=hnames[0], timeout=8000)
+        pg.click('#view tr[data-dev]')
+        pg.wait_for_selector('#drawer .blk', timeout=8000)
+        dtxt = pg.inner_text('#drawer .blk')
+        check('the device panel says what can stop an update', 'Low disk space: 2.5 GB free on C: of 237 GB' in dtxt and 'No update scan for' in dtxt and 'The last one was on 2000-01-01' in dtxt)
+        pg.keyboard.press('Escape')
+        pg.fill('#dQ', hnames[1])
+        pg.wait_for_function("(n) => { const r = document.querySelector('#view tr[data-dev]'); return r && r.textContent.includes(n); }", arg=hnames[1], timeout=8000)
+        pg.click('#view tr[data-dev]')
+        pg.wait_for_selector('#drawer .blk', timeout=8000)
+        check('a scan error has its code and what it means', '0x8024402C (cannot reach the update server (proxy or DNS))' in pg.inner_text('#drawer .blk'))
+        pg.keyboard.press('Escape')
+        pg.fill('#dQ', '')
+    else:
+        check('three Windows devices with a vulnerability were found for the update health test', False)
+    pg.evaluate("() => { sessionStorage.removeItem('bwsHealth'); sessionStorage.removeItem('bwsHealthNames'); location.hash = '#/plan'; }")
+    pg.reload(wait_until='domcontentloaded')
+    pg.wait_for_selector('#planCard tr[data-plan]', timeout=20000)
     # A failed install of an update that a newer, installed update replaces.
     sup_n = pg.evaluate("""() => {
       const D = window.VULNDASH; const names = D.devices.slice(0, 60).map(d => d.n);

@@ -62,6 +62,13 @@ function Test-VdSccm($Cfg) {
             $msg += " CM_SysSupport views: owner data for $n computers."
         } catch { throw "Connected to SCCM, but the CM_SysSupport views in $db could not be read: $($_.Exception.Message)" }
     }
+    # The views behind the update health and the replaced updates. A view that cannot be read stops nothing: that part is left out.
+    $miss = @()
+    foreach ($v in 'v_UpdateScanStatus', 'v_CombinedDeviceResources', 'v_GS_LOGICAL_DISK', 'v_CIRelation') {
+        try { [void](Invoke-VdSql $Cfg "SELECT TOP 1 1 FROM $v") } catch { $miss += $v }
+    }
+    if ($miss.Count) { $msg += " Not readable: $($miss -join ', '). Bworld Secure works without them, but cannot say why an update does not install." }
+    else { $msg += ' Update scans, pending restarts, disk space and replaced updates can be read.' }
     return $msg
 }
 
@@ -153,6 +160,57 @@ function Add-VdSccmToolsDetails($Cfg, [hashtable]$Devices, $Warnings) {
     Write-VdLog "SCCM: owner found for $n devices, $($users.Count) users with details"
 }
 
+# ---- update health (read-only) --------------------------------------------------
+# What can stop an update from installing on a client. Each query runs alone, so one missing view does not stop the run.
+#   ub = @{ rb = a restart is waiting (1 Configuration Manager, 2 file rename, 4 Windows Update, 8 Windows feature)
+#           fd, sz = free and total space on C: in GB; sc = day of the last update scan; se = error of that scan, as 0x... }
+function ConvertTo-VdHex($Code) {
+    $v = [int64]$Code
+    if ($v -lt 0) { $v += 4294967296 }
+    return '0x' + $v.ToString('X8')
+}
+function Add-VdSccmUpdateHealth($Cfg, [hashtable]$Devices) {
+    $n = @{ rb = 0; low = 0; se = 0; sc = 0 }
+    $ubOf = {
+        param($id)
+        $d = $Devices[[string]$id]
+        if (-not $d) { return $null }
+        if (-not $d.ub) { $d.ub = @{} }
+        return $d.ub
+    }
+    try {
+        foreach ($r in (Invoke-VdSql $Cfg 'SELECT MachineID, ClientState FROM v_CombinedDeviceResources WHERE ClientState > 0')) {
+            if ($r[1] -is [DBNull]) { continue }
+            $bits = ([int]$r[1]) -band 15
+            if (-not $bits) { continue }
+            $u = & $ubOf $r[0]; if ($null -eq $u) { continue }
+            $u.rb = $bits; $n.rb++
+        }
+    } catch { Write-VdLog "SCCM: pending restarts not read: $($_.Exception.Message)" 'WARN' }
+    try {
+        foreach ($r in (Invoke-VdSql $Cfg "SELECT ResourceID, MIN(FreeSpace0), MIN(Size0) FROM v_GS_LOGICAL_DISK WHERE DeviceID0 = 'C:' AND DriveType0 = 3 GROUP BY ResourceID")) {
+            if ($r[1] -is [DBNull] -or $r[2] -is [DBNull] -or [double]$r[2] -le 0) { continue }
+            $u = & $ubOf $r[0]; if ($null -eq $u) { continue }
+            $u.fd = [Math]::Round([double]$r[1] / 1024, 1); $u.sz = [Math]::Round([double]$r[2] / 1024)
+            if ($u.fd -lt 10) { $n.low++ }
+        }
+    } catch { Write-VdLog "SCCM: free disk space not read: $($_.Exception.Message)" 'WARN' }
+    try {
+        foreach ($r in (Invoke-VdSql $Cfg 'SELECT ResourceID, LastScanTime, LastErrorCode FROM v_UpdateScanStatus')) {
+            if ($r[1] -isnot [datetime]) { continue }
+            $u = & $ubOf $r[0]; if ($null -eq $u) { continue }
+            $day = $r[1].ToString('yyyy-MM-dd')
+            # A client can have one line per update source. The newest scan counts.
+            if ($u.sc -and [string]$u.sc -ge $day) { continue }
+            $u.sc = $day
+            if ($r[2] -isnot [DBNull] -and [int64]$r[2] -ne 0) { $u.se = ConvertTo-VdHex $r[2] } elseif ($u.ContainsKey('se')) { $u.Remove('se') }
+        }
+        $old = (Get-Date).AddDays(-14).ToString('yyyy-MM-dd')
+        foreach ($d in $Devices.Values) { if ($d.ub) { if ($d.ub.se) { $n.se++ }; if ($d.ub.sc -and [string]$d.ub.sc -lt $old) { $n.sc++ } } }
+    } catch { Write-VdLog "SCCM: update scan status not read: $($_.Exception.Message)" 'WARN' }
+    Write-VdLog "SCCM: update health - $($n.rb) clients wait for a restart, $($n.low) have under 10 GB free on C:, $($n.se) have a scan error, $($n.sc) have no scan in 14 days"
+}
+
 function Get-VdSccmInventory($Cfg) {
     Write-VdLog 'SCCM: reading devices'
     $devices = @{}
@@ -215,6 +273,8 @@ WHERE s.Client0 = 1 AND ISNULL(s.Obsolete0, 0) = 0 AND ISNULL(s.Decommissioned0,
     Write-VdLog "SCCM: $nAad clients have an Entra device ID"
     foreach ($d in $devices.Values) { if ($d.caption) { $d.osName = $d.caption } }
     Add-VdSccmToolsDetails $Cfg $devices $warnings
+    Write-VdLog 'SCCM: reading update health'
+    Add-VdSccmUpdateHealth $Cfg $devices
 
     # Collection membership. Built-in collections (IDs starting SMS) are skipped.
     try {
@@ -424,7 +484,7 @@ function Get-VdSccmUpdateFiles($Cfg, [string[]]$Kbs) {
 }
 
 # Deployment status for each KB on the page (read-only): the SCCM deployments that contain it, and the
-# enforcement state on devices that still need it. Returns kb -> @{ d; n; b; fail; rst; sup; sn; supd }.
+# enforcement state on devices that still need it. Returns kb -> @{ d; n; b; fail; rst; sup; sn; supd; ec; fe }.
 #   d    = deployments: @(name, collection)
 #   n    = devices that still need the update
 #   b    = counts by bucket: failed, restart, progress, none
@@ -435,7 +495,7 @@ function Get-VdSccmDeployStatus($Cfg, [string[]]$Kbs, $NameById) {
     $out = @{}
     $list = @($Kbs | Where-Object { $_ -match '^\d{6,8}$' } | Sort-Object -Unique)
     if (-not $list.Count) { return $out }
-    foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList) } }
+    foreach ($kb in $list) { $out[$kb] = @{ d = (New-Object System.Collections.ArrayList); n = 0; b = @{ failed = 0; restart = 0; progress = 0; none = 0 }; fail = (New-Object System.Collections.ArrayList); rst = (New-Object System.Collections.ArrayList); sup = (New-Object System.Collections.ArrayList); sn = 0; supd = (New-Object System.Collections.ArrayList); ec = @{}; fe = (New-Object System.Collections.ArrayList) } }
     $cis = Get-VdSccmUpdateCis $Cfg $list
     if (-not $cis.Count) { return $out }
     $kbOfCi = @{}
@@ -536,6 +596,25 @@ WHERE old.Status = 2 AND old.CI_ID IN ($in)
         $supKbs = @($out.Values | Where-Object { $_.sup.Count }).Count
         Write-VdLog "SCCM: $supKbs of $($list.Count) KBs are replaced by a newer update. $($supSeen.Count) required-update records are on devices that have the newer update."
     } catch { Write-VdLog "SCCM: superseded updates not read: $($_.Exception.Message)" 'WARN' }
+    # The error of each failed install (read-only).  ec = error -> devices;  fe = @(device name, error), first 1000
+    try {
+        $errSeen = @{}
+        foreach ($in in $chunks) {
+            $q5 = "SELECT CI_ID, ResourceID, LastErrorCode FROM v_UpdateComplianceStatus WHERE Status = 2 AND ISNULL(LastErrorCode, 0) <> 0 AND CI_ID IN ($in)"
+            foreach ($r in (Invoke-VdSql $Cfg $q5)) {
+                $kb = [string]$kbOfCi[[string]$r[0]]
+                $e = $out[$kb]; $dev = $NameById[[string]$r[1]]
+                if (-not $e -or -not $dev) { continue }
+                $k = "$kb|$($r[1])"
+                if ($errSeen.ContainsKey($k)) { continue }
+                $errSeen[$k] = 1
+                $hex = ConvertTo-VdHex $r[2]
+                $e.ec[$hex] = 1 + [int]$e.ec[$hex]
+                if ($e.fe.Count -lt 1000) { [void]$e.fe.Add(@([string]$dev.name, $hex)) }
+            }
+        }
+        Write-VdLog "SCCM: $($errSeen.Count) required-update records have an install error code."
+    } catch { Write-VdLog "SCCM: install error codes not read: $($_.Exception.Message)" 'WARN' }
     $inDeploy = @($out.Values | Where-Object { $_.d.Count }).Count
     Write-VdLog "SCCM: $rowCount required-update records. $inDeploy of $($list.Count) KBs are in a deployment."
     return $out

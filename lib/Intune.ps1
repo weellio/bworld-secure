@@ -169,7 +169,7 @@ function ConvertTo-VdPlatform([string]$Os) {
 function Get-VdIntuneInventory($Cfg) {
     $auth = Get-VdGraphToken $Cfg
     Write-VdLog 'Intune: reading managed devices'
-    $sel = 'id,deviceName,operatingSystem,osVersion,serialNumber,azureADDeviceId,lastSyncDateTime,complianceState,userPrincipalName,managementAgent,model,manufacturer'
+    $sel = 'id,deviceName,operatingSystem,osVersion,serialNumber,azureADDeviceId,lastSyncDateTime,complianceState,userPrincipalName,managementAgent,model,manufacturer,freeStorageSpaceInBytes,totalStorageSpaceInBytes'
     $raw = Invoke-VdGraphPaged $auth "/v1.0/deviceManagement/managedDevices?`$select=$sel&`$top=999"
     $devices = New-Object System.Collections.ArrayList
     foreach ($m in $raw) {
@@ -181,6 +181,11 @@ function Get-VdIntuneInventory($Cfg) {
             serial = [string]$m['serialNumber']; lastSeen = [string]$m['lastSyncDateTime']; model = [string]$m['model']
             compliance = [string]$m['complianceState']; mgmt = [string]$m['managementAgent']; aadId = [string]$m['azureADDeviceId']
         })
+        # Free space, for Windows: a full disk stops an update. Intune reports it for the system drive.
+        $tot = 0.0; $free = 0.0
+        if ($os -match 'Windows' -and [double]::TryParse([string]$m['totalStorageSpaceInBytes'], [ref]$tot) -and $tot -gt 0 -and [double]::TryParse([string]$m['freeStorageSpaceInBytes'], [ref]$free)) {
+            $devices[$devices.Count - 1].ub = @{ fd = [Math]::Round($free / 1GB, 1); sz = [Math]::Round($tot / 1GB) }
+        }
     }
     Write-VdLog "Intune: $($devices.Count) managed devices"
     $src = @{ kind = 'intune'; name = 'Intune'; devices = $devices.ToArray(); warnings = (New-Object System.Collections.ArrayList); distinctApps = @(); csv = $null }
