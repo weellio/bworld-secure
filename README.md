@@ -692,7 +692,7 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 | **Plan** | The managers who approve the change | What the run found, why it matters, what will be done, what people will notice, whether a restart is needed, what can go wrong, how it is undone, and when it worked. Plain words, no commands. |
 | **Runbook** | The technicians who do the work | The complete how-to for that plan, in five parts: Prepare, Test on one device, Roll out, Check, Undo. Every step has a result you can see or measure. It ends with **Done when**. |
 
-1. Open **Settings > AI help**. Pick a local model or Claude, fill in the address, the model name and the key, and select **Test the AI model**.
+1. Open **Settings > AI help**. Pick the company under **AI company**: a local model, Claude, OpenAI, Gemini, DeepSeek, Grok or another. Fill in the model name and the key, and select **Test the AI model**.
 2. Tick **Switch on AI help** and select **Save**.
 3. Select **Run now**, and wait for the run to finish.
 4. Open **Fix first** and select the action you want to repair. Or open one vulnerability.
@@ -708,11 +708,39 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 | What if the next run finds something else? | The page says the plan is out of date. Select **Write the plan again**. A lower device count alone does not do this, so a plan stays good during the roll-out. |
 | Does a plan follow the device filters? | No. A plan covers every device that the run lists for the action or the vulnerability. |
 | Can it stay on my network? | Yes. Use a local model, such as Ollama or LM Studio. Then nothing leaves your network. |
-| Which AI models work? | Any address that speaks the OpenAI chat format, and Claude from Anthropic. |
+| Which AI models work? | Any address that speaks the OpenAI chat format, and Claude from Anthropic. **Settings > AI help** fills in the address for the companies in [AI companies](#ai-companies). |
 | Does the AI decide what is vulnerable? | No. Matching, counts and "fixed" still come from the run. The last **Done when** line is the device count from Bworld Secure. |
 | Can it change a device? | No. It writes text. A person runs each step. |
 | Is the text always right? | No. An AI model can be wrong. Check each command and each version against the vendor advisory before you use it. |
 | Does each view cost money? | No. A plan and a runbook are saved in `data\ai-notes.json` and shown again. **Write it again** asks the model again. |
+
+### AI companies
+
+Pick a company under **AI company** in **Settings > AI help**. The address is filled in. Then type the model name and the key, and select **Test the AI model**.
+
+| Company | Address that is filled in | Key |
+|---|---|---|
+| Ollama (local model) | `http://localhost:11434/v1` | None |
+| LM Studio (local model) | `http://localhost:1234/v1` | None |
+| Anthropic (Claude) | Not used | From Anthropic |
+| OpenAI (ChatGPT models) | `https://api.openai.com/v1` | From OpenAI |
+| Microsoft Azure OpenAI | `https://YOUR-RESOURCE.openai.azure.com/openai/v1` | Of your Azure OpenAI resource |
+| Google (Gemini) | `https://generativelanguage.googleapis.com/v1beta/openai` | From Google AI Studio |
+| DeepSeek | `https://api.deepseek.com/v1` | From DeepSeek |
+| xAI (Grok) | `https://api.x.ai/v1` | From xAI |
+| Mistral | `https://api.mistral.ai/v1` | From Mistral |
+| Cohere | `https://api.cohere.ai/compatibility/v1` | From Cohere |
+| Perplexity | `https://api.perplexity.ai` | From Perplexity |
+| Groq | `https://api.groq.com/openai/v1` | From Groq |
+| Cerebras | `https://api.cerebras.ai/v1` | From Cerebras |
+| Together AI | `https://api.together.xyz/v1` | From Together AI |
+| Fireworks AI | `https://api.fireworks.ai/inference/v1` | From Fireworks AI |
+| OpenRouter | `https://openrouter.ai/api/v1` | From OpenRouter. One key reaches many companies. |
+
+- **Model name:** type it as the company lists it. Model names change often, so Bworld Secure does not fill one in.
+- **Azure OpenAI:** replace `YOUR-RESOURCE` with the name of your resource. The model name is the name of your deployment.
+- **Another company:** pick **Other**, and type its OpenAI-type address. The address must end before `/chat/completions`.
+- **What each company gets** is the same for all of them. See [What goes to the AI model](#what-goes-to-the-ai-model). Each company has its own rules for how long it keeps a request. Check them before you pick a cloud model.
 
 ### What goes to the AI model
 

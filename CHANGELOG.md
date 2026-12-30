@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.37.0
+
+- **Pick your AI company in Settings.** **Settings > AI help** has a new list, **AI company**. It fills in the address for Ollama, LM Studio, Anthropic, OpenAI, Azure OpenAI, Google Gemini, DeepSeek, xAI Grok, Mistral, Cohere, Perplexity, Groq, Cerebras, Together AI, Fireworks AI and OpenRouter.
+- You still type the model name and the key. Any other OpenAI-type address still works.
+- The README lists the companies and their addresses, and what goes to the AI model.
+
 ## 1.36.2
 
 - **Patch status is now named OS patch status**, in the device lists, the device panel and the CSV files. It covers the operating system only.

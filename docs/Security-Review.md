@@ -109,7 +109,7 @@ AI help writes a plan and a runbook for one Fix first action or one CVE, from wh
 
 | Topic | Detail |
 |---|---|
-| Where it connects | The address in **Settings > AI help**: a local model on your network, an OpenAI-type address, or `api.anthropic.com` for Claude. One HTTPS POST for each plan or runbook. |
+| Where it connects | The address in **Settings > AI help**: a local model on your network, an OpenAI-type address, or `api.anthropic.com` for Claude. The **AI company** list fills in the address of well-known companies, such as OpenAI, Azure OpenAI, Google, DeepSeek, xAI and Mistral. The list is in the README. The list only fills in the field: the server contacts the one address that is saved. One HTTPS POST for each plan or runbook. |
 | What is sent | The findings of the run as counts: product name, installed and fixed version, update number, number of devices, number of servers, Windows version names, and the source that lists them (such as "SCCM 40"). Also the CVE ID, title, description, severity and CISA action, and "SCCM" or "Intune" as roll-out tools. |
 | What is not sent | Device names, user names, serial numbers, sites, departments, the organization name, settings and secrets. The code that builds the request is `Get-VdAiFacts` in `lib\Ai.ps1`. |
 | Local or cloud | With a local model the request stays on your network. With a cloud model, the counts and versions above leave it. |

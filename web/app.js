@@ -3081,10 +3081,10 @@ ${body}
     ], tests: [['apisetup', 'Set up the network address']] },
     { sec: 'Ai', title: 'AI help', fields: [
       { k: 'Enabled', label: 'Switch on AI help', type: 'bool', help: 'Adds a Plan and a Runbook to each Fix first action and each vulnerability page, written by the AI model below from what the last run found. The plan is for the managers who approve the change. The runbook is for the technicians. Sent: the product, the installed and fixed versions, the device counts and the public facts of the CVEs. Never sent: a device name, a user name or a serial number.' },
-      { k: 'Provider', label: 'AI model from', type: 'select', options: [['Compatible', 'Local or OpenAI-type address'], ['Anthropic', 'Claude (Anthropic)']], help: 'A local model keeps everything on your own network.' },
-      { k: 'Address', label: 'Address', type: 'text', help: 'Not used for Claude. Examples: http://localhost:11434/v1 for Ollama, http://localhost:1234/v1 for LM Studio.' },
-      { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows, such as llama3.1. Leave it empty for Claude to use claude-opus-5-5.' },
-      { k: 'ApiKey', label: 'Key', type: 'secret', help: 'Leave it empty for a local model that needs no key.' },
+      { k: 'Provider', label: 'AI model from', type: 'select', options: [['Compatible', 'Local or OpenAI-type address'], ['Anthropic', 'Claude (Anthropic)']], help: 'Set by the company you pick above. OpenAI, Gemini, DeepSeek, Grok and most others use the OpenAI-type address.' },
+      { k: 'Address', label: 'Address', type: 'text', help: 'Filled in when you pick a company above. Not used for Claude. You can type any other OpenAI-type address.' },
+      { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows, as the company lists it. Leave it empty for Claude to use claude-opus-5-5.' },
+      { k: 'ApiKey', label: 'Key', type: 'secret', help: 'The key from the company you picked. Leave it empty for a local model that needs no key.' },
     ], tests: [['ai', 'Test the AI model']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
       { k: 'Enabled', label: 'Send alerts by syslog', type: 'bool', help: 'After each run, the new alerts go to your SIEM or log collector. Demo runs send nothing.' },
@@ -3200,6 +3200,44 @@ ${body}
     });
   }
 
+  // AI help: the companies that Settings can fill in. Each row: id, name, kind of address, address, what to know.
+  const AI_CLOUD = 'Needs a key from this company. Type the model name as the company lists it.';
+  const AI_PRESETS = [
+    ['ollama', 'Ollama (local model)', 'Compatible', 'http://localhost:11434/v1', 'Runs on your own network. No key needed. The model name is the one Ollama shows, such as llama3.1.'],
+    ['lmstudio', 'LM Studio (local model)', 'Compatible', 'http://localhost:1234/v1', 'Runs on your own network. No key needed. The model name is the one LM Studio shows.'],
+    ['anthropic', 'Anthropic (Claude)', 'Anthropic', '', 'Needs a key from Anthropic. The address is not used. Leave the model name empty to use claude-opus-5-5.'],
+    ['openai', 'OpenAI (ChatGPT models)', 'Compatible', 'https://api.openai.com/v1', AI_CLOUD],
+    ['azure', 'Microsoft Azure OpenAI', 'Compatible', 'https://YOUR-RESOURCE.openai.azure.com/openai/v1', 'Replace YOUR-RESOURCE with the name of your Azure OpenAI resource. The model name is the name of your deployment. Needs the key of that resource.'],
+    ['gemini', 'Google (Gemini)', 'Compatible', 'https://generativelanguage.googleapis.com/v1beta/openai', AI_CLOUD],
+    ['deepseek', 'DeepSeek', 'Compatible', 'https://api.deepseek.com/v1', AI_CLOUD],
+    ['xai', 'xAI (Grok)', 'Compatible', 'https://api.x.ai/v1', AI_CLOUD],
+    ['mistral', 'Mistral', 'Compatible', 'https://api.mistral.ai/v1', AI_CLOUD],
+    ['cohere', 'Cohere', 'Compatible', 'https://api.cohere.ai/compatibility/v1', AI_CLOUD],
+    ['perplexity', 'Perplexity', 'Compatible', 'https://api.perplexity.ai', AI_CLOUD],
+    ['groq', 'Groq', 'Compatible', 'https://api.groq.com/openai/v1', AI_CLOUD],
+    ['cerebras', 'Cerebras', 'Compatible', 'https://api.cerebras.ai/v1', AI_CLOUD],
+    ['together', 'Together AI', 'Compatible', 'https://api.together.xyz/v1', AI_CLOUD],
+    ['fireworks', 'Fireworks AI', 'Compatible', 'https://api.fireworks.ai/inference/v1', AI_CLOUD],
+    ['openrouter', 'OpenRouter (many companies with one key)', 'Compatible', 'https://openrouter.ai/api/v1', AI_CLOUD],
+  ];
+  function wireAiPreset(view) {
+    const sel = $('#aiPreset', view), prov = $('#cfg-Ai-Provider', view), addr = $('#cfg-Ai-Address', view), note = $('#aiPresetNote', view);
+    if (!sel || !prov || !addr) return;
+    const show = (p) => { note.textContent = p ? p[4] : 'Any other address that speaks the OpenAI chat format works too. Type it in the Address field.'; };
+    const cur = AI_PRESETS.find((p) => (prov.value === 'Anthropic' ? p[2] === 'Anthropic' : p[2] === 'Compatible' && p[3].toLowerCase() === addr.value.trim().replace(/\/+$/, '').toLowerCase()));
+    if (cur) sel.value = cur[0];
+    show(cur);
+    sel.addEventListener('change', () => {
+      const p = AI_PRESETS.find((x) => x[0] === sel.value);
+      if (p) {
+        prov.value = p[2];
+        if (p[3]) addr.value = p[3];
+        for (const el of [prov, addr]) { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+      }
+      show(p);
+    });
+  }
+
   async function renderSettings(view) {
     if (!SERVER) {
       view.innerHTML = `<div class="card welcome"><h1>Settings need the Bworld Secure window</h1><p>This page was opened as a file. Double-click <b>Start Bworld Secure.cmd</b> in the Bworld Secure folder. That opens the page with Settings, Run now and the Test buttons.</p></div>`;
@@ -3233,7 +3271,8 @@ ${body}
       <div class="form"><label for="brGuide">Brand guide</label><textarea id="brGuide" rows="4" spellcheck="false" placeholder="Paste the text of your brand guide: the colors, the font and how you write."></textarea>
       <div class="help">The AI model of Settings &gt; AI help reads this text and fills in the colors, the font and the voice. The text is sent to that model, and it is not saved.</div></div>
       <div class="actions"><button class="ghost" id="brRead" type="button">Read the brand guide with the AI model</button></div><div class="result" id="res-Brand" aria-live="polite"></div>`;
-    const sections = SCHEMA.map((s) => `<div class="card" data-fold="${s.sec}"><div class="card-head"><h2>${esc(s.title)}</h2>${s.fields.some((f) => f.k === 'Enabled' && f.type === 'bool') ? `<span class="onoff" data-onoff="${s.sec}"></span>` : ''}</div><div class="form">${s.fields.map((f) => field(s.sec, f)).join('')}</div>
+    const aiPre = `<label for="aiPreset">AI company</label><select id="aiPreset"><option value="">Other, or keep what is set</option>${AI_PRESETS.map((p) => `<option value="${p[0]}">${esc(p[1])}</option>`).join('')}</select><div class="help" id="aiPresetNote" aria-live="polite"></div>`;
+    const sections = SCHEMA.map((s) => `<div class="card" data-fold="${s.sec}"><div class="card-head"><h2>${esc(s.title)}</h2>${s.fields.some((f) => f.k === 'Enabled' && f.type === 'bool') ? `<span class="onoff" data-onoff="${s.sec}"></span>` : ''}</div><div class="form">${s.fields.map((f, i) => field(s.sec, f) + (s.sec === 'Ai' && i === 0 ? aiPre : '')).join('')}</div>
       ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}${s.sec === 'Report' ? brandExtra : ''}</div>`).join('');
     view.innerHTML = `
       <div class="actions fold-all"><button class="ghost small" id="foldOpen" type="button">Open all</button><button class="ghost small" id="foldShut" type="button">Close all</button></div>
@@ -3253,6 +3292,7 @@ ${body}
     wireFolds(view);
     settleSettings();
     wireBrand(view);
+    wireAiPreset(view);
     // Run log for support: the server cleans the log, this page only shows it.
     const logName = (n) => { const m = /^collect-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.log$/.exec(n); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : n; };
     let logFile = '';
