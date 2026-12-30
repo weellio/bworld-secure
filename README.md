@@ -703,7 +703,7 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 | Question | Answer |
 |---|---|
 | What is sent to the AI model? | What the run found: the product, the installed and fixed versions, the update number, the number of devices, how many are servers, the Windows versions and which source lists them. Also the public facts of the CVEs, and the tools to roll out with. |
-| What is never sent? | Device names, user names, serial numbers, sites, departments, your company name and your settings. |
+| What is never sent? | Device names, user names, serial numbers, sites, departments, your company name and your settings. The full list is in [What goes to the AI model](#what-goes-to-the-ai-model). |
 | Is the plan the same for everyone? | No. It is written for your findings. The line **What the run found** comes from the run, not from the model. |
 | What if the next run finds something else? | The page says the plan is out of date. Select **Write the plan again**. A lower device count alone does not do this, so a plan stays good during the roll-out. |
 | Does a plan follow the device filters? | No. A plan covers every device that the run lists for the action or the vulnerability. |
@@ -713,6 +713,48 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 | Can it change a device? | No. It writes text. A person runs each step. |
 | Is the text always right? | No. An AI model can be wrong. Check each command and each version against the vendor advisory before you use it. |
 | Does each view cost money? | No. A plan and a runbook are saved in `data\ai-notes.json` and shown again. **Write it again** asks the model again. |
+
+### What goes to the AI model
+
+This part is for anyone who must decide if AI help may be switched on.
+
+A request goes out only when an administrator selects **Write a plan** or **Write the runbook**. Each click sends one request, for one vulnerability or one Fix first action. Nothing is sent in the background, and nothing is sent while AI help is off.
+
+**Sent with each request:**
+
+| What | Example |
+|---|---|
+| Public facts of the CVE | ID, title, description, severity, CVSS score, CISA action and due date, KB numbers |
+| The product and its versions | "Microsoft .NET", installed version 6.0.8.0, what to do, the update number |
+| Device counts | 97 devices, 0 servers, 97 workstations, and the number of possible matches |
+| Counts for each source | "SCCM 90", "Defender 97" |
+| Windows version names with counts | "Windows 11 Version 25H2: 60". Six names at most. |
+| Roll-out tools | "SCCM" and "Intune", from the sources that are switched on |
+| Date and time of the run | 2026-12-30, 11:14 |
+| Writing style | The words in **How the organization writes**, when you filled them in |
+
+A runbook request also holds the plan text that the model wrote before.
+
+**Never sent:**
+
+- Device names, user names, owners and serial numbers
+- Sites, departments, organizational units and SCCM collection names
+- The organization name and the logo
+- Server names, tenant IDs, settings, keys and secrets
+
+**What to know before you decide:**
+
+| Point | Detail |
+|---|---|
+| Local or cloud | With a local model, such as Ollama or LM Studio, the request stays on your network. With a cloud model, the items in the table above go to that provider. |
+| Product names | The product name comes from the matched software. It is normally a public name, such as "Google Chrome". |
+| The brand guide button | **Read the brand guide with the AI model** is a separate request. It sends the text you paste, 20,000 characters at most. Paste nothing private there. |
+| Who can send | Administrators only. A viewer has no AI help and cannot use the saved key. |
+| The key | It is stored encrypted. It goes to the AI address only, and a redirect is not followed. |
+| The answer | It is saved as text in `data\ai-notes.json`. It is never run, and it never changes a count or a match. |
+| API and MCP | That is a different feature. A key has masked names by default: device names are replaced and user names are left out. An AI assistant gets the real names only when you switch its key to **Real names**. See [API and MCP](#api-and-mcp). |
+
+To check this yourself, read `Get-VdAiFacts` in `lib\Ai.ps1`. It builds everything that a request holds. The security review has the same list: [docs/Security-Review.md](docs/Security-Review.md).
 
 ### The plan as slides
 
@@ -904,7 +946,7 @@ Leave the fields empty for the standard look.
 
 - **Network:** nothing listens on the network unless you switch on the API and tick **Answer on the network**. The page refuses requests from other computers, from other websites and with any host name except `localhost` or `127.0.0.1`.
 - **Live check and Custom checks:** off by default. When you use them, the server connects to the devices you picked, over WMI, and only reads. A text log file check also reads over the administrator share.
-- **AI help:** off by default. When you use it, the server sends what the run found (product, versions, device counts) and public CVE facts to the AI address you set. No device name, user name or serial number is sent.
+- **AI help:** off by default. When you use it, the server sends what the run found (product, versions, device counts) and public CVE facts to the AI address you set. No device name, user name or serial number is sent. See [What goes to the AI model](#what-goes-to-the-ai-model).
 - **API and MCP:** off by default, read-only, on its own port, with a key for each tool. The page and its Settings cannot be reached through it. See [docs/API.md](docs/API.md).
 - **Sign-in:** the page asks Windows who opens it. Only the account that runs Bworld Secure gets in, plus the Windows groups you name. See [Who can open the page](#who-can-open-the-page).
 - **Actions:** saving settings, tests, runs, updates and the scheduled tasks need a POST from the page itself, from an administrator.
