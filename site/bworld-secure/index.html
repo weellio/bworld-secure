@@ -13,7 +13,7 @@
 <meta property="og:image" content="https://security.bworldtools.com/bworld-secure/img/vulnerabilities.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/img/favicon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=20261230">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
@@ -121,7 +121,7 @@
           <dt>Runbook</dt>
           <dd>For the technicians who do the work. Five parts: prepare, test on one device, roll out, check and undo. Each step states the result you should see.</dd>
           <dt>Your model</dt>
-          <dd>Use a local model through Ollama or LM Studio, or Claude with your own key. With a local model, the question stays on your network.</dd>
+          <dd>Use a local model through Ollama or LM Studio. Or use your own key for Claude, OpenAI, Gemini, DeepSeek, Grok or one of ten more. With a local model, the question stays on your network.</dd>
           <dt>What the model gets</dt>
           <dd>The product, the installed versions and the device counts from your scan, plus public facts about the CVEs. No device names and no user names.</dd>
           <dt>Your logo and colors</dt>
@@ -138,6 +138,12 @@
         <img src="/bworld-secure/img/plan-slides.png" alt="Six PowerPoint slides made from one plan: cover, summary with device counts, why it matters, the steps, what to expect and approval" width="1300" height="1106" loading="lazy">
         <figcaption>The same plan as six PowerPoint slides, with a made-up company logo and colors. Demo data.</figcaption>
       </figure>
+      <h3 class="more">Pick the company, then pick the model</h3>
+      <p class="sub">Settings has a list of 16 AI companies. Pick one and the address is filled in. Type the key, select Show the models, and pick a model from the list the company sends back. A few companies send no list. For those, type the model name.</p>
+      <div class="shots two">
+        <figure class="shot"><img src="/bworld-secure/img/ai-company.png" alt="Settings, AI help: Google (Gemini) is picked under AI company, and the address of Gemini is filled in" width="522" height="844" loading="lazy" class="narrow"><figcaption>Pick the company. The address fills in.</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/ai-models.png" alt="Settings, AI help: after Show the models, a list named Models is under the button. One model is picked and its name is in the field Model name" width="522" height="879" loading="lazy" class="narrow"><figcaption>Show the models asks the company for its list. Pick one.</figcaption></figure>
+      </div>
     </div>
   </section>
 
@@ -162,12 +168,12 @@
         <figure class="shot"><img src="/bworld-secure/img/custom-checks.png" alt="The Custom checks tab: a box with ten computer names, three saved check sets, counts of devices that answered and that failed a check, and a table with one column for each check and Pass or Fail beside each answer. One row is open and shows the full answer of each check." width="1440" height="1664" loading="lazy"><figcaption>One column for each check, with Pass or Fail. Open a row for the full answer. Demo data.</figcaption></figure>
         <figure class="shot"><img src="/bworld-secure/img/custom-checks-editor.png" alt="The editor of a check set named SCCM client with four checks: a service that must be Running, the version of a file, and the last 40 lines of two log files" width="1400" height="936" loading="lazy"><figcaption>A check set: a service, a file version and two log files</figcaption></figure>
       </div>
-      <h3 style="margin-top:40px">Find the classic Teams that new Teams left behind</h3>
+      <h3 class="more">Find the classic Teams that new Teams left behind</h3>
       <p class="sub">Classic Teams stopped working in July 2025. A copy often stays in a user profile after new Teams goes on, and scanners keep flagging it. The check set Classic Teams leftovers looks in every user profile on a device and for the Machine-Wide Installer. You get the list of devices to clean and the profiles that hold the copy.</p>
       <div class="shots one">
         <figure class="shot"><img src="/bworld-secure/img/custom-checks-teams.png" alt="A run of the check set Classic Teams leftovers on fifteen devices. Two columns, one for classic Teams in a user profile and one for the Teams Machine-Wide Installer, with Pass or Fail on each row. One row is open and lists the two user profiles that still hold classic Teams." width="1440" height="1669" loading="lazy"><figcaption>Two checks for each device. Open a row to see which profiles hold the copy. Demo data.</figcaption></figure>
       </div>
-      <h3 style="margin-top:40px">One broken device should not stall the other 299</h3>
+      <h3 class="more">One broken device should not stall the other 299</h3>
       <p class="sub">A server with broken WMI can hold a scan thread for minutes. The WMI health test does four small reads on each device and times them. A device that does not answer in 30 seconds is given up and skipped in later runs. You get a fix list: the failed step, the error code and what to try.</p>
       <div class="shots one">
         <figure class="shot"><img src="/bworld-secure/img/wmi-health.png" alt="A WMI health test of twelve devices. Each row has four timed steps with Pass or Fail, and the answer Healthy, WMI problem or WMI hangs. One row is open: the device connected in 0.3 seconds, then gave no answer in 30 seconds, and a box says what to try." width="1440" height="1407" loading="lazy"><figcaption>Five healthy, four with a WMI error, two that hang. Demo data.</figcaption></figure>

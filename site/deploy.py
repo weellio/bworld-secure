@@ -38,6 +38,8 @@ IMAGES = [
     ('docs/img/report.png', 'bworld-secure/img/report.png'),
     ('docs/img/ai-runbook.png', 'bworld-secure/img/ai-runbook.png'),
     ('docs/img/plan-slides.png', 'bworld-secure/img/plan-slides.png'),
+    ('docs/img/ai-company.png', 'bworld-secure/img/ai-company.png'),
+    ('docs/img/ai-models.png', 'bworld-secure/img/ai-models.png'),
     ('docs/img/settings.png', 'bworld-secure/img/settings.png'),
     ('docs/img/roles-admin.png', 'bworld-secure/img/roles-admin.png'),
     ('docs/img/roles-viewer.png', 'bworld-secure/img/roles-viewer.png'),
