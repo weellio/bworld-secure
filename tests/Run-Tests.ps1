@@ -791,7 +791,18 @@ try {
     Assert-Equal 'checks: a log file that is missing fails a count' 'fail' (& $ex 'eq' '0' '' $false 'log')
     Assert-Equal 'checks: a failed read is not a fail' 'na' (Test-VdCheckExpect @{ op = 'eq'; v = '1'; t = 'reg' } @{ ok = $false; found = $false; cmp = '' })
     $starter = @(Get-VdCheckStarterSets)
-    Assert-True  'checks: a new install starts with two example sets' ($starter.Count -eq 2 -and @($starter[0].checks).Count -ge 4 -and -not (Test-Path $script:VdCheckSetsPath))
+    Assert-True  'checks: Users\* is allowed in a file check, and nowhere else' ((Test-VdCheckPath 'C:\Users\*\AppData\x.exe' $true) -and -not (Test-VdCheckPath 'C:\Users\*\AppData\x.exe') -and -not (Test-VdCheckPath 'C:\Users\*\App*\x.exe' $true) -and -not (Test-VdCheckPath 'C:\Windows\*\x.exe' $true) -and -not (Test-VdCheckPath 'C:\Users\*' $true))
+    $threwP = ''; try { [void](ConvertTo-VdCheck @{ t = 'log'; path = 'C:\Users\*\x.log' }) } catch { $threwP = $_.Exception.Message }
+    Assert-True  'checks: a log check takes no Users\*' ($threwP -match 'full path')
+    $tc = @($starter | Where-Object { $_.id -eq 'teamsclassic' })[0]
+    Assert-True  'checks: the classic Teams set asks every profile and the installer folder' ($tc -and @($tc.checks).Count -eq 2 -and $tc.checks[0].path -eq 'C:\Users\*\AppData\Local\Microsoft\Teams\Update.exe' -and $tc.checks[0].op -eq 'missing' -and $tc.checks[1].op -eq 'missing')
+    [IO.Directory]::CreateDirectory($script:VdCheckDir) | Out-Null
+    [IO.File]::WriteAllText($script:VdCheckSetsPath, '{"sets":[{"id":"mine","name":"Mine","checks":[{"id":"a","t":"svc","name":"wuauserv"}]}]}')
+    Assert-Equal 'checks: an install with its own sets gets the new starter set once' 'mine,teamsclassic' (@(Get-VdCheckSets | ForEach-Object { $_.id }) -join ',')
+    Remove-VdCheckSet 'teamsclassic'
+    Assert-Equal 'checks: a deleted starter set stays deleted' 'mine' (@(Get-VdCheckSets | ForEach-Object { $_.id }) -join ',')
+    Remove-Item $script:VdCheckSetsPath -Force
+    Assert-True  'checks: a new install starts with three example sets' ($starter.Count -eq 3 -and @($starter[0].checks).Count -ge 4 -and -not (Test-Path $script:VdCheckSetsPath))
     Assert-True  'checks: custom checks are for administrators only' (-not (Test-VdViewerRoute 'GET' '/api/livechecks'))
     Assert-True  'checks: any computer name is allowed in a new install, and there is a setting for it' ((Get-VdDefaultConfig).Live.AnyName -eq $true)
     Assert-True  'checks: a run does not start while the live check is switched off' ((Start-VdCheckRun $dc2 @('PC1') 'online' 't').error -like '*switched off*')
@@ -822,17 +833,21 @@ try {
         (ConvertTo-VdCheck @{ id = 'e'; t = 'wmi'; cls = 'Win32_OperatingSystem'; props = 'Version, LastBootUpTime' }),
         (ConvertTo-VdCheck @{ id = 'f'; t = 'wmi'; cls = 'No_Such_Class_Bws'; props = 'X' }),
         (ConvertTo-VdCheck @{ id = 'g'; t = 'evt'; log = 'System'; days = 30; max = 2 }),
-        (ConvertTo-VdCheck @{ id = 'h'; t = 'log'; path = $tmpLog; lines = 1; has = 'error'; op = 'eq'; v = '2' })
+        (ConvertTo-VdCheck @{ id = 'h'; t = 'log'; path = $tmpLog; lines = 1; has = 'error'; op = 'eq'; v = '2' }),
+        (ConvertTo-VdCheck @{ id = 'i'; t = 'file'; path = "$($env:SystemDrive)\Users\*\AppData"; op = 'exists' }),
+        (ConvertTo-VdCheck @{ id = 'j'; t = 'file'; path = "$($env:SystemDrive)\Users\*\No-Such-Folder-Bws\x.exe"; op = 'missing' })
     )
     $mine = & $script:VdCheckProbe $env:COMPUTERNAME ([object[]]$rc) 30
     try { Remove-Item $tmpLog -Force } catch { }
-    Assert-True  "checks: this computer answers ($($mine.status) $($mine.why))" ($mine.status -eq 'ok' -and @($mine.checks).Count -eq 8)
+    Assert-True  "checks: this computer answers ($($mine.status) $($mine.why))" ($mine.status -eq 'ok' -and @($mine.checks).Count -eq 10)
     if ($mine.status -eq 'ok') {
         $mr = @{}; foreach ($x in (ConvertTo-VdCheckRow $rc $mine).detail.checks) { $mr[$x.id] = $x }
         Assert-True  "checks: a registry value is read and compared ($($mr.a.val))" ($mr.a.pass -eq 'pass' -and $mr.a.val -match '^\d+$')
         Assert-True  'checks: a key that is not there is reported' ($mr.b.pass -eq 'pass' -and $mr.b.val -eq 'Key not found')
         Assert-True  "checks: a file version is read ($($mr.c.val))" ($mr.c.pass -eq 'pass' -and $mr.c.val -match '^\d+\.\d+\.')
         Assert-True  'checks: a service state is read' ($mr.d.pass -eq 'pass' -and $mr.d.val -eq 'Running')
+        Assert-True  "checks: a path with Users\* is asked in every user profile ($($mr.i.val))" ($mr.i.pass -eq 'pass' -and $mr.i.val -match '^In [1-9]\d* of \d+ profiles$' -and @($mr.i.rows).Count -ge 1 -and $mr.i.rows[0] -match '\\appdata \(folder\)$')
+        Assert-True  "checks: a path that is in no profile passes a Missing rule ($($mr.j.val))" ($mr.j.pass -eq 'pass' -and $mr.j.val -match '^In none of \d+ profiles$')
         Assert-True  'checks: a WMI class is read, with dates made readable' (@($mr.e.rows).Count -eq 1 -and $mr.e.rows[0] -match '^Version=\d+\.\d+.*LastBootUpTime=\d{4}-\d\d-\d\d ')
         Assert-True  'checks: one check that fails does not stop the others' ($mr.f.err -ne '' -and $mr.g.err -eq '')
         Assert-True  "checks: the event log is read, up to the limit ($($mr.g.val))" (@($mr.g.rows).Count -le 2 -and $mr.g.val -match 'event')

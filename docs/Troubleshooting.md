@@ -163,7 +163,7 @@ Open **Settings > Run log for support** and select **Show cleaned run log**. The
 | "The file could not be opened over the share" | A firewall blocks port 445 from the server to the device. |
 | An event log check takes minutes | The log is large. Use fewer days, or add a source or an event ID. |
 | An event log check finds nothing in a log under Applications and Services | Those logs cannot be read this way. Use System, Application or Security. |
-| "A file check needs a full path" | Use a path such as `C:\Windows\notepad.exe`. Wildcards and `%windir%` do not work. |
+| "A file check needs a full path" | Use a path such as `C:\Windows\notepad.exe`. `%windir%` does not work. A `*` works in one place only: `C:\Users\*\` stands for every user profile. |
 | "None of these devices is in the results" | Tick **Allow computers that are not in the results** in **Settings > Live check**. |
 | The run stops early | Open the newest `checks-*.log` in `data\logs`. |
 

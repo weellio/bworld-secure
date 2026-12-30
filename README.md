@@ -603,6 +603,7 @@ Ask a list of devices your own questions. The server asks each device directly a
 |---|---|---|
 | Registry | One value, or whether a key is there. `HKEY_LOCAL_MACHINE` or `HKEY_USERS`. | `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, value `UBR` |
 | File or folder | Whether it is there, its version, its size and its date | `C:\Windows\CCM\CcmExec.exe` |
+| File or folder in every user profile | In how many profiles it is, and in which | `C:\Users\*\AppData\Local\Microsoft\Teams\Update.exe` |
 | Service | The state, the start type and the account | `wuauserv` |
 | WMI | The properties you name, from one class, with a filter | `Win32_LogicalDisk`, `FreeSpace`, `DeviceID='C:'` |
 | Event log | The newest events of one log, by source, event ID, level and days | `System`, ID 41, the last 7 days |
@@ -623,7 +624,18 @@ A check can have a rule. Without a rule it only shows the answer.
 
 A check set is a list of up to 12 checks with a name. Select **New check set**, or **Edit**, **Copy** or **Delete** beside a set.
 
-Two example sets come with Bworld Secure: **Patch health** and **SCCM client**. They are examples. Change them to fit your network.
+Three example sets come with Bworld Secure: **Patch health**, **SCCM client** and **Classic Teams leftovers**. They are examples. Change them to fit your network.
+
+**Classic Teams leftovers** finds what stays of classic Microsoft Teams on a device. It has two checks, and both must say Pass:
+
+| Check | It looks at | Fail means |
+|---|---|---|
+| No classic Teams in a user profile | `C:\Users\*\AppData\Local\Microsoft\Teams\Update.exe` | One or more profiles still hold classic Teams. Open the row to see which. |
+| No Teams Machine-Wide Installer | `C:\Program Files (x86)\Teams Installer\Teams.exe` | The installer is still there. It puts classic Teams back for each new user. |
+
+The steps to remove both are in **Fix first**, under **Remove Microsoft Teams Classic** and **Get the fix**.
+
+**A `*` in a path** works in one place only, in a file check: `C:\Users\*\` stands for every user profile. **Must not exist** passes when no profile has the path.
 
 ![The editor of the check set SCCM client: a service, a file version and two log files](docs/img/custom-checks-editor.png)
 

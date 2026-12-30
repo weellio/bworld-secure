@@ -29,8 +29,10 @@ function Get-VdCheckInt($Value, [int]$Default, [int]$Min, [int]$Max) {
 function New-VdCheckId { return ([Guid]::NewGuid().ToString('N').Substring(0, 8)) }
 function Test-VdCheckSetId([string]$Id) { return ($Id -cmatch '^[a-z0-9]{1,16}$') }
 
-# A path on the device itself, such as C:\Windows\System32\file.dll. Nothing with wildcards, and no way up with "..".
-function Test-VdCheckPath([string]$Path) {
+# A path on the device itself, such as C:\Windows\System32\file.dll. No way up with "..".
+# No wildcards, with one exception for a file check: C:\Users\*\ stands for every user profile.
+function Test-VdCheckPath([string]$Path, [bool]$AllowProfiles = $false) {
+    if ($AllowProfiles -and $Path -match '^[A-Za-z]:\\Users\\\*\\[^*]+$') { $Path = $Path.Remove(9, 1).Insert(9, 'x') }
     return ($Path.Length -le 400 -and $Path -match '^[A-Za-z]:\\[^\x00-\x1f"*?<>|/:]+$' -and $Path -notmatch '(^|\\)\.\.(\\|$)' -and $Path -notmatch '\\\\')
 }
 
@@ -71,7 +73,7 @@ function ConvertTo-VdCheck($C) {
         $o.hive = $hive; $o.key = $key; $o.name = (Get-VdCheckText $C['name'] 200)
     } elseif ($t -eq 'file' -or $t -eq 'log') {
         $p = Get-VdCheckText $C['path'] 400
-        if (-not (Test-VdCheckPath $p)) { throw 'A file check needs a full path on the device, such as C:\Windows\System32\kernel32.dll. Wildcards and variables such as %windir% do not work.' }
+        if (-not (Test-VdCheckPath $p ($t -eq 'file'))) { throw 'A file check needs a full path on the device, such as C:\Windows\System32\kernel32.dll. Variables such as %windir% do not work. A * works in one place only: C:\Users\*\ stands for every user profile.' }
         $o.path = $p
         if ($t -eq 'log') { $o.lines = (Get-VdCheckInt $C['lines'] 50 1 200); $o.has = (Get-VdCheckText $C['has'] 120) }
     } elseif ($t -eq 'svc') {
@@ -123,6 +125,10 @@ function Get-VdCheckStarterSets {
                 @{ id = 'ver'; t = 'file'; path = 'C:\Windows\CCM\CcmExec.exe'; label = 'SCCM client version' },
                 @{ id = 'wua'; t = 'log'; path = 'C:\Windows\CCM\Logs\WUAHandler.log'; lines = 40; has = ''; label = 'WUAHandler.log' },
                 @{ id = 'upd'; t = 'log'; path = 'C:\Windows\CCM\Logs\UpdatesDeployment.log'; lines = 40; has = ''; label = 'UpdatesDeployment.log' }
+            )),
+        (& $mk 'teamsclassic' 'Classic Teams leftovers' @(
+                @{ id = 'prof'; t = 'file'; path = 'C:\Users\*\AppData\Local\Microsoft\Teams\Update.exe'; label = 'No classic Teams in a user profile'; op = 'missing' },
+                @{ id = 'mwi'; t = 'file'; path = 'C:\Program Files (x86)\Teams Installer\Teams.exe'; label = 'No Teams Machine-Wide Installer'; op = 'missing' }
             ))
     )
 }
@@ -136,10 +142,19 @@ function Get-VdCheckSets {
         $checks = @(foreach ($c in $s['checks']) { try { ConvertTo-VdCheck $c } catch { } })
         [void]$out.Add(@{ id = [string]$s['id']; name = (Get-VdCheckText $s['name'] 60); checks = $checks })
     }
+    # A starter set that came with a later version is added once. After the next save, a deleted set stays deleted.
+    $offered = if ($null -eq $f['offered']) { @('patchhealth', 'sccmclient') } else { @($f['offered'] | ForEach-Object { [string]$_ }) }
+    foreach ($s in (Get-VdCheckStarterSets)) {
+        if ($s.id -in $offered -or $out.Count -ge $script:VdCheckMaxSets) { continue }
+        if (-not @($out | Where-Object { $_.id -eq $s.id }).Count) { [void]$out.Add($s) }
+    }
     return $out.ToArray()
 }
 
-function Save-VdCheckSets($Sets) { Initialize-VdCheckDir; Write-VdJsonFile $script:VdCheckSetsPath @{ sets = @($Sets) } }
+function Save-VdCheckSets($Sets) {
+    Initialize-VdCheckDir
+    Write-VdJsonFile $script:VdCheckSetsPath @{ sets = @($Sets); offered = @(Get-VdCheckStarterSets | ForEach-Object { [string]$_.id }) }
+}
 
 # Adds a set, or replaces the one with the same ID.
 function Save-VdCheckSet($Set) {
@@ -287,6 +302,28 @@ $script:VdCheckProbe = {
                             }
                         }
                     }
+                } elseif ($t -eq 'file' -and ([string]$c.path) -match '^([A-Za-z]:)\\Users\\\*\\(.+)$') {
+                    # The same path in every user profile. The folders in Users are listed first, then each one is asked.
+                    $drv = $Matches[1]; $rest = $Matches[2]
+                    $profs = New-Object System.Collections.ArrayList
+                    $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery("SELECT Name FROM Win32_Directory WHERE Drive='$drv' AND Path='\\Users\\'")), $eo)
+                    foreach ($o in $q.Get()) { if ($profs.Count -lt 300) { [void]$profs.Add([string]$o['Name']) } }
+                    $q.Dispose()
+                    $hits = 0
+                    foreach ($pf in $profs) {
+                        $full = "$pf\$rest"; $p = & $wq $full; $got = ''
+                        $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery("SELECT Name, Version FROM CIM_DataFile WHERE Name='$p'")), $eo)
+                        foreach ($o in $q.Get()) { $ver = ([string]$o['Version']).Trim(); $got = if ($ver) { "version $ver" } else { 'file' } }
+                        $q.Dispose()
+                        if (-not $got) {
+                            $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery("SELECT Name FROM Win32_Directory WHERE Name='$p'")), $eo)
+                            foreach ($o in $q.Get()) { $got = 'folder' }
+                            $q.Dispose()
+                        }
+                        if ($got) { $hits++; if ($rows.Count -lt 50) { [void]$rows.Add((& $cut "$full ($got)" 400)) } }
+                    }
+                    $x.found = $hits -gt 0; $x.cmp = [string]$hits
+                    $x.val = if ($hits) { "In $hits of $($profs.Count) profiles" } else { "In none of $($profs.Count) profiles" }
                 } elseif ($t -eq 'file') {
                     $p = & $wq $c.path
                     $q = New-Object System.Management.ManagementObjectSearcher($scope, (New-Object System.Management.ObjectQuery("SELECT Name, Version, FileSize, LastModified FROM CIM_DataFile WHERE Name='$p'")), $eo)
@@ -473,7 +510,14 @@ function New-VdCheckDemoFacts([string]$Name, $Checks) {
                     elseif ($c.name) { $x.val = [string](1000 + ($h % 4000)); $x.cmp = $x.val; $x.rows = @('Type: REG_DWORD') }
                     else { $x.val = 'Key exists'; $x.cmp = 'Key exists' }
                 }
-                'file' { if ($g -lt 10) { $x.found = $false; $x.val = 'Not found' } else { $x.val = "5.00.$(9000 + ($h % 130)).1000"; $x.cmp = $x.val; $x.rows = @("Version: $($x.val)", "Size: $(200000 + $h) bytes", 'Changed: 2026-11-12 08:14:00') } }
+                'file' {
+                    if ([string]$c.path -match '\\Users\\\*\\(.+)$') {
+                        $n = if ($g -lt 70) { 0 } else { 1 + ($h % 3) }; $tot = 4 + ($h % 5)
+                        $x.found = $n -gt 0; $x.cmp = [string]$n
+                        $x.val = if ($n) { "In $n of $tot profiles" } else { "In none of $tot profiles" }
+                        $x.rows = @(for ($i = 1; $i -le $n; $i++) { "c:\users\demo.user$i\$($Matches[1]) (file)" })
+                    } elseif ($g -lt 10) { $x.found = $false; $x.val = 'Not found' } else { $x.val = "5.00.$(9000 + ($h % 130)).1000"; $x.cmp = $x.val; $x.rows = @("Version: $($x.val)", "Size: $(200000 + $h) bytes", 'Changed: 2026-11-12 08:14:00') }
+                }
                 'svc' { $x.val = if ($g -lt 20) { 'Stopped' } else { 'Running' }; $x.cmp = $x.val; $x.rows = @("Name: $($c.name)", 'Start type: Auto', 'Runs as: LocalSystem') }
                 'wmi' { $v = [string](([long]($h % 90) + 2) * 1073741824); $x.val = $v; $x.cmp = $v; $x.rows = @("$(@($c.props)[0])=$v") }
                 'evt' { $n = if ($g -lt 85) { 0 } else { 1 + ($h % 4) }; $x.found = $n -gt 0; $x.cmp = [string]$n; $x.val = "$n $(if ($n -eq 1) { 'event' } else { 'events' })"; $x.rows = @(for ($i = 0; $i -lt $n; $i++) { "2026-12-2$($i) 03:1$($i):00  ID $(if (@($c.ids).Count) { @($c.ids)[0] } else { 20 })  Demo source  A made-up event for the demo." }) }

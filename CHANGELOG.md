@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.39.0
+
+- **A check set that finds classic Teams leftovers.** **Custom checks** has a new set, **Classic Teams leftovers**. It looks for classic Teams in every user profile of a device, and for Teams Machine-Wide Installer. Each device gets Pass or Fail. Open a row to see the profiles.
+- **A file check can ask every user profile.** Type `C:\Users\*\` at the start of the path. The answer says in how many profiles the file or folder is.
+- An install that has its own check sets gets the new set once. Delete it if you do not need it.
+
 ## 1.38.0
 
 - **Retired products say Remove, not Update.** Classic Microsoft Teams, Adobe Flash Player, Adobe Shockwave Player, Microsoft Silverlight, QuickTime for Windows and Skype have no newer version. **Fix first**, the vulnerability page, the device panel, the report, the AI plan and the API now name the action **Remove**.

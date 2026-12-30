@@ -323,7 +323,7 @@ def custom_checks(pg):
         pg.wait_for_selector('#dChecks', timeout=8000)
         check('the device list has a Custom checks button', pg.inner_text('#dChecks') == 'Custom checks')
         st = json.loads(raw('GET', '/api/livechecks', {'Sec-Fetch-Site': 'same-origin'})[2].decode('utf-8-sig'))
-        check('the status lists two starter check sets', st.get('ok') is True and len(st.get('sets', [])) == 2 and st.get('run') is None)
+        check('the status lists three starter check sets', st.get('ok') is True and len(st.get('sets', [])) == 3 and st.get('run') is None)
         if not st.get('enabled'):
             r = pg.evaluate(POST, ['api/livechecks', {'action': 'start', 'names': ['WS-10001'], 'set': 'online'}])
             check('custom checks do not start while the live check is switched off', r.get('ok') is False and 'switched off' in r.get('error', ''))
@@ -382,7 +382,7 @@ def custom_checks(pg):
         pg.click('#ckUseOk')
         pg.wait_for_function("(n) => document.querySelector('#ckNames').value.split('\\n').filter(Boolean).length === n", arg=len(ok_rows), timeout=8000)
         check('"Use the devices that answered" keeps only those', True)
-        check('the two starter sets are listed', pg.locator('#ckSets tbody tr').count() == 2 and 'Patch health' in pg.inner_text('#ckSets'))
+        check('the three starter sets are listed', pg.locator('#ckSets tbody tr').count() == 3 and 'Patch health' in pg.inner_text('#ckSets') and 'Classic Teams leftovers' in pg.inner_text('#ckSets'))
         pg.click('#ckNewSet')
         pg.wait_for_selector('#ckEdit', timeout=8000)
         pg.select_option('[data-ci="0"][data-cf="t"]', 'evt')
