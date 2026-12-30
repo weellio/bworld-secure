@@ -17,7 +17,38 @@ foreach ($d in $script:VdData, $script:VdCache, $script:VdLogs) { if (-not (Test
 $script:VdSecretKeys = @('General.NvdApiKey', 'Sccm.SqlPassword', 'Azure.ClientSecret', 'Update.GitHubToken', 'Email.SmtpPassword', 'Ai.ApiKey')
 
 # Shown in Settings so you can tell which version is running. Raise it with each release.
-$script:VdVersion = '1.37.2'
+$script:VdVersion = '1.38.0'
+
+# ---------------------------------------------------------------- retired products
+# Products that the vendor retired. No newer version exists, so the fix is to remove them.
+# Keep this list the same as RETIRED in web\app.js. A unit test compares the two.
+$script:VdRetired = @(
+    @{ id = 'teams-classic'; re = 'teams classic|classic teams|teams \(classic\)|teams machine-wide installer'; why = 'Microsoft retired classic Teams. It stopped working on 2025-07-01. The new Microsoft Teams replaces it.' }
+    @{ id = 'flash'; re = 'flash player'; why = 'Adobe ended Flash Player on 2020-12-31. Nothing replaces it.' }
+    @{ id = 'shockwave'; re = 'shockwave player'; why = 'Adobe ended Shockwave Player on 2019-04-09. Nothing replaces it.' }
+    @{ id = 'silverlight'; re = 'silverlight'; why = 'Microsoft ended Silverlight on 2021-10-12. Nothing replaces it.' }
+    @{ id = 'quicktime'; re = 'quicktime'; why = 'Apple ended QuickTime for Windows in 2016. Nothing replaces it.' }
+    @{ id = 'skype'; re = '^(?!.*business).*\bskype\b'; why = 'Microsoft retired Skype on 2025-05-05. Microsoft Teams replaces it.' }
+)
+function Get-VdRetired([string]$Prod) {
+    if (-not $Prod) { return $null }
+    foreach ($r in $script:VdRetired) { if ($Prod -match "(?i)$($r.re)") { return $r } }
+    return $null
+}
+# The name of the action for one product: Remove for a retired product, Update for the rest.
+function Get-VdProductAction([string]$Prod) {
+    if (Get-VdRetired $Prod) { return "Remove $Prod" }
+    return "Update $Prod"
+}
+# What to do for one group of a run.
+function Get-VdFixText($Group) {
+    if ([string]$Group['k'] -ne 'os') {
+        $r = Get-VdRetired ([string]$Group['prod'])
+        if ($r) { return "Remove it. $($r.why)" }
+    }
+    if ($Group['fix']) { return [string]$Group['fix'] }
+    return 'Update the affected software'
+}
 
 # ---------------------------------------------------------------- JSON
 function New-VdSerializer {

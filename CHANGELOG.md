@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.38.0
+
+- **Retired products say Remove, not Update.** Classic Microsoft Teams, Adobe Flash Player, Adobe Shockwave Player, Microsoft Silverlight, QuickTime for Windows and Skype have no newer version. **Fix first**, the vulnerability page, the device panel, the report, the AI plan and the API now name the action **Remove**.
+- **Steps for classic Teams.** **Get the fix** says where classic Teams stays on a device: Teams Machine-Wide Installer, and one copy in each user profile. It gives the two commands to copy, and how to run them with SCCM, Intune or another tool.
+- Bworld Secure still removes nothing by itself. A person runs each command.
+
 ## 1.37.2
 
 - **Fixed: Show the models gave one long entry.** In **Settings > AI help**, the list held every model name in one entry, with commas. Each model is now its own entry.

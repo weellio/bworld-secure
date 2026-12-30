@@ -283,7 +283,7 @@ function Get-VdQVulnerability($M, $A, [bool]$Mask) {
             $set.UnionWith([System.Collections.Generic.List[int]]$M.gDevs[$g])
             $gr = $M.grp[$g]
             $f = [ordered]@{ foundIn = [string]$script:VdQKinds[[string]$gr['k']]; product = $(if ($gr['k'] -eq 'os') { [string]$gr['l'] } else { [string]$gr['prod'] }); version = [string]$gr['v']
-                whatToDo = $(if ($gr['fix']) { [string]$gr['fix'] } else { 'Update the affected software' }); devices = $n }
+                whatToDo = (Get-VdFixText $gr); devices = $n }
             if ($gr['kb']) { $f['update'] = @(ConvertTo-VdQKb $gr['kb'])[0] }
             [void]$fixes.Add($f)
         }
@@ -346,7 +346,7 @@ function Get-VdQDevice($M, $A, [bool]$Mask) {
         $g0 = $main[0]
         $kev = 0; foreach ($c in $fx.set) { if ($M.isKev[$c]) { $kev++ } }
         $f = [ordered]@{ product = $(if ($g0['k'] -eq 'os') { [string]$g0['l'] } else { [string]$g0['prod'] }); installedVersion = [string]$g0['v']
-            whatToDo = @($main | ForEach-Object { if ($_['fix']) { [string]$_['fix'] } else { 'Update the affected software' } } | Select-Object -Unique)
+            whatToDo = @($main | ForEach-Object { Get-VdFixText $_ } | Select-Object -Unique)
             vulnerabilities = $fx.set.Count; knownExploited = $kev }
         $kbs = @($main | ForEach-Object { if ($_['kb']) { @(ConvertTo-VdQKb $_['kb'])[0] } } | Select-Object -Unique)
         if ($kbs.Count) { $f['updates'] = $kbs }
@@ -373,7 +373,7 @@ function Get-VdQFixFirst($M, $A, [bool]$Mask) {
                 kevDevs = (New-Object 'System.Collections.Generic.HashSet[int]'); cves = (New-Object 'System.Collections.Generic.HashSet[int]') }
             $acts[$key] = $e
         }
-        if ($k -in 'app', 'kb' -and $gr['fix'] -and $e.fixes -notcontains [string]$gr['fix']) { [void]$e.fixes.Add([string]$gr['fix']) }
+        if ($k -in 'app', 'kb' -and $gr['fix'] -and $e.fixes -notcontains (Get-VdFixText $gr)) { [void]$e.fixes.Add((Get-VdFixText $gr)) }
         $e.devs.UnionWith([System.Collections.Generic.List[int]]$M.gDevs[$g])
         if ($M.gKev[$g].Length) { $e.kevDevs.UnionWith([System.Collections.Generic.List[int]]$M.gDevs[$g]) }
         $e.cves.UnionWith([int[]]$M.gC[$g])
@@ -384,7 +384,7 @@ function Get-VdQFixFirst($M, $A, [bool]$Mask) {
         foreach ($c in $e.cves) { if ($M.isKev[$c]) { $kev++ }; if ($M.vul[$c]['sev'] -eq 'Critical') { $crit++ } }
         $e.kev = $kev; $e.crit = $crit
         $e.label = if ($e.kind -eq 'os') { $(if ($e.prod -match '^(?i)windows') { "Install the latest monthly update on $($e.prod)" } else { "Update $($e.prod) devices to the latest version" }) }
-                   elseif ($e.kind -eq 'osu') { "Upgrade $($e.prod) devices to a supported version" } else { "Update $($e.prod)" }
+                   elseif ($e.kind -eq 'osu') { "Upgrade $($e.prod) devices to a supported version" } else { Get-VdProductAction ([string]$e.prod) }
         [void]$list.Add($e)
     }
     $sorted = @($list | Sort-Object @{ Expression = { $_.kevDevs.Count }; Descending = $true }, @{ Expression = { $_.crit * $_.devs.Count }; Descending = $true }, @{ Expression = { $_.devs.Count }; Descending = $true })

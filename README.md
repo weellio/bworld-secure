@@ -156,6 +156,7 @@ Every fix has a **Get the fix** link. It opens download links and install steps:
 - **Windows and Microsoft updates:** the exact KB, its Microsoft Update Catalog link, the KB article, and the update file links from your own SCCM catalog when SCCM is a source. Steps cover a test install with DISM or wusa.
 - **Common third-party apps** (Chrome, Firefox, Edge, 7-Zip, Notepad++, WinRAR, VLC, Adobe Reader, Zoom, PuTTY, WinSCP, Git, Wireshark, KeePass, FileZilla, Node.js, Python, Java, Microsoft 365 Apps): the official download page, the version needed and a silent-install command.
 - **Other apps:** the version needed and the NVD page, which lists the vendor's advisory.
+- **Retired products:** classic Microsoft Teams, Adobe Flash Player, Adobe Shockwave Player, Microsoft Silverlight, QuickTime for Windows and Skype have no newer version. The action is named **Remove**, not **Update**, and the steps say how to remove the product. For classic Teams the steps cover Teams Machine-Wide Installer and the copy that stays in each user profile, with the commands to copy. Bworld Secure removes nothing by itself.
 
 Under the steps, **Install it on many devices** lists each way to roll the fix out: SCCM, Intune, WSUS, Windows Update, or any other tool. Use the one that patches those devices.
 

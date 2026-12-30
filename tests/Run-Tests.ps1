@@ -1150,6 +1150,23 @@ Assert-True  'the runbook is asked for the technicians, and the plan for the man
 # A Fix first action is planned as one piece of work.
 $fa = Get-VdAiFacts $fm 'fix:p|acme app' (Get-VdDefaultConfig)
 Assert-True  'an action has its label, its devices and its vulnerabilities' ($fa.action -eq 'Update Acme App' -and $fa.found.devices -eq 2 -and $fa.vulnerabilities.count -eq 1 -and $fa.vulnerabilities.knownExploited -eq 1 -and $fa.vulnerabilities.worst[0].id -eq 'CVE-2099-0001')
+# A retired product has no newer version. The action is Remove, and the facts say so.
+Assert-True  'classic Teams is a retired product' ($null -ne (Get-VdRetired 'Microsoft Teams Classic') -and $null -ne (Get-VdRetired 'Teams Machine-Wide Installer'))
+Assert-True  'the new Teams is not a retired product' ($null -eq (Get-VdRetired 'Microsoft Teams') -and $null -eq (Get-VdRetired 'Microsoft Teams Meeting Add-in for Microsoft Office'))
+Assert-True  'Skype is retired, Skype for Business is not' ($null -ne (Get-VdRetired 'Microsoft Skype') -and $null -eq (Get-VdRetired 'Skype for Business Basic 2016'))
+Assert-Equal 'a retired product gets Remove' 'Remove Adobe Flash Player' (Get-VdProductAction 'Adobe Flash Player')
+Assert-Equal 'another product gets Update' 'Update Google Chrome' (Get-VdProductAction 'Google Chrome')
+Assert-True  'what to do for a retired product is to remove it' ((Get-VdFixText @{ k = 'dfd'; prod = 'Microsoft Teams Classic'; fix = 'Update Teams' }) -match '^Remove it\. Microsoft retired classic Teams')
+Assert-True  'a Microsoft update for a retired product also says remove it' ((Get-VdFixText @{ k = 'kb'; prod = 'Microsoft Silverlight'; fix = 'Deploy KB1' }) -match '^Remove it\. Microsoft ended Silverlight')
+Assert-Equal 'a Microsoft update for another product keeps its own text' 'Deploy KB1' (Get-VdFixText @{ k = 'kb'; prod = 'Microsoft Office'; fix = 'Deploy KB1' })
+Assert-Equal 'a product that is not retired keeps its own text' 'Update to 2.0 or later' (Get-VdFixText @{ k = 'app'; prod = 'Acme App'; fix = 'Update to 2.0 or later' })
+$fmR = $fm.Clone(); $fmR.grp = @(@{ k = 'dfd'; prod = 'Microsoft Teams Classic'; v = '1.6'; fix = 'Update Teams' })
+$faR = Get-VdAiFacts $fmR 'fix:p|microsoft teams classic' (Get-VdDefaultConfig)
+Assert-True  'the AI facts of a retired product say Remove' ($faR.action -eq 'Remove Microsoft Teams Classic' -and $faR.fixes[0].whatToDo -match '^Remove it\.')
+$appJs = [IO.File]::ReadAllText((Join-Path $root 'web\app.js'))
+$jsRet = @([regex]::Matches($appJs, "\{ id: '([a-z-]+)', re: /(.+?)/i, why: '([^']+)'") | ForEach-Object { "$($_.Groups[1].Value)|$($_.Groups[2].Value)|$($_.Groups[3].Value)" })
+$psRet = @($script:VdRetired | ForEach-Object { "$($_.id)|$($_.re)|$($_.why)" })
+Assert-Equal 'the page and the server hold the same list of retired products' ($psRet -join ' ## ') ($jsRet -join ' ## ')
 $threw = ''; try { [void](Get-VdAiFacts $fm 'fix:p|no such app' (Get-VdDefaultConfig)) } catch { $threw = $_.Exception.Message }
 Assert-True  'an action that the run does not list is refused' ($threw -match 'nothing to plan')
 Assert-True  'an action is saved under a short name, the same each time' ((Get-VdAiNoteKey 'fix:p|acme app') -match '^FIX-[0-9A-F]{16}$' -and (Get-VdAiNoteKey 'fix:p|acme app') -eq (Get-VdAiNoteKey 'fix:p|acme app') -and (Get-VdAiNoteKey 'fix:p|other') -ne (Get-VdAiNoteKey 'fix:p|acme app'))

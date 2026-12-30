@@ -790,6 +790,48 @@
   ];
   const appGuide = (prod) => APP_GUIDES.find((a) => a.re.test(String(prod || '')));
 
+  // Products that the vendor retired. No newer version exists, so the fix is to remove them.
+  // Keep id and re the same as $script:VdRetired in lib\Common.ps1. A unit test compares the two.
+  const TEAMS_SWEEP = "Get-ChildItem C:\\Users -Directory -Force | ForEach-Object { $t = Join-Path $_.FullName 'AppData\\Local\\Microsoft\\Teams'; if (Test-Path (Join-Path $t 'Update.exe')) { Remove-Item $t -Recurse -Force } }";
+  const RETIRED = [
+    { id: 'teams-classic', re: /teams classic|classic teams|teams \(classic\)|teams machine-wide installer/i, why: 'Microsoft retired classic Teams. It stopped working on 2025-07-01. The new Microsoft Teams replaces it.',
+      links: [['https://learn.microsoft.com/microsoftteams/teams-classic-client-uninstall', 'Microsoft: uninstall classic Teams'], ['https://learn.microsoft.com/microsoftteams/scripts/powershell-script-deployment-cleanup', 'Microsoft: cleanup script for one user'], ['https://learn.microsoft.com/microsoftteams/teams-classic-client-end-of-availability', 'Microsoft: end of classic Teams']],
+      steps: () => [
+        'Classic Teams stopped working on 2025-07-01. There is no newer version to install. Remove it. The new Microsoft Teams stays.',
+        `Look where it is. A device can hold classic Teams in two places: <b>Teams Machine-Wide Installer</b> in <b>Installed apps</b>, and one copy for each user profile in ${cmd('C:\\Users\\<name>\\AppData\\Local\\Microsoft\\Teams')}. A copy in the profile of a person who no longer signs in is the usual leftover. The new Teams removes classic Teams only when that person signs in.`,
+        `Remove <b>Teams Machine-Wide Installer</b> first. If it stays, it puts classic Teams back for each new user. Run ${cmd('MsiExec.exe -x {731F6BAA-A986-45A4-8936-7C3AAAAA760B} /quiet')} for the 64-bit installer, or ${cmd('MsiExec.exe -x {39AF0813-FA7B-4860-ADBE-93B9B214B914} /quiet')} for the 32-bit installer.`,
+        `Remove the copy in each user profile. Run this in PowerShell as the SYSTEM account: ${cmd(TEAMS_SWEEP)} It deletes the classic Teams folder of every profile that has one. It does not touch the new Teams. Microsoft says that a deletion by hand can leave small files behind.`,
+        'For a person who still signs in, the cleanup script from Microsoft does the same in the session of that person. The link is above.',
+        'Test on one device first. Check: the folder is gone, and the next run no longer lists the device. Defender reads its devices on its own schedule, so its list can change later than yours.',
+      ],
+      ways: [
+        '<b>SCCM:</b> run both commands with <b>Run Script</b>, or with a package that runs as SYSTEM. Use <b>Copy names</b> above to make the collection.',
+        '<b>Intune:</b> add the PowerShell command as a platform script in <b>Devices &gt; Scripts and remediations</b>, and run it in the system context. Add the uninstall command of Teams Machine-Wide Installer to the same script.',
+        'Any other tool: run both commands as SYSTEM on each device.',
+      ] },
+    { id: 'flash', re: /flash player/i, why: 'Adobe ended Flash Player on 2020-12-31. Nothing replaces it.',
+      links: [['https://www.adobe.com/products/flashplayer/end-of-life.html', 'Adobe: Flash Player end of life']],
+      extra: () => [`Adobe has a tool that removes it. Run ${cmd('uninstall_flash_player.exe -uninstall')}. The Adobe page has the download.`, 'The Flash Player that came with Windows is removed by the Windows update KB4577586.'] },
+    { id: 'shockwave', re: /shockwave player/i, why: 'Adobe ended Shockwave Player on 2019-04-09. Nothing replaces it.' },
+    { id: 'silverlight', re: /silverlight/i, why: 'Microsoft ended Silverlight on 2021-10-12. Nothing replaces it.' },
+    { id: 'quicktime', re: /quicktime/i, why: 'Apple ended QuickTime for Windows in 2016. Nothing replaces it.' },
+    { id: 'skype', re: /^(?!.*business).*\bskype\b/i, why: 'Microsoft retired Skype on 2025-05-05. Microsoft Teams replaces it.' },
+  ];
+  const retiredOf = (prod) => RETIRED.find((r) => r.re.test(String(prod || '')));
+  const retiredGroup = (g) => (g && g.k !== 'os' ? retiredOf(g.prod) : null);
+  const fixText = (g) => { const r = retiredGroup(g); return r ? `Remove it. ${r.why}` : g.fix || 'Update the affected software'; };
+  const retiredSteps = (r) => [
+    `${esc(r.why)} There is no newer version to install. Remove it.`,
+    ...(r.extra ? r.extra() : []),
+    'Remove it on one device first, in <b>Settings &gt; Apps &gt; Installed apps</b>. Make sure that nothing you use still needs it.',
+    'Check: the app is gone from <b>Installed apps</b>, and the next run no longer lists the device.',
+  ];
+  const RETIRED_WAYS = [
+    '<b>SCCM:</b> deploy the application with the purpose <b>Uninstall</b>, or a package that runs the uninstall command.',
+    '<b>Intune:</b> assign the app with the intent <b>Uninstall</b>, or run the uninstall command with a platform script.',
+    'Any other tool: run the uninstall command of the vendor on each device.',
+  ];
+
   function kbFileList(kb) {
     const files = ((D.meta || {}).kbFiles || {})[kb];
     if (!files || !files.length) return '';
@@ -801,6 +843,13 @@
     const nvd = cveId ? extLink(`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cveId)}`, `NVD page for ${cveId}`) : '';
     let links = [], steps = [], ways = [];
     const isWin = g.k === 'os' ? /windows/i.test(g.l) : /^windows/i.test(String(g.prod || ''));
+    const ret = retiredGroup(g);
+    if (ret) {
+      for (const l of ret.links || []) links.push(extLink(l[0], l[1]));
+      if (nvd) links.push(nvd);
+      if (g.k === 'dfd') links.push(extLink('https://security.microsoft.com/security-recommendations', 'Defender security recommendations'));
+      return guideHtml(links, ret.steps ? ret.steps() : retiredSteps(ret), '', ret.ways || RETIRED_WAYS, true);
+    }
     if ((g.k === 'os' || g.k === 'kb') && g.kb) {
       const kb = g.kb;
       links.push(extLink(`https://www.catalog.update.microsoft.com/Search.aspx?q=KB${kb}`, `Microsoft Update Catalog: KB${kb}`));
@@ -891,9 +940,9 @@
     return guideHtml(links, steps, '', ways);
   }
 
-  function guideHtml(links, steps, extra, ways) {
+  function guideHtml(links, steps, extra, ways, remove) {
     links = links.filter(Boolean);
-    const many = ways && ways.length ? `<div class="ways"><b>Install it on many devices.</b> Use the tool that patches them:<ul>${ways.map((s) => `<li>${s}</li>`).join('')}</ul></div>` : '';
+    const many = ways && ways.length ? `<div class="ways"><b>${remove ? 'Remove it from many devices.</b> Use the tool that manages them:' : 'Install it on many devices.</b> Use the tool that patches them:'}<ul>${ways.map((s) => `<li>${s}</li>`).join('')}</ul></div>` : '';
     return `<details class="howto"><summary>Get the fix</summary>
       ${links.length ? `<div class="links">${links.join(' · ')}</div>` : ''}${extra || ''}
       <ol class="steps">${steps.map((s) => `<li>${s}</li>`).join('')}</ol>${many}</details>`;
@@ -1306,7 +1355,7 @@
       e.n.add(r.d.i); fixes.set(key, e);
     }
     const fixHtml = Array.from(fixes.values()).sort((a, b) => b.n.size - a.n.size).slice(0, 8).map((e) =>
-      `<div class="fixbox"><div class="what">${esc(e.g.fix || 'Update the affected software')}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${e.g.k === 'os' && /windows/i.test(e.g.l) ? whereHtml(Array.from(e.n).map((i) => M.devices[i])) : ''}${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb, null) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
+      `<div class="fixbox"><div class="what">${esc(fixText(e.g))}</div><div class="why">${esc(KIND_NAMES[e.g.k])}: ${esc(e.g.k === 'os' ? e.g.l : e.g.prod)} · ${fmt(e.n.size)} devices</div>${e.g.k === 'os' && /windows/i.test(e.g.l) ? whereHtml(Array.from(e.n).map((i) => M.devices[i])) : ''}${(e.g.k === 'os' || e.g.k === 'kb') && e.g.kb ? deployHtml(e.g.kb, null) : ''}${e.g.k === 'os' ? intuneHtml(e.n) : ''}${fixGuide(e.g, v.id)}</div>`).join('');
 
     const cards = MEASURES.map((m) => {
       const counts = new Map();
@@ -1712,7 +1761,7 @@
     const fixes = Array.from(byProd.values()).map((fx) => {
       const own = fx.gs.filter((g) => g.k !== 'dfd');
       const main = own.length ? own : fx.gs;
-      const whats = [...new Set(main.map((g) => g.fix || 'Update the affected software'))];
+      const whats = [...new Set(main.map((g) => fixText(g)))];
       const g0 = main[0];
       let kev = 0; for (const c of fx.set) if (M.vulns[c].kev) kev++;
       const seen = new Set(); const guides = main.filter((g) => { const k = `${g.k}|${g.kb || g.fix}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 3);
@@ -1845,7 +1894,7 @@
         ${a.fixes.size ? `<div>${Array.from(a.fixes).slice(0, 3).map(esc).join('<br>')}</div>` : ''}
         <div class="actions">${btns(a.label, ids)}${canFollow ? (FOLLOW.some((f) => f.key === a.key) ? ' <span class="muted">You follow this fix.</span>' : ` <button class="ghost small" type="button" data-follow="${i}">Follow this fix</button>`) : ''}<span class="muted copymsg" aria-live="polite"></span></div>
         ${winOs ? whereHtml(ids.map((x) => M.devices[x])) : ''}
-        ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb ? deployHtml(rep.kb, null) : ''}
+        ${rep && (rep.k === 'os' || rep.k === 'kb') && rep.kb && !retiredGroup(rep) ? deployHtml(rep.kb, null) : ''}
         ${rep ? fixGuide(rep, cves.length ? cves[0].id : '') : ''}
         ${ADMIN ? `<div class="ai-fix" data-aifix="${i}"></div>` : ''}
         ${cveLinks ? `<div class="sub">Vulnerabilities it fixes: ${cveLinks}${cves.length > 5 ? `, and ${fmt(cves.length - 5)} more` : ''}</div>` : ''}
@@ -2289,7 +2338,7 @@ body.rpt-doc{margin:28px;background:#fff}
   function actionLabel(a) {
     if (a.kind === 'os') return /^windows/i.test(a.prod) ? `Install the latest monthly update on ${a.prod}` : `Update ${a.prod} devices to the latest version`;
     if (a.kind === 'osu') return `Upgrade ${a.prod} devices to a supported version`;
-    return `Update ${a.prod}`;
+    return `${retiredOf(a.prod) ? 'Remove' : 'Update'} ${a.prod}`;
   }
 
   function reportModel(cfg) {
@@ -2323,7 +2372,7 @@ body.rpt-doc{margin:28px;background:#fff}
       const key = actionKey(g);
       let e = A.get(key);
       if (!e) { e = { key, kind: key.split('|')[0], prod: g.prod, fixes: new Set(), devs: new Set(), kevDevs: new Set(), cves: new Set() }; A.set(key, e); }
-      if (g.k === 'app' || g.k === 'kb') { if (g.fix) e.fixes.add(g.fix); }
+      if (g.k === 'app' || g.k === 'kb' || retiredGroup(g)) { if (g.fix) e.fixes.add(fixText(g)); }
       for (const x of devs) { e.devs.add(x); if (gKev[gi]) e.kevDevs.add(x); }
       for (const c of cs) e.cves.add(c);
       if (gKev[gi]) { const p = kp.get(g.prodL) || { name: g.prod, devs: new Set() }; for (const x of devs) p.devs.add(x); kp.set(g.prodL, p); }
@@ -2603,7 +2652,7 @@ ${body}
   function evidenceCveHtml(v, rows, log, c) {
     const kv = (l, x) => (x ? `<div class="k">${l}</div><div>${x}</div>` : '');
     const a = accFor('cve', v.id);
-    const fixes = [...new Set(rows.flatMap((r) => r.gs.map((gi) => M.groups[gi].fix || 'Update the affected software')))];
+    const fixes = [...new Set(rows.flatMap((r) => r.gs.map((gi) => fixText(M.groups[gi]))))];
     const lines = rows.flatMap((r) => r.gs.map((gi) => ({ d: r.d, e: evOf(r.d, M.groups[gi]) })));
     const body = `<h2>The vulnerability</h2><div class="rpt-kv">${kv('CVE', esc(v.id))}${kv('Title', esc(v.t))}
 ${kv('Severity', esc(v.sev) + (v.cvss != null ? `, CVSS ${v.cvss.toFixed(1)}` : ''))}

@@ -87,7 +87,7 @@ function Resolve-VdAiTarget($M, [string]$Target) {
         if (-not $sure.Count) { throw 'The last run lists no device for this action, so there is nothing to plan.' }
         $kind = $want.Split('|')[0]
         $label = if ($kind -eq 'os') { $(if ($prod -match '^(?i)windows') { "Install the latest monthly update on $prod" } else { "Update $prod devices to the latest version" }) }
-                 elseif ($kind -eq 'osu') { "Upgrade $prod devices to a supported version" } else { "Update $prod" }
+                 elseif ($kind -eq 'osu') { "Upgrade $prod devices to a supported version" } else { Get-VdProductAction $prod }
         return @{ key = $nk; kind = 'fix'; label = $label; product = $prod; sure = $sure; poss = $poss; cves = @($cves) }
     }
     $c = 0
@@ -131,7 +131,7 @@ function Get-VdAiFixRows($M, $T) {
         foreach ($r in $rows) {
             $gr = $M.grp[$r.g]
             $prod = if ($gr['k'] -eq 'os') { [string]$gr['l'] } else { [string]$gr['prod'] }
-            $fix = if ($gr['fix']) { [string]$gr['fix'] } else { 'Update the affected software' }
+            $fix = Get-VdFixText $gr
             $key = "$($gr['k'])|$prod|$($gr['v'])|$fix"
             if ($seen.ContainsKey($key) -or $fixes.Count -ge 8) { continue }
             $seen[$key] = 1
