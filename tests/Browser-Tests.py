@@ -17,12 +17,15 @@ import http.client
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.dom.minidom
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -1417,12 +1420,29 @@ def page_checks(p):
     check('picking Anthropic sets the kind to Claude and keeps the address', pg.input_value('#cfg-Ai-Provider') == 'Anthropic' and pg.input_value('#cfg-Ai-Address') == 'https://generativelanguage.googleapis.com/v1beta/openai')
     pg.select_option('#aiPreset', 'deepseek')
     check('picking DeepSeek sets the kind back and fills in its address', pg.input_value('#cfg-Ai-Provider') == 'Compatible' and pg.input_value('#cfg-Ai-Address') == 'https://api.deepseek.com/v1')
-    pg.route('**/api/aimodels', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'models': ['demo-model-2', 'demo-model-1']})))
+    # A made-up AI address on this computer, so the whole path runs: page, server, address, and back.
+    class FakeAi(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({'object': 'list', 'data': [{'id': 'demo-model-1', 'created': 100}, {'id': 'demo-model-2', 'created': 300}, {'id': 'demo-model-3', 'created': 200}]}).encode() if self.path == '/v1/models' else b'{}'
+            self.send_response(200 if self.path == '/v1/models' else 404)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    sk = socket.socket(); sk.bind(('127.0.0.1', 0)); fake_port = sk.getsockname()[1]; sk.close()
+    fake_ai = HTTPServer(('127.0.0.1', fake_port), FakeAi)
+    threading.Thread(target=fake_ai.serve_forever, daemon=True).start()
+    pg.fill('#cfg-Ai-Address', 'http://127.0.0.1:%d/v1' % fake_port)
     pg.click('#aiModels')
-    pg.wait_for_selector('#aiModelPick')
+    pg.wait_for_selector('#aiModelPick', timeout=45000)
+    picks = pg.evaluate("() => [...document.querySelectorAll('#aiModelPick option')].map((o) => o.value)")
+    check('Show the models lists each model as its own entry, the newest first', picks == ['', 'demo-model-2', 'demo-model-3', 'demo-model-1'])
     pg.select_option('#aiModelPick', 'demo-model-2')
-    check('Show the models lists the models, and picking one fills in the model name', pg.input_value('#cfg-Ai-Model') == 'demo-model-2' and pg.evaluate("() => document.querySelectorAll('#aiModelPick option').length") == 3)
-    pg.unroute('**/api/aimodels')
+    check('picking a model fills in the model name', pg.input_value('#cfg-Ai-Model') == 'demo-model-2')
+    fake_ai.shutdown()
     pg.fill('#cfg-Ai-Model', '')
     pg.select_option('#aiPreset', 'ollama')
     pg.fill('#cfg-Ai-Address', 'http://localhost:9/v1')

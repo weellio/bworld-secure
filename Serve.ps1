@@ -424,7 +424,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             # Asks the AI address of the form for its list of models. It sends the key and nothing of a run. It saves nothing.
             $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)['config']
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
-            try { Send-VdJson $Ctx 200 @{ ok = $true; models = @(Get-VdAiModels $m.cfg) } }
+            # Keep the list in a variable first: @(...) around the call would put the whole list in one entry.
+            try { $list = Get-VdAiModels $m.cfg; Send-VdJson $Ctx 200 @{ ok = $true; models = @($list) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

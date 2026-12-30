@@ -3201,7 +3201,7 @@ ${body}
   }
 
   // AI help: the companies that Settings can fill in. Each row: id, name, kind of address, address, what to know.
-  const AI_CLOUD = 'Needs a key from this company. Type the model name as the company lists it.';
+  const AI_CLOUD = 'Needs a key from this company. Type the key, then select Show the models to pick a model.';
   const AI_PRESETS = [
     ['ollama', 'Ollama (local model)', 'Compatible', 'http://localhost:11434/v1', 'Runs on your own network. No key needed. The model name is the one Ollama shows, such as llama3.1.'],
     ['lmstudio', 'LM Studio (local model)', 'Compatible', 'http://localhost:1234/v1', 'Runs on your own network. No key needed. The model name is the one LM Studio shows.'],

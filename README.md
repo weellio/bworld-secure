@@ -718,6 +718,10 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 
 Pick a company under **AI company** in **Settings > AI help**. The address is filled in. Then type the key, select **Show the models** to pick a model, and select **Test the AI model**.
 
+| Pick the company | Pick the model |
+|---|---|
+| ![Settings, AI help: Google (Gemini) is picked under AI company, and the address of Gemini is filled in](docs/img/ai-company.png) | ![Settings, AI help: after Show the models, a list named Models is under the button. One model is picked and its name is in the field Model name](docs/img/ai-models.png) |
+
 | Company | Address that is filled in | Key |
 |---|---|---|
 | Ollama (local model) | `http://localhost:11434/v1` | None |

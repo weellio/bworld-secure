@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.37.2
+
+- **Fixed: Show the models gave one long entry.** In **Settings > AI help**, the list held every model name in one entry, with commas. Each model is now its own entry.
+- **Pictures** of the AI company list and the model list in the README.
+
 ## 1.37.1
 
 - **Show the models.** **Settings > AI help** has a new button. It asks the AI address for its list of models, the newest first when the company gives dates. Pick one to fill in the model name.
