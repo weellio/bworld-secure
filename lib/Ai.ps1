@@ -297,14 +297,15 @@ function New-VdAiRequest($Cfg, [string]$System, [string]$User, [int]$MaxTokens) 
 
 # Runs in its own thread, so the page keeps answering. It uses nothing from the rest of Bworld Secure.
 $script:VdAiCall = {
-    param([string]$Uri, [hashtable]$Headers, [string]$Body, [string]$ProxyUrl, [int]$TimeoutSec)
+    param([string]$Uri, [hashtable]$Headers, [string]$Body, [string]$ProxyUrl, [int]$TimeoutSec, [string]$Method = 'POST')
     $r = @{ ok = $false; text = ''; error = '' }
     $hostName = ''
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $u = [Uri]$Uri; $hostName = $u.Host
         $req = [System.Net.HttpWebRequest]::Create($Uri)
-        $req.Method = 'POST'; $req.ContentType = 'application/json'; $req.Accept = 'application/json'
+        $req.Method = $Method; $req.Accept = 'application/json'
+        if ($Method -eq 'POST') { $req.ContentType = 'application/json' }
         $req.Timeout = $TimeoutSec * 1000; $req.ReadWriteTimeout = $TimeoutSec * 1000
         $req.UserAgent = 'BworldSecure/1.0 (+PowerShell)'
         # A redirect is not followed, so the key never goes to another address.
@@ -313,9 +314,11 @@ $script:VdAiCall = {
         elseif ($ProxyUrl) { $p = New-Object System.Net.WebProxy($ProxyUrl, $true); $p.UseDefaultCredentials = $true; $req.Proxy = $p }
         else { $p = [System.Net.WebRequest]::GetSystemWebProxy(); $p.Credentials = [System.Net.CredentialCache]::DefaultNetworkCredentials; $req.Proxy = $p }
         foreach ($k in $Headers.Keys) { $req.Headers[$k] = [string]$Headers[$k] }
-        $bytes = [Text.Encoding]::UTF8.GetBytes($Body)
-        $req.ContentLength = $bytes.Length
-        $rs = $req.GetRequestStream(); $rs.Write($bytes, 0, $bytes.Length); $rs.Close()
+        if ($Method -eq 'POST') {
+            $bytes = [Text.Encoding]::UTF8.GetBytes($Body)
+            $req.ContentLength = $bytes.Length
+            $rs = $req.GetRequestStream(); $rs.Write($bytes, 0, $bytes.Length); $rs.Close()
+        }
         $resp = $req.GetResponse()
         try {
             $code = [int]$resp.StatusCode
@@ -529,6 +532,55 @@ function Get-VdAiState($Cfg, [string]$Id, $M = $null) {
         } elseif ($o.plan) { $o.stale = 'gone' }
     }
     return $o
+}
+
+# ---------------------------------------------------------------- the list of models
+# The Show the models button in Settings. One GET to the AI address, with the key. Nothing of a run is sent.
+function New-VdAiModelsRequest($Cfg) {
+    $key = Get-VdSecret $Cfg 'Ai' 'ApiKey'
+    if ([string]$Cfg.Ai.Provider -eq 'Anthropic') {
+        if (-not $key) { throw 'Fill in the AI key. Claude needs one.' }
+        return @{ uri = 'https://api.anthropic.com/v1/models?limit=1000'; headers = @{ 'x-api-key' = $key; 'anthropic-version' = '2026-10-21' } }
+    }
+    $why = Test-VdAiAddress ([string]$Cfg.Ai.Address) ([bool]$key)
+    if ($why) { throw $why }
+    $h = @{}
+    if ($key) { $h['Authorization'] = "Bearer $key" }
+    return @{ uri = (([string]$Cfg.Ai.Address).Trim().TrimEnd('/') + '/models'); headers = $h }
+}
+# The model names out of the answer, the newest first when the answer gives a date.
+function ConvertFrom-VdAiModels([string]$Raw) {
+    $j = $null
+    try { $j = ConvertFrom-VdJson $Raw } catch { throw 'The AI address did not answer with a list of models. Type the model name as the company lists it.' }
+    $list = $j
+    if ($j -is [System.Collections.IDictionary]) { $list = if ($null -ne $j['data']) { $j['data'] } else { $j['models'] } }
+    $rows = New-Object System.Collections.ArrayList; $seen = @{}; $i = 0
+    foreach ($m in @($list)) {
+        $id = ''; $when = [double]0
+        if ($m -is [System.Collections.IDictionary]) {
+            $id = [string]$m['id']; if (-not $id) { $id = [string]$m['name'] }
+            $c = $m['created']; if ($null -eq $c) { $c = $m['created_at'] }
+            if ($c -is [string]) { $d = [datetime]::MinValue; if ([datetime]::TryParse($c, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal, [ref]$d)) { $when = ($d - [datetime]'1970-01-01').TotalSeconds } }
+            elseif ($null -ne $c) { try { $when = [double]$c } catch { $when = [double]0 } }
+        } elseif ($m -is [string]) { $id = $m }
+        $id = $id -replace '^models/', ''
+        if ($id -notmatch '^[A-Za-z0-9._:/@-]{1,120}$' -or $seen.ContainsKey($id)) { continue }
+        $seen[$id] = 1
+        [void]$rows.Add(@{ id = $id; when = $when; i = $i }); $i++
+    }
+    if (-not $rows.Count) { throw 'The AI address gave no model names. Type the model name as the company lists it.' }
+    $dated = @($rows | ForEach-Object { $_.when } | Sort-Object -Unique).Count -gt 1
+    $sorted = if ($dated) { @($rows | Sort-Object @{ Expression = { $_.when }; Descending = $true }, @{ Expression = { $_.i } }) } else { @($rows) }
+    return , @($sorted | Select-Object -First 400 | ForEach-Object { [string]$_.id })
+}
+function Get-VdAiModels($Cfg) {
+    $req = New-VdAiModelsRequest $Cfg
+    $r = & $script:VdAiCall $req.uri $req.headers '' ([string]$Cfg.General.ProxyUrl) 30 'GET'
+    if (-not $r['ok']) {
+        if ([string]$r['error'] -match '\(404\)') { throw 'This address gives no list of models. Type the model name as the company lists it.' }
+        throw [string]$r['error']
+    }
+    return , (ConvertFrom-VdAiModels ([string]$r['text']))
 }
 
 # The Test button in Settings: one short question, to prove the address, the key and the model.

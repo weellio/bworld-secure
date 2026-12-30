@@ -133,6 +133,7 @@ def security_checks():
         ('the saved plans file is not served', 'GET', '/data/ai-notes.json', {'Sec-Fetch-Site': 'same-origin'}, None, 'localhost', 404),
         ('another website cannot make this server read a website', 'POST', '/api/brand', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{"from":"website","url":"https://www.contoso.com"}', 'localhost', 403),
         ('GET cannot ask for branding', 'GET', '/api/brand', {}, None, 'localhost', 405),
+        ('GET cannot ask for the AI models', 'GET', '/api/aimodels', {}, None, 'localhost', 405),
         ('preflight from another origin', 'OPTIONS', '/api/run', {'Origin': 'https://evil.example'}, None, 'localhost', 403),
         ('POST without the app header', 'POST', '/api/settings', {'Content-Type': 'text/plain'}, '{}', 'localhost', 400),
         ('POST from another origin', 'POST', '/api/run', {'Origin': 'https://evil.example', 'X-BworldSecure': '1'}, '{}', 'localhost', 403),
@@ -1416,6 +1417,18 @@ def page_checks(p):
     check('picking Anthropic sets the kind to Claude and keeps the address', pg.input_value('#cfg-Ai-Provider') == 'Anthropic' and pg.input_value('#cfg-Ai-Address') == 'https://generativelanguage.googleapis.com/v1beta/openai')
     pg.select_option('#aiPreset', 'deepseek')
     check('picking DeepSeek sets the kind back and fills in its address', pg.input_value('#cfg-Ai-Provider') == 'Compatible' and pg.input_value('#cfg-Ai-Address') == 'https://api.deepseek.com/v1')
+    pg.route('**/api/aimodels', lambda r: r.fulfill(status=200, content_type='application/json', body=json.dumps({'ok': True, 'models': ['demo-model-2', 'demo-model-1']})))
+    pg.click('#aiModels')
+    pg.wait_for_selector('#aiModelPick')
+    pg.select_option('#aiModelPick', 'demo-model-2')
+    check('Show the models lists the models, and picking one fills in the model name', pg.input_value('#cfg-Ai-Model') == 'demo-model-2' and pg.evaluate("() => document.querySelectorAll('#aiModelPick option').length") == 3)
+    pg.unroute('**/api/aimodels')
+    pg.fill('#cfg-Ai-Model', '')
+    pg.select_option('#aiPreset', 'ollama')
+    pg.fill('#cfg-Ai-Address', 'http://localhost:9/v1')
+    pg.click('#aiModels')
+    pg.wait_for_selector('#aiModelList .result.bad', timeout=45000)
+    check('an address that does not answer gives a plain error', 'No connection' in pg.inner_text('#aiModelList') or 'No answer' in pg.inner_text('#aiModelList'))
     pg.evaluate("(a) => { document.querySelector('#cfg-Ai-Provider').value = a[0]; document.querySelector('#cfg-Ai-Address').value = a[1]; document.querySelector('#aiPreset').value = a[2]; }", ai0)
     check('This computer settings are present, and it is off until someone ticks it', pg.query_selector('#cfg-Local-Enabled') is not None and pg.query_selector('#cfg-Local-CheckUpdates') is not None and pg.query_selector('[data-test="local"]') is not None and not pg.is_checked('#cfg-Local-Enabled'))
     check('branding settings are present', all(pg.query_selector(s) is not None for s in ['#cfg-Report-Logo-file', '#cfg-Report-Color', '#cfg-Report-Color-pick', '#cfg-Report-Accent', '#cfg-Report-Font', '#cfg-Report-Voice', '#cfg-Report-Website', '#brLogo', '#brSite', '#brRead', '#brGuide']))

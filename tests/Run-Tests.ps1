@@ -1084,6 +1084,23 @@ $threw = ''; try { [void](Get-VdAiReplyText 'Compatible' '{"choices":[{"finish_r
 Assert-True  'a cut-off answer is reported' ($threw -match 'cut off')
 $threw = ''; try { [void](Get-VdAiReplyText 'Compatible' '<html>login</html>') } catch { $threw = $_.Exception.Message }
 Assert-True  'an answer that is not JSON is reported' ($threw -match 'JSON')
+$am = ConvertFrom-VdAiModels '{"object":"list","data":[{"id":"old-model","created":100},{"id":"new-model","created":300},{"id":"bad name!","created":400},{"id":"mid-model","created":200},{"id":"new-model","created":300}]}'
+Assert-Equal 'the model list is the newest first, without bad names and doubles' 'new-model,mid-model,old-model' ($am -join ',')
+$am = ConvertFrom-VdAiModels '{"data":[{"id":"models/b-model"},{"id":"models/a-model"}]}'
+Assert-Equal 'a model list with no dates keeps its order, and loses the models/ prefix' 'b-model,a-model' ($am -join ',')
+$am = ConvertFrom-VdAiModels '[{"id":"x-1","created":5},{"id":"x-2","created":9}]'
+Assert-Equal 'a model list that is a plain array is read' 'x-2,x-1' ($am -join ',')
+$am = ConvertFrom-VdAiModels '{"data":[{"id":"c-old","created_at":"2025-02-01T00:00:00Z"},{"id":"c-new","created_at":"2026-02-01T00:00:00Z"}]}'
+Assert-Equal 'a model list with dates as text is the newest first' 'c-new,c-old' ($am -join ',')
+$threw = ''; try { [void](ConvertFrom-VdAiModels '{"data":[]}') } catch { $threw = $_.Exception.Message }
+Assert-True  'an empty model list is reported' ($threw -match 'no model names')
+$ac.Ai.Provider = 'Compatible'; $ac.Ai.ApiKey = ''; $ac.Ai.Model = ''; $ac.Ai.Address = 'http://localhost:11434/v1/'
+$mq = New-VdAiModelsRequest $ac
+Assert-Equal 'the model list of a local address, with no model name set' 'http://localhost:11434/v1/models' $mq.uri
+$ac.Ai.Provider = 'Anthropic'
+$threw = ''; try { [void](New-VdAiModelsRequest $ac) } catch { $threw = $_.Exception.Message }
+Assert-True  'the model list of Claude needs a key' ($threw -match 'key')
+$ac.Ai.Provider = 'Compatible'; $ac.Ai.Model = 'llama3.1'
 
 $pj = ConvertFrom-VdAiJson ('Here you go:' + "`n" + '```json' + "`n" + '{"summary":"S","steps":["one","two"],"restart":"Yes, after install","workaround":"","watch":"W","extra":"dropped"}' + "`n" + '```')
 $pl = ConvertTo-VdAiPlan $pj
@@ -1250,7 +1267,7 @@ Assert-Equal 'a group name of only spaces counts as not set' 'none' (Get-VdRole 
 foreach ($p in '/', '/app.js', '/app.css', '/data/latest.js', '/data/history.js', '/api/whoami', '/api/status', '/api/settings', '/api/accepted', '/api/events', '/api/code', '/api/code/libs', '/api/livescan') {
     Assert-True "a viewer may read $p" (Test-VdViewerRoute 'GET' $p)
 }
-foreach ($p in '/api/ai', '/api/log', '/api/certs', '/api/apistatus', '/api/apikeys', '/api/apimask', '/api/apibridge', '/api/apicert', '/api/test', '/api/run', '/api/update/check', '/config.json') {
+foreach ($p in '/api/ai', '/api/log', '/api/certs', '/api/apistatus', '/api/apikeys', '/api/apimask', '/api/apibridge', '/api/apicert', '/api/aimodels', '/api/test', '/api/run', '/api/update/check', '/config.json') {
     Assert-True "a viewer may not read $p" (-not (Test-VdViewerRoute 'GET' $p))
 }
 foreach ($p in '/api/settings', '/api/accepted', '/api/events', '/api/livescan', '/api/run', '/api/ai', '/api/schedule', '/api/update/install') {

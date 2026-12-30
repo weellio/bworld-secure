@@ -3083,7 +3083,7 @@ ${body}
       { k: 'Enabled', label: 'Switch on AI help', type: 'bool', help: 'Adds a Plan and a Runbook to each Fix first action and each vulnerability page, written by the AI model below from what the last run found. The plan is for the managers who approve the change. The runbook is for the technicians. Sent: the product, the installed and fixed versions, the device counts and the public facts of the CVEs. Never sent: a device name, a user name or a serial number.' },
       { k: 'Provider', label: 'AI model from', type: 'select', options: [['Compatible', 'Local or OpenAI-type address'], ['Anthropic', 'Claude (Anthropic)']], help: 'Set by the company you pick above. OpenAI, Gemini, DeepSeek, Grok and most others use the OpenAI-type address.' },
       { k: 'Address', label: 'Address', type: 'text', help: 'Filled in when you pick a company above. Not used for Claude. You can type any other OpenAI-type address.' },
-      { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows, as the company lists it. Leave it empty for Claude to use claude-opus-5-5.' },
+      { k: 'Model', label: 'Model name', type: 'text', help: 'The name that the address knows. Select Show the models below to pick one. Leave it empty for Claude to use claude-opus-5-5.' },
       { k: 'ApiKey', label: 'Key', type: 'secret', help: 'The key from the company you picked. Leave it empty for a local model that needs no key.' },
     ], tests: [['ai', 'Test the AI model']] },
     { sec: 'Siem', title: 'Send alerts to a SIEM', fields: [
@@ -3271,9 +3271,10 @@ ${body}
       <div class="form"><label for="brGuide">Brand guide</label><textarea id="brGuide" rows="4" spellcheck="false" placeholder="Paste the text of your brand guide: the colors, the font and how you write."></textarea>
       <div class="help">The AI model of Settings &gt; AI help reads this text and fills in the colors, the font and the voice. The text is sent to that model, and it is not saved.</div></div>
       <div class="actions"><button class="ghost" id="brRead" type="button">Read the brand guide with the AI model</button></div><div class="result" id="res-Brand" aria-live="polite"></div>`;
+    const aiExtra = '<div class="actions"><button class="ghost" id="aiModels" type="button">Show the models</button></div><div class="help">Asks the address above for its list of models, with the key. Nothing of a run is sent. Pick one to fill in the model name.</div><div id="aiModelList" aria-live="polite"></div>';
     const aiPre = `<label for="aiPreset">AI company</label><select id="aiPreset"><option value="">Other, or keep what is set</option>${AI_PRESETS.map((p) => `<option value="${p[0]}">${esc(p[1])}</option>`).join('')}</select><div class="help" id="aiPresetNote" aria-live="polite"></div>`;
     const sections = SCHEMA.map((s) => `<div class="card" data-fold="${s.sec}"><div class="card-head"><h2>${esc(s.title)}</h2>${s.fields.some((f) => f.k === 'Enabled' && f.type === 'bool') ? `<span class="onoff" data-onoff="${s.sec}"></span>` : ''}</div><div class="form">${s.fields.map((f, i) => field(s.sec, f) + (s.sec === 'Ai' && i === 0 ? aiPre : '')).join('')}</div>
-      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}${s.sec === 'Report' ? brandExtra : ''}</div>`).join('');
+      ${s.tests.length ? `<div class="actions">${s.tests.map(([t, l]) => `<button class="ghost" data-test="${t}" type="button">${esc(l)}</button>`).join('')}</div><div class="result" id="res-${s.sec}"></div>` : ''}${s.update ? updActions : ''}${s.sec === 'Azure' ? azureExtra : ''}${s.sec === 'Ai' ? aiExtra : ''}${s.sec === 'Report' ? brandExtra : ''}</div>`).join('');
     view.innerHTML = `
       <div class="actions fold-all"><button class="ghost small" id="foldOpen" type="button">Open all</button><button class="ghost small" id="foldShut" type="button">Close all</button></div>
       <div class="settings">
@@ -3338,6 +3339,20 @@ ${body}
       b.disabled = false;
       out.className = 'result ' + (r.ok ? 'ok' : 'bad'); out.textContent = r.ok ? r.message : `Failed: ${r.error}`;
     }));
+    $('#aiModels').addEventListener('click', async () => {
+      const box = $('#aiModelList'), btn = $('#aiModels'); box.innerHTML = '<div class="muted">Reading...</div>'; btn.disabled = true;
+      // The list needs the address and the key only, so an empty model name must not stop it.
+      const cfg = formValues(); if (cfg.Ai) cfg.Ai.Enabled = false;
+      const r = await api('api/aimodels', { config: cfg });
+      btn.disabled = false;
+      if (!r || !r.ok) { box.innerHTML = `<div class="result bad">${esc((r && r.error) || 'The models could not be read.')}</div>`; return; }
+      box.innerHTML = `<div class="form"><label for="aiModelPick">Models</label><select id="aiModelPick"><option value="">Pick one of ${fmt(r.models.length)} models</option>${r.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}</select></div>`;
+      $('#aiModelPick').addEventListener('change', (e) => {
+        if (!e.target.value) return;
+        $('#cfg-Ai-Model').value = e.target.value;
+        $('#saveRes').textContent = 'The model name is filled in. Select Test the AI model, then Save settings.';
+      });
+    });
     $('#certFind').addEventListener('click', async () => {
       const box = $('#certList'); box.innerHTML = '<div class="muted">Reading...</div>';
       const r = await api('api/certs');

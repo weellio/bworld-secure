@@ -363,8 +363,8 @@ function Invoke-VdRoute($Ctx, $Cfg) {
     # 4. Reads use GET. Anything that changes something uses POST with the app's own header.
     if ($method -notin 'GET', 'POST') { Send-VdError $Ctx 405 'Method not allowed.'; return }
     if ($method -eq 'POST' -and $req.Headers['X-BworldSecure'] -ne '1') { Send-VdError $Ctx 400 'Missing request header.'; return }
-    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
-    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|follow|events|apikeys|livescan|livechecks|ai|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'POST' -and $path -match '^/api/(test|run|schedule|pagetask|sign|update/\w+|apikeys|brand|aimodels)$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
+    if ($method -ne 'GET' -and $path -notmatch '^/api/(settings|test|run|schedule|pagetask|sign|accepted|follow|events|apikeys|livescan|livechecks|ai|aimodels|brand|update/(check|install|undo))$') { Send-VdError $Ctx 405 'Method not allowed.'; return }
 
     # 5. Who is asking. Administrators do everything. Viewers only read. Everyone else gets nothing.
     $who = Get-VdCaller $Ctx $Cfg
@@ -417,6 +417,14 @@ function Invoke-VdRoute($Ctx, $Cfg) {
             $m = Merge-VdPostedConfig $Cfg $body['config']
             if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
             try { Send-VdJson $Ctx 200 @{ ok = $true; message = (Invoke-VdTest ([string]$body['target']) $m.cfg) } }
+            catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
+            return
+        }
+        '^/api/aimodels$' {
+            # Asks the AI address of the form for its list of models. It sends the key and nothing of a run. It saves nothing.
+            $m = Merge-VdPostedConfig $Cfg (Read-VdBody $Ctx)['config']
+            if ($m.errors.Count) { Send-VdJson $Ctx 400 @{ ok = $false; error = ($m.errors -join ' ') }; return }
+            try { Send-VdJson $Ctx 200 @{ ok = $true; models = @(Get-VdAiModels $m.cfg) } }
             catch { Send-VdJson $Ctx 200 @{ ok = $false; error = $_.Exception.Message } }
             return
         }

@@ -716,7 +716,7 @@ The order is: run, pick, plan, runbook. The run finds what is wrong. You pick wh
 
 ### AI companies
 
-Pick a company under **AI company** in **Settings > AI help**. The address is filled in. Then type the model name and the key, and select **Test the AI model**.
+Pick a company under **AI company** in **Settings > AI help**. The address is filled in. Then type the key, select **Show the models** to pick a model, and select **Test the AI model**.
 
 | Company | Address that is filled in | Key |
 |---|---|---|
@@ -737,7 +737,8 @@ Pick a company under **AI company** in **Settings > AI help**. The address is fi
 | Fireworks AI | `https://api.fireworks.ai/inference/v1` | From Fireworks AI |
 | OpenRouter | `https://openrouter.ai/api/v1` | From OpenRouter. One key reaches many companies. |
 
-- **Model name:** type it as the company lists it. Model names change often, so Bworld Secure does not fill one in.
+- **Model name:** select **Show the models**. Bworld Secure asks the company for its list, the newest first when the company gives dates. Pick one to fill in the name. Fill in the key first, because most companies only answer with a key.
+- **No list:** a few companies give no list. Then type the model name as the company lists it.
 - **Azure OpenAI:** replace `YOUR-RESOURCE` with the name of your resource. The model name is the name of your deployment.
 - **Another company:** pick **Other**, and type its OpenAI-type address. The address must end before `/chat/completions`.
 - **What each company gets** is the same for all of them. See [What goes to the AI model](#what-goes-to-the-ai-model). Each company has its own rules for how long it keeps a request. Check them before you pick a cloud model.

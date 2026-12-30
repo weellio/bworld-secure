@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.37.1
+
+- **Show the models.** **Settings > AI help** has a new button. It asks the AI address for its list of models, the newest first when the company gives dates. Pick one to fill in the model name.
+- The request holds the key and nothing of a run. It works before AI help is switched on.
+
 ## 1.37.0
 
 - **Pick your AI company in Settings.** **Settings > AI help** has a new list, **AI company**. It fills in the address for Ollama, LM Studio, Anthropic, OpenAI, Azure OpenAI, Google Gemini, DeepSeek, xAI Grok, Mistral, Cohere, Perplexity, Groq, Cerebras, Together AI, Fireworks AI and OpenRouter.
