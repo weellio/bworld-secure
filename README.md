@@ -116,7 +116,7 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 ## How matching works
 
 - **Windows:** the device build (for example `10.0.26100.7019`) is compared with the fixed build Microsoft lists for each CVE. A build Microsoft no longer lists is shown as an unsupported version.
-- **Patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported. The exact number of months is on the Groups tab. See [Months behind](#months-behind).
+- **OS patch status:** up to date, 1 month behind, 2+ months behind, unsupported version, or not reported. The exact number of months is on the Groups tab. See [Months behind](#months-behind).
 - **Apps:** installed app names are matched to NVD product names strictly. A version inside the vulnerable range is a match. A product with no version to compare is a possible match. Possible matches are listed on the **Possible** tab for a check by hand. They are not counted as vulnerable, unless **Include possible matches** is ticked.
 - **New CVEs:** NVD names the affected product days or weeks after a CVE is published. Until then the CVE is matched from its CVE.org record, which names the product and versions on the first day. Only a product with a version to compare is used. The CVE page then shows **Matched with: CVE.org product data**. Switch it off in **Settings > General**.
 - **SCCM missing updates:** updates SCCM reports as required are matched to Microsoft CVEs. This finds Office, .NET, SQL and Exchange fixes.
@@ -388,6 +388,7 @@ To keep an accepted risk longer, select **Change the end date** on the CVE page,
 A list is only useful if you can prove each line. Bworld Secure shows the record behind every match.
 
 - **On a CVE page**, the device list has the column **Found as**. It shows the software and version found on each device. **Export CSV** adds **Reported by** and **Matched to**.
+- **A device can show Up to date and still be on a CVE list.** **OS patch status** covers the operating system only. The device is listed for the software in **Found as**, such as an old .NET runtime or a browser. That software needs its own update. The CVE page says how many devices this applies to.
 - **In the device panel**, each fix has **Why this device is listed**. Select it to see the record.
 
 ![The device panel with Why this device is listed open. Demo data.](docs/img/why-listed.png)

@@ -388,7 +388,7 @@
       type: { h: 'Type', td: t('nowrap', (d) => esc(typeOf(d))) },
       os: { h: 'OS', td: t('', (d) => esc(d.osLabel)) },
       b: { h: 'Build or version', td: t('mono nowrap', (d) => esc(d.b)) },
-      patch: { h: 'Patch status', td: t('', (d) => statusHtml(d.status)) },
+      patch: { h: 'OS patch status', title: 'The operating system only. For Windows: the build against the latest monthly update. It does not cover other software.', td: t('', (d) => statusHtml(d.status)) },
       mb: { h: 'Months behind', num: true, title: 'Monthly Windows updates the device misses', td: t('num', (d) => esc(behindShort(d)) || '-') },
       m: { h: 'Model', td: t('', (d) => esc(d.m)) },
       sn: { h: 'Serial', td: t('mono', (d) => esc(d.sn)) },
@@ -740,7 +740,7 @@
   const MEASURES = [
     { k: 'src', label: 'Source', val: (d) => [srcLabel(d)] },
     { k: 'os', label: 'OS and build', val: (d) => [d.osLabel] },
-    { k: 'patch', label: 'Patch status', val: (d) => [(STATUS[d.status] || STATUS.none).label], order: Object.values(STATUS).map((s) => s.label) },
+    { k: 'patch', label: 'OS patch status', val: (d) => [(STATUS[d.status] || STATUS.none).label], order: Object.values(STATUS).map((s) => s.label) },
     { k: 'model', label: 'Model', val: (d) => [d.m || 'Unknown'] },
     { k: 'seen', label: 'Last seen', val: (d) => [seenBucket(d)], order: ['Today', '1 to 7 days', '8 to 30 days', 'Over 30 days', 'Unknown'] },
     { k: 'user', label: 'Primary user', val: (d) => [d.u || 'None'] },
@@ -1328,6 +1328,8 @@
     Object.assign(get, devGets((r) => r.d), { found: (r) => r.f, ev: evText });
     const [sk, sd] = state.sort.cvedev; sortRows(rows, sk, sd, get);
     const shown = rows.slice(0, state.limit.cvedev);
+    // Devices with a current operating system that are listed for other software.
+    const osOk = rows.filter((r) => r.d.status === 'current' && !r.gs.some((gi) => M.groups[gi].k === 'os')).length;
     const cols = devCols((r) => r.d, [{ k: 'ev', h: 'Found as', title: 'The software and version that put the device on this list', td: (r) => `<td>${esc(evText(r))}</td>` }, { k: 'found', h: 'Found by', td: (r) => `<td class="nowrap">${esc(FOUND[r.f])}</td>` }],
       ['n', 'src', 'os', 'b', 'ev', 'patch', 'm', 'seen', 'u', 'site', 'dept', 'found']);
     const chips = Object.keys(filt).map((k) => `<button class="ghost" data-clear="${k}" type="button">${esc(MEASURES.find((m) => m.k === k).label)}: ${esc(filt[k])} &#10005;</button>`).join(' ');
@@ -1363,6 +1365,7 @@
       <div class="grid cols-3">${cards}</div>
       <div class="card" style="margin-top:16px">
         <div class="card-head"><h2>Devices</h2><span class="sub">${fmt(rows.length)} devices</span><span class="spacer"></span>${colsBtn('cvedev')} ${copyBtn('cCopy')} ${liveBtn('cLive')} ${checksBtn('cChecks')} <button class="ghost" id="cExport" type="button">Export CSV</button> <button class="ghost" id="cEvid" type="button" title="A document with this CVE, its dates, the accepted risk and the record behind each device">Evidence (HTML)</button></div>
+        ${osOk ? `<div class="banner info" id="cveOsNote" style="margin:0 0 12px"><div><b>${fmt(osOk)} of these ${osOk === 1 ? 'devices shows' : 'devices show'} Up to date.</b> OS patch status covers the operating system only. ${osOk === 1 ? 'The device is' : 'The devices are'} listed for the software in the <b>Found as</b> column, which needs its own update.</div></div>` : ''}
         ${tableHtml('cvedev', cols, shown, (r) => `data-dev="${r.d.i}"`, 'No devices match.')}
         ${moreHtml('cvedev', shown.length, rows.length)}
       </div>`;
@@ -1383,7 +1386,7 @@
     resultsWire(v, view);
     aiWire({ key: v.id, ask: { cve: v.id }, name: v.id, title: v.t || '', file: v.id, n: AGG.count[v.i] || 0 }, $('#aiBox', view));
     $('#cExport', view).addEventListener('click', () => csvDownload(`${v.id}-devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Found as', 'Reported by', 'Matched to'],
+      ['Device', 'Source', 'OS', 'Build or version', 'OS patch status', 'Model', 'Last seen', 'Primary user', 'Site', 'Department', 'SCCM collections', 'Found by', 'Serial', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Found as', 'Reported by', 'Matched to'],
       rows.map((r) => { const es = r.gs.map((gi) => evOf(r.d, M.groups[gi])); const uniq = (f) => [...new Set(es.map(f))].join('; ');
         return [r.d.n, srcLabel(r.d), r.d.osLabel, r.d.b, (STATUS[r.d.status] || STATUS.none).label, r.d.m, r.d.ls, r.d.u, r.d.site, r.d.dept, r.d.coll.join('; '), FOUND[r.f], r.d.sn, r.d.own, r.d.ttl, r.d.ofc, r.d.mgr, r.d.ou, evText(r), uniq((e) => e.from), uniq((e) => e.to)]; })));
     $('#cEvid', view).addEventListener('click', async () => {
@@ -1684,7 +1687,7 @@
     if ($('#dChecks', view)) $('#dChecks', view).addEventListener('click', () => checksOpen(rows.map((d) => d.n)));
     $('#dCopy', view).addEventListener('click', () => copyNames(rows.map((d) => d.n), $('#dCopyMsg', view)));
     $('#dExport', view).addEventListener('click', () => csvDownload(`devices-${today}.csv`,
-      ['Device', 'Source', 'OS', 'Build or version', 'Patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Months behind', 'End of support'],
+      ['Device', 'Source', 'OS', 'Build or version', 'OS patch status', 'CVEs', 'Known exploited', 'Critical', 'Priority', 'Last seen', 'Primary user', 'Site', 'Department', 'Model', 'Serial', 'SCCM collections', 'Owner', 'Job title', 'Office', 'Manager', 'OU', 'Months behind', 'End of support'],
       rows.map((d) => { const s = S[d.i]; return [d.n, srcLabel(d), d.osLabel, d.b, (STATUS[d.status] || STATUS.none).label, s.n, s.kev, s.crit, s.risk, d.ls, d.u, d.site, d.dept, d.m, d.sn, d.coll.join('; '), d.own, d.ttl, d.ofc, d.mgr, d.ou, behindShort(d), d.e.map((i) => M.eol[i]).filter(Boolean).map((it) => `${it.l} ${it.e === 'ended' ? 'ended' : it.e}`).join('; ')]; })));
   }
 
@@ -1721,7 +1724,7 @@
     const dr = $('#drawer');
     dr.innerHTML = `<div class="drawer-head"><div><h2>${esc(d.n)}</h2><div class="muted">${esc(srcLabel(d))}</div></div><button class="ghost close" type="button">Close</button></div>
       <dl class="kv">
-        <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>Patch status</dt><dd>${statusHtml(d.status)}${d.mb ? ` <span class="muted">${esc(behindText(d))}</span>` : ''}</dd>
+        <dt>OS</dt><dd>${esc(d.osLabel)} <span class="mono">${esc(d.b)}</span></dd><dt>OS patch status</dt><dd>${statusHtml(d.status)}${d.mb ? ` <span class="muted">${esc(behindText(d))}</span>` : ''}</dd>
         ${eolDeviceHtml(d)}
         <dt>Model</dt><dd>${esc(d.m) || '-'}</dd><dt>Serial</dt><dd>${esc(d.sn) || '-'}</dd><dt>Primary user</dt><dd>${esc(d.u) || '-'}</dd>
         ${d.own ? `<dt>Owner</dt><dd>${esc(d.own)}${d.ttl ? `<span class="muted">, ${esc(d.ttl)}</span>` : ''}</dd>` : ''}
@@ -2192,7 +2195,7 @@
     const lists = {
       notDefender: { label: 'Computers not in Defender', help: 'Windows, macOS and Linux devices in SCCM or Intune with no matching Defender machine. Check Defender onboarding.', test: (d) => (d.pl === 'Windows' || d.pl === 'macOS' || d.pl === 'Linux') && (d.src.includes('sccm') || d.src.includes('intune')) && !d.src.includes('defender') },
       defOnly: { label: 'In Defender only', help: 'Defender sees these machines, but SCCM and Intune do not manage them.', test: (d) => d.src.length === 1 && d.src[0] === 'defender' },
-      noPatch: { label: 'Patch level not reported', help: 'Windows devices with no full build number. Patch status cannot be checked.', test: (d) => d.status === 'unknown' },
+      noPatch: { label: 'Patch level not reported', help: 'Windows devices with no full build number. OS patch status cannot be checked.', test: (d) => d.status === 'unknown' },
       unsupported: { label: 'Unsupported Windows version', help: 'Windows versions that no longer get monthly security updates.', test: (d) => d.status === 'unsupported' },
       stale: { label: `Not seen in ${D.meta.staleDays} days`, help: 'Hidden from other views unless the stale filter is on.', test: (d) => d.stale, ignoreMask: true },
     };

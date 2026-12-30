@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.36.2
+
+- **Patch status is now named OS patch status**, in the device lists, the device panel and the CSV files. It covers the operating system only.
+- **A CVE page says when devices show Up to date but are listed for other software.** The note names the **Found as** column, which shows the software that needs its own update.
+
 ## 1.36.1
 
 - **The Live check now uses the list of devices that hung.** A device where WMI hung in an earlier run is not asked. It shows as **Not asked**, and counts under **No answer**.

@@ -1371,6 +1371,24 @@ def page_checks(p):
         pg.wait_for_function("(c) => document.querySelector('#view').innerText.includes(c)", arg=nv)
         check('a CVE matched with NVD does not say CVE.org', 'CVE.org product data' not in pg.inner_text('#view'))
 
+    print('\nOS patch status')
+    cand = pg.evaluate("() => { const out = []; for (const g of window.VULNDASH.groups || []) if (g.k !== 'os') for (const c of g.c || []) if (!out.includes(c)) out.push(c); return out.slice(0, 40); }")
+    note = ''
+    for c in cand:
+        pg.evaluate("(h) => { location.hash = h; }", '#/cve/' + c)
+        pg.wait_for_function("(c) => document.querySelector('#view h2') && document.querySelector('#view h2').innerText.includes(c)", arg=c)
+        if pg.query_selector('#cveOsNote'):
+            note = pg.inner_text('#cveOsNote')
+            break
+    check('a CVE page says when up to date devices are listed for other software', 'Up to date' in note and 'Found as' in note)
+    if note:
+        n = int(note.split(' ')[0].replace(',', ''))
+        rows = pg.evaluate("() => Array.from(document.querySelectorAll('#view tr[data-dev]')).filter((tr) => tr.innerText.includes('Up to date')).length")
+        check('the count is the up to date devices in the list (%d)' % n, n >= 1 and (rows == n or rows == 200 or n > rows))
+        check('the column is named OS patch status', 'OS patch status' in pg.inner_text('#view table thead'))
+    pg.goto(BASE, wait_until='domcontentloaded', timeout=10000)
+    pg.wait_for_selector('#vulnList tr[data-cve]')
+
     print('\nSettings')
     pg.goto(BASE + '#/settings', wait_until='domcontentloaded')
     pg.wait_for_selector('#schedEvery')
