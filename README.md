@@ -589,7 +589,7 @@ With demo data the devices do not exist, so the answers are made up. The page sa
 
 Ask a list of devices your own questions. The server asks each device directly and shows the answers in one table.
 
-![The Custom checks tab: computer names, two check sets, and a table with Pass or Fail for each check. One row is open. Demo data.](docs/img/custom-checks.png)
+![The Custom checks tab: computer names, three check sets, and a table with Pass or Fail for each check. One row is open. Demo data.](docs/img/custom-checks.png)
 
 1. Open **Settings > Live check**, tick **Switch on the live check** and select **Save**.
 2. Open the **Custom checks** tab.
@@ -634,6 +634,8 @@ Three example sets come with Bworld Secure: **Patch health**, **SCCM client** an
 | No Teams Machine-Wide Installer | `C:\Program Files (x86)\Teams Installer\Teams.exe` | The installer is still there. It puts classic Teams back for each new user. |
 
 The steps to remove both are in **Fix first**, under **Remove Microsoft Teams Classic** and **Get the fix**.
+
+![A run of the check set Classic Teams leftovers on 15 devices. Each device has Pass or Fail for the two checks. One row is open and lists the two user profiles that still hold classic Teams. Demo data.](docs/img/custom-checks-teams.png)
 
 **A `*` in a path** works in one place only, in a file check: `C:\Users\*\` stands for every user profile. **Must not exist** passes when no profile has the path.
 

@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.39.1
+
+- **Pictures** of the check set **Classic Teams leftovers** in the README.
+- Demo data: a file that must not exist is now missing on most demo devices, so a demo run of the set shows Pass and Fail.
+
 ## 1.39.0
 
 - **A check set that finds classic Teams leftovers.** **Custom checks** has a new set, **Classic Teams leftovers**. It looks for classic Teams in every user profile of a device, and for Teams Machine-Wide Installer. Each device gets Pass or Fail. Open a row to see the profiles.

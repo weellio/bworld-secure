@@ -516,7 +516,7 @@ function New-VdCheckDemoFacts([string]$Name, $Checks) {
                         $x.found = $n -gt 0; $x.cmp = [string]$n
                         $x.val = if ($n) { "In $n of $tot profiles" } else { "In none of $tot profiles" }
                         $x.rows = @(for ($i = 1; $i -le $n; $i++) { "c:\users\demo.user$i\$($Matches[1]) (file)" })
-                    } elseif ($g -lt 10) { $x.found = $false; $x.val = 'Not found' } else { $x.val = "5.00.$(9000 + ($h % 130)).1000"; $x.cmp = $x.val; $x.rows = @("Version: $($x.val)", "Size: $(200000 + $h) bytes", 'Changed: 2026-11-12 08:14:00') }
+                    } elseif ($g -lt 10 -or ([string]$c.op -eq 'missing' -and $g -lt 80)) { $x.found = $false; $x.val = 'Not found' } else { $x.val = "5.00.$(9000 + ($h % 130)).1000"; $x.cmp = $x.val; $x.rows = @("Version: $($x.val)", "Size: $(200000 + $h) bytes", 'Changed: 2026-11-12 08:14:00') }
                 }
                 'svc' { $x.val = if ($g -lt 20) { 'Stopped' } else { 'Running' }; $x.cmp = $x.val; $x.rows = @("Name: $($c.name)", 'Start type: Auto', 'Runs as: LocalSystem') }
                 'wmi' { $v = [string](([long]($h % 90) + 2) * 1073741824); $x.val = $v; $x.cmp = $v; $x.rows = @("$(@($c.props)[0])=$v") }
