@@ -2,6 +2,10 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.40.1
+
+- **Help** has a table of the menu groups: what each group is for, with a link to each of its tabs. A viewer sees only the groups a viewer has.
+
 ## 1.40.0
 
 - **The menu has five groups.** The 15 tabs are sorted by job, with the group name above each set: **Find** (Vulnerabilities, Possible, Alerts, Code), **Fix** (Fix first, Report), **Inventory** (Devices, Products, Groups, Coverage), **Ask devices** (Live check, Custom checks) and **Setup** (Settings, API, Help). Every tab is still one click away. The group of the open tab is colored.

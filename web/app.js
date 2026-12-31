@@ -4506,6 +4506,10 @@ ${body}
     ['Network error', 'This server could not reach Microsoft.', 'Check the proxy in Settings > General. Check that the firewall allows the hosts in the request.', 'Network team'],
   ];
   // Help: how to use the page, and who can open it. A viewer gets the steps a viewer can do.
+  // What each menu group is for. The keys are those of TAB_GROUPS.
+  const HELP_GROUP_USE = { find: 'See what is wrong', fix: 'Decide what to do first, and report it', inv: 'Look up devices and products', ask: 'Get an answer from the devices now', setup: 'Set up the tool and get help' };
+  // One row for each menu group that this role has, with a link to each of its tabs.
+  const helpMenuRows = () => TAB_GROUPS.map(([g, name]) => { const mine = TABS.filter((t) => t[2] === g); return mine.length ? `<tr><td><b>${name}</b></td><td>${HELP_GROUP_USE[g]}</td><td>${mine.map((t) => `<a href="#/${t[0]}">${t[1]}</a>`).join(', ')}</td></tr>` : ''; }).join('');
   const HELP_USE_ADMIN = [
     ['1. Scan', '<a href="#/settings">Settings</a> &gt; Data collection', 'Select <b>Run now</b>, or turn on the scheduled run. Each run reads the feeds and your devices again.'],
     ['2. Look', '<a href="#/vulns">Vulnerabilities</a>', 'Filter by product, severity or known exploited. Select a device count to see the devices.'],
@@ -4593,6 +4597,9 @@ ${body}
           <div class="card-head"><h2>How to use Bworld Secure</h2><span class="sub">${viewer ? 'What you can do here, from the top.' : 'One pass, from the scan to the fix.'}</span></div>
           <div class="table-wrap"><table class="data" id="helpUseSteps"><thead><tr><th>Step</th><th>Where</th><th>What you do</th></tr></thead><tbody>${rows3(viewer ? HELP_USE_VIEWER : HELP_USE_ADMIN)}</tbody></table></div>
           ${viewer ? '' : '<p class="muted">Steps 4 and 5 need <a href="#/settings">Settings</a> &gt; AI help. Step 6 needs <a href="#/settings">Settings</a> &gt; Live check. Both are off until you turn them on.</p>'}
+          <h3 style="margin-top:14px">The menu</h3>
+          <p class="muted">The tabs at the top stand in groups. The name of the group is above its tabs.</p>
+          <div class="table-wrap"><table class="data" id="helpMenu"><thead><tr><th>Group</th><th>Use it to</th><th>Tabs</th></tr></thead><tbody>${helpMenuRows()}</tbody></table></div>
           <h3 style="margin-top:14px">More things to do</h3>
           <div class="table-wrap"><table class="data" id="helpMore"><thead><tr><th>I want to</th><th>Go to</th></tr></thead><tbody>${rows2(viewer ? HELP_MORE_VIEWER : HELP_MORE_ADMIN)}</tbody></table></div>
         </div>
