@@ -126,6 +126,18 @@ The permissions each team grants are in [docs/Permission-Request.md](docs/Permis
 
 ## Pages
 
+The menu sorts the pages into five groups.
+
+| Group | Use it to | Pages |
+|---|---|---|
+| Find | See what is wrong | Vulnerabilities, Possible, Alerts, Code |
+| Fix | Decide what to do first, and report it | Fix first, Report |
+| Inventory | Look up devices and products | Devices, Products, Groups, Coverage |
+| Ask devices | Get an answer from the devices now | Live check, Custom checks |
+| Setup | Set up the tool and get help | Settings, API, Help |
+
+A viewer does not see Ask devices, Settings or API.
+
 | Page | What it shows |
 |---|---|
 | Vulnerabilities | Headline counts, Windows patch status, what changed, workstations against servers, and every CVE on your devices. Filter by product, severity, known exploited and who found it. Click a device count for the CVE page. |

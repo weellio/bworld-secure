@@ -516,7 +516,9 @@
   }
 
   // ------------------------------------------------------------------ chrome: tabs, filters, banner
-  let TABS = [['vulns', 'Vulnerabilities'], ['plan', 'Fix first'], ['possible', 'Possible'], ['alerts', 'Alerts'], ['code', 'Code'], ['api', 'API'], ['devices', 'Devices'], ['products', 'Products'], ['groups', 'Groups'], ['coverage', 'Coverage'], ['live', 'Live check'], ['checks', 'Custom checks'], ['report', 'Report'], ['settings', 'Settings'], ['help', 'Help']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live' || t[0] === 'checks')));
+  // The third value is the menu group of the tab. Tabs of one group stand together.
+  const TAB_GROUPS = [['find', 'Find'], ['fix', 'Fix'], ['inv', 'Inventory'], ['ask', 'Ask devices'], ['setup', 'Setup']];
+  let TABS = [['vulns', 'Vulnerabilities', 'find'], ['possible', 'Possible', 'find'], ['alerts', 'Alerts', 'find'], ['code', 'Code', 'find'], ['plan', 'Fix first', 'fix'], ['report', 'Report', 'fix'], ['devices', 'Devices', 'inv'], ['products', 'Products', 'inv'], ['groups', 'Groups', 'inv'], ['coverage', 'Coverage', 'inv'], ['live', 'Live check', 'ask'], ['checks', 'Custom checks', 'ask'], ['settings', 'Settings', 'setup'], ['api', 'API', 'setup'], ['help', 'Help', 'setup']].filter((t) => !(SNAP && (t[0] === 'settings' || t[0] === 'help' || t[0] === 'alerts' || t[0] === 'code' || t[0] === 'api' || t[0] === 'live' || t[0] === 'checks')));
   function route() {
     const h = location.hash.replace(/^#\/?/, '');
     const [tab, arg] = h.split('/');
@@ -527,7 +529,11 @@
   function renderTabs() {
     const r = route();
     const cur = r.tab === 'cve' ? (cvePossOnly(r.arg) ? 'possible' : 'vulns') : r.tab;
-    $('#tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}${k === 'alerts' && alertsOpen() ? ` <span class="tabcount" title="Critical and high alerts not marked as handled">${fmt(alertsOpen())}</span>` : ''}</button>`).join('');
+    const btn = ([k, l]) => `<button type="button" role="tab" aria-selected="${k === cur}" data-tab="${k}">${l}${k === 'alerts' && alertsOpen() ? ` <span class="tabcount" title="Critical and high alerts not marked as handled">${fmt(alertsOpen())}</span>` : ''}</button>`;
+    $('#tabs').innerHTML = TAB_GROUPS.map(([g, name]) => {
+      const mine = TABS.filter((t) => t[2] === g);
+      return mine.length ? `<div class="tabgroup${mine.some((t) => t[0] === cur) ? ' here' : ''}" role="group" aria-label="${name}"><span class="tabgroup-name" aria-hidden="true">${name}</span><div class="tabgroup-tabs">${mine.map(btn).join('')}</div></div>` : '';
+    }).join('');
     $$('#tabs button').forEach((b) => b.addEventListener('click', () => { location.hash = '#/' + b.dataset.tab; }));
   }
 

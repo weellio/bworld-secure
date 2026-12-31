@@ -2,6 +2,12 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.40.0
+
+- **The menu has five groups.** The 15 tabs are sorted by job, with the group name above each set: **Find** (Vulnerabilities, Possible, Alerts, Code), **Fix** (Fix first, Report), **Inventory** (Devices, Products, Groups, Coverage), **Ask devices** (Live check, Custom checks) and **Setup** (Settings, API, Help). Every tab is still one click away. The group of the open tab is colored.
+- The menu has its own row under the name of the tool. The top of the page is lower than before on most screens.
+- New pictures of the main pages in the README.
+
 ## 1.39.1
 
 - **Pictures** of the check set **Classic Teams leftovers** in the README.
