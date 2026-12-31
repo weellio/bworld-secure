@@ -56,6 +56,8 @@
         <li><b>Watch</b><span>Shows what is down, what is slow and what changed. Alerts reach you on screen, by email, in Teams or in Slack.</span></li>
         <li><b>Listen</b><span>Takes in traffic records (NetFlow, IPFIX, sFlow) and device logs. Reads OSPF and BGP neighbours.</span></li>
         <li><b>Defend</b><span>Finds unknown devices, changed configs, login attacks, weak settings, changed SSH keys, port scans and software with known flaws.</span></li>
+        <li><b>Hunt</b><span>Scores every address that attacks or probes you: failed logins, scans, refused traffic. One list, worst first, each with a block ready for your click.</span></li>
+        <li><b>Brief</b><span>One page each morning: what needs a look, what went down, what changed. Alerts with one cause fold into one row.</span></li>
         <li><b>Review</b><span>Reads the rules of firewalls, router ACLs and Linux packet filters. Marks the rules that let too much through or never act. Shows what a change would block or open before you apply it.</span></li>
         <li><b>Ask</b><span>A chat that knows your network. "We have an issue in Bogota." The globe turns there and the AI says what is down, and shows how it knows.</span></li>
         <li><b>Act</b><span>Read-only commands run at once. A change waits for one click, is backed up first, and can be rolled back.</span></li>
@@ -176,6 +178,7 @@
             <tr><th>Traffic and device logs</th><td>The listeners run. Logs from a lab router were stored. No real NetFlow or sFlow sender has been received yet.</td></tr>
             <tr><th>Routing neighbours</th><td>OSPF was read on the lab. BGP is tested on sample output.</td></tr>
             <tr><th>The AI chat</th><td>Tested with a scripted stand-in. Not yet run with a real model.</td></tr>
+            <tr><th>Trouble actors and the brief</th><td>In the source at version 0.14, not in the 0.13.2 download yet. Tested with made-up attacks. The block commands and log patterns for each brand are not yet run on real gear.</td></tr>
             <tr><th>Active Directory, Entra ID, Intune</th><td>Built, and tested with made-up replies.</td></tr>
             <tr><th>Very old SSH devices</th><td>Devices that only offer SHA-1 key exchange stay out of reach.</td></tr>
             <tr><th>Company sign-in</th><td>Not built</td></tr>
