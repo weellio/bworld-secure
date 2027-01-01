@@ -81,6 +81,9 @@
         <li><b>Which devices have broken WMI?</b><span>The WMI health test names them, with the error and what to try. A scan no longer waits on them.</span></li>
         <li><b>What loses support next?</b><span>The Windows versions and the server software on your devices, with the date and the device count.</span></li>
         <li><b>Which team falls behind?</b><span>The months of updates each device misses, by department, site or update ring.</span></li>
+        <li><b>What if the product has no newer version?</b><span>Retired products such as classic Teams and Flash say Remove, with the steps to take them off.</span></li>
+        <li><b>Is a vulnerable library in our own code?</b><span>The code scan finds the projects on company computers: vulnerable libraries, malicious packages and passwords left in the code.</span></li>
+        <li><b>What could the scan not decide?</b><span>Possible lists the CVEs that name your software where no version could be compared. They are not counted. You check them by hand.</span></li>
         <li><b>What if I cannot fix it yet?</b><span>Accept the risk with a reason and an end date. Move the date later when you need to. Every change is kept, with the person.</span></li>
         <li><b>How do I report this?</b><span>A management report with targets and a top-10 action plan.</span></li>
         <li><b>What do I give the auditor?</b><span>One document per month: what was found, what was fixed and in how many days, what was late and which risks were accepted.</span></li>
@@ -217,6 +220,12 @@
       <h2>More of the page</h2>
       <p class="sub">All screenshots show demo data.</p>
       <div class="shots two">
+        <figure class="shot"><img src="/bworld-secure/img/fix-first.png" alt="The Fix first page: one fix that is followed, then the actions ranked by the devices with a known exploited CVE" width="1440" height="900" loading="lazy"><figcaption>Fix first: the work list, from the top</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/end-of-support.png" alt="The End of support card: eleven product versions with the date, the time left and the number of devices. Seven have ended." width="1400" height="778" loading="lazy"><figcaption>End of support: what ended and what ends next</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/alerts.png" alt="The Alerts page: open alerts by severity, then each alert with its time, kind and a Mark as handled button" width="1440" height="900" loading="lazy"><figcaption>Alerts: what changed between runs</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/code.png" alt="The Code page: six projects on three computers, with malicious packages, vulnerable libraries, passwords in the code and where the code is kept" width="1440" height="900" loading="lazy"><figcaption>Code: vulnerable libraries in your own projects</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/coverage.png" alt="The Coverage page: where the devices come from, computers not in Defender, unsupported Windows versions and devices not seen in 30 days" width="1440" height="900" loading="lazy"><figcaption>Coverage: the devices a tool missed</figcaption></figure>
+        <figure class="shot"><img src="/bworld-secure/img/help.png" alt="The Help page: seven steps from the scan to the fix, and a table of the five menu groups" width="1440" height="900" loading="lazy"><figcaption>Help: the steps, inside the tool</figcaption></figure>
         <figure class="shot"><img src="/bworld-secure/img/cve.png" alt="A CVE page with the fix and the affected devices" width="1440" height="900" loading="lazy"><figcaption>A CVE with its fix and devices</figcaption></figure>
         <figure class="shot"><img src="/bworld-secure/img/devices.png" alt="The device list with CVE counts" width="1440" height="900" loading="lazy"><figcaption>Every device with its CVE counts</figcaption></figure>
         <figure class="shot"><img src="/bworld-secure/img/report.png" alt="The management report" width="1440" height="900" loading="lazy"><figcaption>The management report</figcaption></figure>
@@ -237,6 +246,7 @@
             <tr><th>NIST NVD</th><td>Known exploited CVEs and recent critical and high CVEs, with product versions</td></tr>
             <tr><th>CVE.org</th><td>Product and versions of new CVEs, on the first day</td></tr>
             <tr><th>FIRST EPSS</th><td>Exploit likelihood per CVE</td></tr>
+            <tr><th>endoflife.date</th><td>The date a Windows version or a software version loses security updates</td></tr>
             <tr><th>SCCM</th><td>Devices, OS build, installed software and missing updates, by SQL SELECT</td></tr>
             <tr><th>Intune</th><td>Managed devices and installed apps, by Microsoft Graph</td></tr>
             <tr><th>Defender</th><td>Onboarded machines and their vulnerability findings</td></tr>

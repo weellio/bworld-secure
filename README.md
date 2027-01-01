@@ -69,6 +69,14 @@ More things you will want:
 | Find out why a device does not take an update | [What stops an update](#what-stops-an-update) |
 | See which Windows version or software loses support soon | [End of support](#end-of-support) |
 | See which department or ring falls behind on updates | [Months behind](#months-behind) |
+| Ask a list of devices my own question | [Custom checks](#custom-checks) |
+| Find the devices where WMI is broken | [Find the devices where WMI is broken](#find-the-devices-where-wmi-is-broken) |
+| Find classic Teams that new Teams left behind | [Check sets](#check-sets) |
+| Find vulnerable libraries in code projects | [Code scan](#code-scan) |
+| Send the alerts to a SIEM | [Send alerts to a SIEM](#send-alerts-to-a-siem) |
+| Choose the AI company and the model | [AI companies](#ai-companies) |
+| Know what goes to the AI model | [What goes to the AI model](#what-goes-to-the-ai-model) |
+| Check only the computer that runs Bworld Secure | [This computer](#this-computer) |
 | Know what changed since yesterday | [What changed](#what-changed) and [Alerts](#alerts) |
 | Get a mail each morning | [Email summary](#email-summary) |
 | See devices by department or site | [Groups](#groups) |
@@ -161,6 +169,12 @@ A viewer does not see Ask devices, Settings or API.
 |---|---|---|---|
 | ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![Devices grouped by department](docs/img/groups.png) | ![The management report](docs/img/report.png) |
 
+| Coverage | Help | Settings |
+|---|---|---|
+| ![The Coverage page: where the devices come from, and the devices a tool missed](docs/img/coverage.png) | ![The Help page: the seven steps and the table of the menu groups](docs/img/help.png) | ![The Settings page: Data collection is open, the other cards are closed](docs/img/settings.png) |
+
+All pictures show demo data. The devices are made up.
+
 Every device list also has a **Copy computer names** button. It copies the names in the list, filtered as shown, one per line, ready to paste into an SCCM collection import. Filter by **Source** first to copy only SCCM devices.
 
 Every fix has a **Get the fix** link. It opens download links and install steps:
@@ -230,6 +244,8 @@ The card **Months behind** at the top of the Groups tab counts your Windows devi
 
 ## Fix first
 
+![The Fix first page: one fix that is followed, then the actions ranked by the devices with a known exploited CVE. Demo data.](docs/img/fix-first.png)
+
 The **Fix first** tab is the work list. It ranks actions the same way as the report: first by the devices with a known exploited vulnerability they fix, then by critical vulnerabilities. **Order** changes the ranking to the most vulnerabilities closed, or to the most devices.
 
 - Select an action to open it. It shows the fix steps, every way to install it, and the vulnerabilities it fixes.
@@ -291,6 +307,8 @@ The card **New from Microsoft** shows what one monthly Microsoft release means f
 - The card counts only what is on your devices. It follows the device filters at the top.
 
 ### End of support
+
+![The End of support card: eleven product versions with the date, the time left and the number of devices. Seven have ended. Demo data.](docs/img/end-of-support.png)
 
 The card **End of support** lists the Windows versions and the software on your devices that lose security updates. After that date the vendor writes no fix, so new vulnerabilities stay open.
 
@@ -445,6 +463,8 @@ The email lists new known exploited CVEs, new CVEs, fixed CVEs, items past due, 
 
 ## Alerts
 
+![The Alerts page: open alerts by severity, then each alert with its time, kind and a Mark as handled button. Demo data.](docs/img/alerts.png)
+
 The **Alerts** tab lists what changed between runs. The number on the tab counts critical and high alerts that nobody has marked as handled.
 
 | Alert | Severity |
@@ -486,6 +506,8 @@ Bworld Secure can send each new alert to your SIEM or log collector. Fill in **S
 - Demo runs send nothing. A failed send is written to the run log and does not stop the run.
 
 ## Code scan
+
+![The Code page: six projects on three computers, with malicious packages, vulnerable libraries, passwords in the code and where the code is kept. Demo data.](docs/img/code.png)
 
 Code scan checks the code projects that people make on company computers. It reads the list of libraries in each project and reports:
 
@@ -1018,6 +1040,10 @@ Leave the fields empty for the standard look.
 The full review for a security team is in [docs/Security-Review.md](docs/Security-Review.md).
 
 ## Who can open the page
+
+| Administrator | Viewer |
+|---|---|
+| ![The page for an administrator, with all five menu groups. Demo data.](docs/img/roles-admin.png) | ![The page for a viewer: no Ask devices group, and no Settings or API tab. Demo data.](docs/img/roles-viewer.png) |
 
 The page asks Windows who you are. The browser signs in with your Windows account. Bworld Secure keeps no accounts and no passwords.
 

@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.40.2
+
+- **Help** lists more goals under **More things to do**: classic Teams leftovers, watched devices, the SIEM, Possible, apps with no match, the code scan, the AI company and model, the API and This computer. A viewer gets Possible and Code.
+- The guide has pictures of Fix first, End of support, Alerts, Code, Coverage, Help, Settings and the two roles.
+
 ## 1.40.1
 
 - **Help** has a table of the menu groups: what each group is for, with a link to each of its tabs. A viewer sees only the groups a viewer has.
