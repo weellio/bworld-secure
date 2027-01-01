@@ -2,6 +2,11 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.40.3
+
+- **Demo data has possible matches.** A few demo devices have Node.js, TeamViewer or OpenVPN with no version in the inventory, so the **Possible** tab shows rows when you try the tool with demo data. The other demo numbers do not change.
+- The guide has pictures of Possible, Live check, Products and API.
+
 ## 1.40.2
 
 - **Help** lists more goals under **More things to do**: classic Teams leftovers, watched devices, the SIEM, Possible, apps with no match, the code scan, the AI company and model, the API and This computer. A viewer gets Possible and Code.

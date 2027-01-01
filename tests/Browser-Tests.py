@@ -1061,7 +1061,8 @@ def page_checks(p):
         v = x;
         try {
           if (!sessionStorage.getItem('bwsHealth') || !x || !x.devices) return;
-          const fresh = (d) => d.ls && Date.now() - Date.parse(d.ls) < 10 * 86400000;
+          const made = Date.parse(x.meta && x.meta.generated) || Date.now();
+          const fresh = (d) => d.ls && made - Date.parse(d.ls) < 10 * 86400000;
           const pick = x.devices.filter((d) => d.pl === 'Windows' && fresh(d) && (d.g || []).some((g) => (x.groups[g].c || []).length)).slice(0, 3);
           const day = String(x.meta.generated).slice(0, 10);
           const set = [{ fd: 2.5, sz: 237, sc: '2000-01-01' }, { fd: 80, sz: 237, se: '0x8024402C', sc: day }, { rb: 4, fd: 90, sz: 237, sc: day }];

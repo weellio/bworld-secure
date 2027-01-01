@@ -81,6 +81,13 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
         @{ n = '7-Zip 23.01 (x64)'; p = 'Igor Pavlov'; vs = @('23.01'); share = 0.25; df = @('7-zip', '7-zip') },
         @{ n = 'Google Chrome'; p = 'Google LLC'; vs = @('116.0.5845.110', $chromeOk); share = 0.20; df = @('google', 'chrome') }
     )
+    # Apps for which the inventory gives no version. A CVE for such an app is a possible match, not a confirmed one.
+    # They are picked from the device number, not from $rnd, so the other demo data does not move.
+    $noVersionApps = @(
+        @{ n = 'Node.js'; p = 'Node.js Foundation'; m = 17; pct = 5 },
+        @{ n = 'TeamViewer'; p = 'TeamViewer'; m = 23; pct = 5 },
+        @{ n = 'OpenVPN'; p = 'OpenVPN, Inc.'; m = 31; pct = 3 }
+    )
     $sites = @('HQ-Dallas', 'HQ-Dallas', 'HQ-Dallas', 'Plant-Houston', 'Plant-Houston', 'Branch-Austin', 'Branch-Denver', 'Remote')
     $depts = @('Finance', 'Engineering', 'Engineering', 'Sales', 'Operations', 'Operations', 'HR', 'IT')
     $models = @('Latitude 7440', 'Latitude 5540', 'EliteBook 840 G9', 'ThinkPad T14 Gen 4', 'OptiPlex 7010', 'Precision 3660')
@@ -203,6 +210,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
             if ($a.office) { $h = @{}; foreach ($x in $officeCves) { $h[$x] = 1 }; [void]$sw.Add(@{ vendor = 'microsoft'; name = '365_apps'; version = $v; cves = $h; fix = 'Update Microsoft 365 Apps to the latest channel build' }) }
             if ($a.java) { $h = @{}; foreach ($x in $javaCves) { $h[$x] = 1 }; [void]$sw.Add(@{ vendor = 'oracle'; name = 'jre'; version = '1.8.0.401'; cves = $h; fix = 'Update Java 8 to the latest update' }) }
         }
+        if (-not $isServer) { foreach ($na in $noVersionApps) { if ((($i * $na.m) % 100) -lt $na.pct) { [void]$sccmApps.Add(@($id, $na.n, '', $na.p)) } } }
         foreach ($kb in $kbPool) { if ($rnd.NextDouble() -lt 0.07) { [void]$sccmKbs.Add(@($id, $kb)) } }
         & $addDf $name 'Windows' $(if ($isServer) { 'WindowsServer' } else { 'Windows' }) $build $saad $seenIso $sw.ToArray()
     }

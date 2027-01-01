@@ -169,9 +169,9 @@ A viewer does not see Ask devices, Settings or API.
 |---|---|---|---|
 | ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![Devices grouped by department](docs/img/groups.png) | ![The management report](docs/img/report.png) |
 
-| Products | Coverage | Help | Settings |
-|---|---|---|---|
-| ![The Products page: every product with a vulnerability, with the devices affected and who found it](docs/img/products.png) | ![The Coverage page: where the devices come from, and the devices a tool missed](docs/img/coverage.png) | ![The Help page: the seven steps and the table of the menu groups](docs/img/help.png) | ![The Settings page: Data collection is open, the other cards are closed](docs/img/settings.png) |
+| Possible | Products | Coverage | Help | Settings |
+|---|---|---|---|---|
+| ![The Possible page: five CVEs that name software with no version in the inventory, with the devices to check](docs/img/possible.png) | ![The Products page: every product with a vulnerability, with the devices affected and who found it](docs/img/products.png) | ![The Coverage page: where the devices come from, and the devices a tool missed](docs/img/coverage.png) | ![The Help page: the seven steps and the table of the menu groups](docs/img/help.png) | ![The Settings page: Data collection is open, the other cards are closed](docs/img/settings.png) |
 
 All pictures show demo data. The devices are made up.
 
