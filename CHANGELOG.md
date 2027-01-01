@@ -2,6 +2,10 @@
 
 Settings > Updates shows the notes for every version newer than the one you run.
 
+## 1.40.4
+
+- **The demo rows on Possible stay.** The demo used OpenVPN, and its rows came from CVE records of the last 30 days, so they could drop out. The demo now uses VMware Workstation, which has CVEs on the known exploited list.
+
 ## 1.40.3
 
 - **Demo data has possible matches.** A few demo devices have Node.js, TeamViewer or OpenVPN with no version in the inventory, so the **Possible** tab shows rows when you try the tool with demo data. The other demo numbers do not change.

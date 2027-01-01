@@ -86,7 +86,7 @@ function New-VdDemoSources($Msrc, $Nvd, [int]$Size = 400) {
     $noVersionApps = @(
         @{ n = 'Node.js'; p = 'Node.js Foundation'; m = 17; pct = 5 },
         @{ n = 'TeamViewer'; p = 'TeamViewer'; m = 23; pct = 5 },
-        @{ n = 'OpenVPN'; p = 'OpenVPN, Inc.'; m = 31; pct = 3 }
+        @{ n = 'VMware Workstation'; p = 'VMware, Inc.'; m = 31; pct = 3 }
     )
     $sites = @('HQ-Dallas', 'HQ-Dallas', 'HQ-Dallas', 'Plant-Houston', 'Plant-Houston', 'Branch-Austin', 'Branch-Denver', 'Remote')
     $depts = @('Finance', 'Engineering', 'Engineering', 'Sales', 'Operations', 'Operations', 'HR', 'IT')
