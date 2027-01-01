@@ -169,9 +169,9 @@ A viewer does not see Ask devices, Settings or API.
 |---|---|---|---|
 | ![A CVE page with its fixes](docs/img/cve.png) | ![The device list](docs/img/devices.png) | ![Devices grouped by department](docs/img/groups.png) | ![The management report](docs/img/report.png) |
 
-| Coverage | Help | Settings |
-|---|---|---|
-| ![The Coverage page: where the devices come from, and the devices a tool missed](docs/img/coverage.png) | ![The Help page: the seven steps and the table of the menu groups](docs/img/help.png) | ![The Settings page: Data collection is open, the other cards are closed](docs/img/settings.png) |
+| Products | Coverage | Help | Settings |
+|---|---|---|---|
+| ![The Products page: every product with a vulnerability, with the devices affected and who found it](docs/img/products.png) | ![The Coverage page: where the devices come from, and the devices a tool missed](docs/img/coverage.png) | ![The Help page: the seven steps and the table of the menu groups](docs/img/help.png) | ![The Settings page: Data collection is open, the other cards are closed](docs/img/settings.png) |
 
 All pictures show demo data. The devices are made up.
 
@@ -567,6 +567,8 @@ Each scan saves the full list of libraries of each project, with versions. When 
 
 ## Live check
 
+![The Live check page after a check of 60 devices: 1 fixed, 34 still vulnerable, 10 need a restart, 15 gave no answer. Below it, how right SCCM and Defender were. Demo data, the answers are made up.](docs/img/live-check.png)
+
 The inventory in SCCM, Intune and Defender can be hours or days old. The live check asks the devices themselves.
 
 1. Open **Settings > Live check**, tick **Switch on the live check** and select **Save**.
@@ -858,6 +860,8 @@ Every text is a normal text box, so you can edit the file in PowerPoint. The fil
 A runbook is refused when a step has no result, or when the Test, Roll out or Check part is missing. Select **Write the runbook again**, or use a larger model. With one device, the Test part is left out.
 
 ## API and MCP
+
+![The API page: the status, the two addresses, and two keys, one with real names and one with masked names. Demo data.](docs/img/api.png)
 
 Your other tools and your AI assistant can read Bworld Secure data. It is off until you switch it on, and it is read-only.
 
